@@ -1,0 +1,37 @@
+%YAML:1.0
+---
+model_type: bodytype_scene_anchor_v1
+feature_names:
+   - shoulder_width_mm
+   - hip_width_mm
+   - upper_arm_mm
+   - torso_mm
+   - shoulder_to_arm
+   - torso_to_arm
+prototype_labels:
+   - P5
+   - P50
+   - P95
+prototype_values: !!opencv-matrix
+   rows: 3
+   cols: 6
+   dt: f
+   data: [ 3.91256042e+02, 1.57501282e+02, 3.39475830e+02,
+       3.61169983e+02, 1.16479814e+00, 9.92641330e-01, 4.69048370e+02,
+       1.86151855e+02, 3.99564240e+02, 4.27255981e+02, 1.19612718e+00,
+       1.00106835e+00, 5.18957825e+02, 2.06991425e+02, 4.29632080e+02,
+       4.34905975e+02, 1.24599111e+00, 9.12065387e-01 ]
+feature_scales: !!opencv-matrix
+   rows: 1
+   cols: 6
+   dt: f
+   data: [ 6.38508873e+01, 2.85461121e+01, 4.50781326e+01,
+       4.59028778e+01, 1.52465001e-01, 1.78498000e-01 ]
+feature_value_scales: !!opencv-matrix
+   rows: 1
+   cols: 6
+   dt: f
+   data: [ 1., 1., 1., 1., 1., 1. ]
+min_valid_features: 3
+unknown_margin: 3.9999999105930328e-02
+max_distance: 6.

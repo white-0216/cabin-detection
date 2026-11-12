@@ -1,0 +1,170 @@
+[
+  {
+    "path": "samples/cabin-annotated-source.mp4",
+    "source_archive_member": "greey0417/out_onnx.mp4",
+    "bytes": 5959585,
+    "sha256": "f798e1874f9f411a06094835e0851d936dc56533bf19891e57398a18320bbeea"
+  },
+  {
+    "path": "greey0417/models/Face-Detector-1MB-master/version-slim-320_simplified.onnx",
+    "source_archive_member": "greey0417/models/Face-Detector-1MB-master/version-slim-320_simplified.onnx",
+    "bytes": 1047549,
+    "sha256": "0863d8fedffb8692c3fef345193c7befc9b513a66ac4ff87bdecf47452fa272f"
+  },
+  {
+    "path": "greey0417/models/FastestDet/babyseat-ap05-0.6751-352x352.onnx",
+    "source_archive_member": "greey0417/models/FastestDet/babyseat-AP05:0.6751-352*352.onnx",
+    "bytes": 999886,
+    "sha256": "2b22d9b32a4adf80ef9bc8b7604d1ad40b279a37c9c8f344befcf2734c093aa3"
+  },
+  {
+    "path": "greey0417/models/age-gender-split/best_mobilenetv3_small_age_only_raw_4source_8_2_c2_40000_ordinal_gray3_ordinal.onnx",
+    "source_archive_member": "greey0417/models/age-gender-split/best_mobilenetv3_small_age_only_raw_4source_8_2_c2_40000_ordinal_gray3_ordinal.onnx",
+    "bytes": 6091804,
+    "sha256": "6b524f7c78aa76488506e550fb99220984ad6a24018f73ab4d8879d3e721edde"
+  },
+  {
+    "path": "greey0417/models/age-gender-split/mobilenetv3_small_100_0324_gender_split_dataset_gray_3source_0325_random.onnx",
+    "source_archive_member": "greey0417/models/age-gender-split/mobilenetv3_small_100_0324_gender_split_dataset_gray_3source_0325_random.onnx",
+    "bytes": 6095827,
+    "sha256": "7753653a4f96b7a24c599eb1a2811e73790d5b1feba598169ec104186d986344"
+  },
+  {
+    "path": "greey0417/models/lite-mono/lite_mono_full_2.5m.onnx",
+    "source_archive_member": "greey0417/models/lite-mono/lite_mono_full_2.5m.onnx",
+    "bytes": 12478840,
+    "sha256": "e8b88adf4d1f508546de5f9011cee3bca27a66f464e002bc2306cc0de2775f03"
+  },
+  {
+    "path": "greey0417/models/mobilenetv3/babyseat-direction/best_mobilenetv3_small_model_babyseat_2class.onnx",
+    "source_archive_member": "greey0417/models/mobilenetv3/babyseat-direction/best_mobilenetv3_small_model_babyseat_2class.onnx",
+    "bytes": 6089995,
+    "sha256": "6f276a0f2edb83fb6a47ffce19d747591b670205be59939aa0f0509492dfe30f"
+  },
+  {
+    "path": "greey0417/models/mobilenetv3/belt/mobilenetv3_large_model_exclude_belt2_leftheyellow.onnx",
+    "source_archive_member": "greey0417/models/mobilenetv3/belt/mobilenetv3_large_model_exclude_belt2_leftheyellow.onnx",
+    "bytes": 16813961,
+    "sha256": "26404c5f60f7c498de15464d46339f73feb4ddeed7ce7fb2b8e33c8ce0e802f5"
+  },
+  {
+    "path": "greey0417/models/rtmpose/rtmpose-s/end2end.onnx",
+    "source_archive_member": "greey0417/models/rtmpose/rtmpose-s/end2end.onnx",
+    "bytes": 21916761,
+    "sha256": "98d54d054f7963cf3d7b61272c9327e03ba8e39c410558464060f9c3af286a21"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/GIT_COMMIT_ID",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/GIT_COMMIT_ID",
+    "bytes": 41,
+    "sha256": "8dda7e8d177f5633fd1fd58f51e0abde90dd1400a3686e6fcf75006b84972190"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/LICENSE",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/LICENSE",
+    "bytes": 1073,
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/Privacy.md",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/Privacy.md",
+    "bytes": 2469,
+    "sha256": "9a15f9fd9d4c7b6dfc35f237f461863f84f8f73cf6189e330818a674d3828871"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/README.md",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/README.md",
+    "bytes": 6615,
+    "sha256": "423abaabb1703251f0db88c571019b36ce4dd5fe9f6b55b8052d11f19d4e4bfb"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/ThirdPartyNotices.txt",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/ThirdPartyNotices.txt",
+    "bytes": 338538,
+    "sha256": "10fc98a2f4d478e981813d594e23d7e31b0430e66501a658c1ecab2a226a4b52"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/VERSION_NUMBER",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/VERSION_NUMBER",
+    "bytes": 7,
+    "sha256": "71fc7bd16b1bc9b3681085fb0be8aea0b3a37d90d1685938dc2e8a31bf8c9b94"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/cpu_provider_factory.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/cpu_provider_factory.h",
+    "bytes": 397,
+    "sha256": "0de52d129c718c07ee71a16b4953d8d483df019746a11caad77a0650a2f4ed47"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_c_api.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_c_api.h",
+    "bytes": 212845,
+    "sha256": "1e12ca259f96f6311bc7a4f66d8c61a7c158eeb1c341dd39be9dd1ebf1ef5b75"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_cxx_api.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_cxx_api.h",
+    "bytes": 109008,
+    "sha256": "d9cad7709965b906989befe4ba3633d9c8998005e07179ff5a4b7aaefb907a95"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_cxx_inline.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_cxx_inline.h",
+    "bytes": 78311,
+    "sha256": "73d09b8c547fec8bd750cfd6cdfb02926dcd379713257e170a64be6b37275abf"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_float16.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_float16.h",
+    "bytes": 18154,
+    "sha256": "ecdcb4a53176c8b3bbcf674788fcf5ec923fb2b5c762c3f6cfb56fdb6c259aa1"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_lite_custom_op.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_lite_custom_op.h",
+    "bytes": 62223,
+    "sha256": "d8976ed39791d958ee6a5242ed12d3a8fb875f95718a489811339c1f95436279"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_run_options_config_keys.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_run_options_config_keys.h",
+    "bytes": 2806,
+    "sha256": "730910e9e78af536d0a4a5a72d408ab793bbe232054a5a4596c8200e45f3c99c"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_session_options_config_keys.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_session_options_config_keys.h",
+    "bytes": 17377,
+    "sha256": "8e2dacd0f5360075555f2a7b38451550c39e9b976b023fac7577c6e0be766f78"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_c_api.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_c_api.h",
+    "bytes": 35777,
+    "sha256": "c7d7f04669b9cfc70bc1efa8e29057744ca6943f8be6b2a9ed5cad5ea66bb306"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_cxx_api.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_cxx_api.h",
+    "bytes": 19575,
+    "sha256": "7ea1ce73b019a83075d7212f458354d1f721f3d9a7c2cadca4545a0772c4ceef"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_cxx_inline.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/onnxruntime_training_cxx_inline.h",
+    "bytes": 12871,
+    "sha256": "4797532bc436044e9565575fc95adcc1bf6fce4961cd905a28fd013cb8e2ce14"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/provider_options.h",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/include/provider_options.h",
+    "bytes": 480,
+    "sha256": "cb7206ffd06ba31b9f7e5f6089a6206f0c720c10c3adcc61db7f829c86691cfc"
+  },
+  {
+    "path": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/lib/libonnxruntime.so.1.18.1",
+    "source_archive_member": "greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/lib/libonnxruntime.so.1.18.1",
+    "bytes": 12729976,
+    "sha256": "006437cc7da2dd9a8a116e3fb0c96fe9c4ec8645fccbb731f3b02082a6fbf70e"
+  }
+]

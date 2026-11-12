@@ -1,0 +1,36 @@
+{
+  "args": [
+    "{ROOT}/build_pi_release/pipeline/person_pipeline_app",
+    "{ROOT}/greey0417/models/FastestDet/babyseat-ap05-0.6751-352x352.onnx",
+    "{ROOT}/greey0417/models/mobilenetv3/belt/mobilenetv3_large_model_exclude_belt2_leftheyellow.onnx",
+    "{ROOT}/greey0417/models/rtmpose/rtmpose-s/end2end.onnx",
+    "--video",
+    "{ROOT}/greey0417/../validation-inputs/cabin-annotated.mkv",
+    "--det-labels",
+    "{ROOT}/greey0417/modules/FastestDet/label.txt",
+    "--belt-labels",
+    "{ROOT}/greey0417/modules/mobilenetv3/label.txt",
+    "--ui-state-file",
+    "{ROOT}/results/cabin-pose-final/ui_state.json",
+    "--front-seat-roi-file",
+    "{ROOT}/greey0417/front_seat_roi.txt",
+    "--bodytype-model",
+    "{ROOT}/greey0417/models/bodytype/bodytype_cluster_model.yml",
+    "--cls-crop-expand-ratio",
+    "0",
+    "--age-gender-crop-expand-ratio",
+    "0",
+    "--no-display",
+    "--max-frames",
+    "180",
+    "--save-video",
+    "{ROOT}/results/cabin-pose-final/visualization.mp4"
+  ],
+  "env_overrides": {
+    "DMS_LOG_LEVEL": "3",
+    "LD_LIBRARY_PATH": "{ROOT}/greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/lib:",
+    "DMS_ORT_THREADS": "2",
+    "DMS_ORT_SPIN": "0"
+  },
+  "profile": "pose"
+}

@@ -1,0 +1,3 @@
+belt
+no_belt
+waist_only

@@ -1,0 +1,42 @@
+{
+  "weights_folder": "/home/xdu/\u667a\u80fd\u5ea7\u8231\u9879\u76ee/\u5355\u76ee\u6df1\u5ea6\u4f30\u8ba1/Lite-Mono/tmp/lite-mono_old/models/weights_19",
+  "model_variant": "lite-mono",
+  "input_shape": [
+    1,
+    3,
+    384,
+    384
+  ],
+  "encoder_outputs": {
+    "feat0": [
+      1,
+      48,
+      96,
+      96
+    ],
+    "feat1": [
+      1,
+      80,
+      48,
+      48
+    ],
+    "feat2": [
+      1,
+      128,
+      24,
+      24
+    ]
+  },
+  "depth_outputs": {
+    "disp_0": [
+      1,
+      1,
+      384,
+      384
+    ]
+  },
+  "export_scales": [
+    0
+  ],
+  "opset": 12
+}

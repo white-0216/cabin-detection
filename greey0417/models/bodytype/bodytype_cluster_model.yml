@@ -1,0 +1,18 @@
+%YAML:1.0
+---
+model_type: "bodytype_standard_prototype_v1"
+feature_names: [ "shoulder_width_mm", "hip_width_mm", "upper_arm_mm", "torso_mm", "shoulder_to_arm", "torso_to_arm" ]
+prototype_labels: [ "P5", "P50", "P95" ]
+prototype_values: !!opencv-matrix
+   rows: 3
+   cols: 6
+   dt: f
+   data: [ 277.164003, 157.501276, 164.035491, 272.362222, 1.689659, 1.660386, 332.271730, 186.151850, 193.070344, 322.198392, 1.720988, 1.668813, 367.627361, 206.991426, 207.599202, 327.967306, 1.770852, 1.579810 ]
+feature_scales: !!opencv-matrix
+   rows: 1
+   cols: 6
+   dt: f
+   data: [ 45.231679, 28.546113, 21.781856, 34.615860, 0.152465, 0.178498 ]
+min_valid_features: 3
+unknown_margin: 0.080000
+max_distance: 6.000000

@@ -1,0 +1,98 @@
+{
+  "model_type": "bodytype_standard_prototype_v1",
+  "feature_names": [
+    "shoulder_width_mm",
+    "hip_width_mm",
+    "upper_arm_mm",
+    "torso_mm",
+    "shoulder_to_arm",
+    "torso_to_arm"
+  ],
+  "labels": [
+    "P5",
+    "P50",
+    "P95"
+  ],
+  "prototype_values": [
+    [
+      277.1640027677542,
+      157.50127597181498,
+      164.03549074221033,
+      272.3622217828918,
+      1.689658753198299,
+      1.6603859356931614
+    ],
+    [
+      332.27172965148526,
+      186.15184976558152,
+      193.07034415581413,
+      322.19839211189344,
+      1.720987918182458,
+      1.6688134758379503
+    ],
+    [
+      367.6273611690251,
+      206.99142633900811,
+      207.59920190726706,
+      327.96730637422024,
+      1.7708515148013015,
+      1.5798100539939488
+    ]
+  ],
+  "feature_scales": [
+    45.231679200635455,
+    28.546112825868498,
+    21.781855582528365,
+    34.615859815994305,
+    0.1524646006121793,
+    0.178498441219148
+  ],
+  "min_valid_features": 4,
+  "unknown_margin": 0.08,
+  "max_distance": 6.0,
+  "standard_prototypes": {
+    "P5": {
+      "shoulder_width_mm": 358.1,
+      "hip_width_mm": 307.3,
+      "upper_arm_mm": 287.0,
+      "torso_mm": 360.7,
+      "shoulder_to_arm": 1.2477351916376307,
+      "torso_to_arm": 1.256794425087108
+    },
+    "P50": {
+      "shoulder_width_mm": 429.3,
+      "hip_width_mm": 363.2,
+      "upper_arm_mm": 337.8,
+      "torso_mm": 426.70000000000005,
+      "shoulder_to_arm": 1.2708703374777974,
+      "torso_to_arm": 1.263173475429248
+    },
+    "P95": {
+      "shoulder_width_mm": 474.98,
+      "hip_width_mm": 403.86,
+      "upper_arm_mm": 363.22,
+      "torso_mm": 434.34000000000003,
+      "shoulder_to_arm": 1.3076923076923077,
+      "torso_to_arm": 1.1958041958041958
+    }
+  },
+  "observed_p50": {
+    "shoulder_width_mm": 332.27172965148526,
+    "hip_width_mm": 186.1518497655815,
+    "upper_arm_mm": 193.07034415581413,
+    "torso_mm": 322.19839211189344,
+    "shoulder_to_arm": 1.6931833569331125,
+    "torso_to_arm": 1.7347658638132677
+  },
+  "scale_to_camera": {
+    "shoulder_width_mm": 0.7739849281422904,
+    "hip_width_mm": 0.512532626006557,
+    "upper_arm_mm": 0.5715522325512555,
+    "torso_mm": 0.7550934898333569
+  },
+  "class_distribution": {
+    "P5": 0,
+    "P50": 7,
+    "P95": 1
+  }
+}
