@@ -4,7 +4,16 @@
 *.cpp text eol=lf
 *.h text eol=lf
 *.hpp text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
 *.onnx binary
 *.so* binary
 *.mp4 binary
 *.docx binary
+# Vendor distribution bytes participate in assets-manifest.json hashes.
+# Disable newline conversion even for its LICENSE, headers and metadata files.
+greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/** -text

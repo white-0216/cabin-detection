@@ -1,158 +1,112 @@
-"""Dashboard served directly by the Raspberry Pi running inference."""
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from pathlib import Path
-from collections import deque
-from urllib.parse import urlparse,parse_qs
-import atexit
+"""One local HTTP entrypoint for Raspberry Pi inference and hardware-free development."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-import shlex
-import subprocess
-import sys
-import threading
-import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-ROOT=Path(__file__).resolve().parent
-DIRECT_PI=True
-BIND_HOST=os.environ.get('DMS_WEB_HOST','127.0.0.1')
+from backends import MockBackend, ProcessBackend
+from session import ApiError, Session
 
-class LiveController:
-    def __init__(self):
-        self.lock=threading.RLock()
-        self.operations=threading.Lock()
-        self.proc=None
-        self.frame=None
-        self.generation=0
-        self.status='stopped'
-        self.profile='pose'
-        self.error=None
-        self.times=deque(maxlen=30)
-        self.received=None
-        self.cycle=0
+ROOT = Path(__file__).resolve().parent
 
-    def read(self,proc,generation):
-        try:
-            for line in proc.stdout:
-                msg=json.loads(line)
-                with self.lock:
-                    if generation!=self.generation: break
-                    if msg.get('kind')=='frame':
-                        now=time.monotonic()
-                        self.times.append(now)
-                        self.received=now
-                        self.frame=msg
-                        self.cycle=msg['cycle']
-                        if self.status!='paused': self.status='running'
-                    else:
-                        self.status=msg.get('status','error')
-                        self.cycle=msg.get('cycle',self.cycle)
-                        self.error=msg.get('message')
-        except (ValueError,OSError) as exc:
-            with self.lock:
-                if generation==self.generation:
-                    self.status='error'
-                    self.error=str(exc)
-        finally:
-            code=proc.wait()
-            with self.lock:
-                if generation==self.generation:
-                    if code and self.status!='error':
-                        self.status='error'
-                        self.error=f'Inference worker ended ({code}); inspect live-worker.log'
-                    elif not code and self.status!='error':
-                        self.status='stopped'
 
-    def stop(self):
-        with self.lock: proc=self.proc
-        if proc and proc.poll() is None:
+def make_server(host='127.0.0.1', port=8766, mode='pi', session=None):
+    session = session or Session(MockBackend() if mode == 'mock' else ProcessBackend())
+    static = {'/': ROOT / 'index.html', '/index.html': ROOT / 'index.html'}
+    for folder in ('assets', 'fixtures'):
+        for file in (ROOT / folder).rglob('*'):
+            if file.is_file() and file.suffix in ('.css', '.js', '.svg'):
+                static['/' + file.relative_to(ROOT).as_posix()] = file
+
+    class Handler(BaseHTTPRequestHandler):
+        def send_bytes(self, payload, status=200, content_type='application/json; charset=utf-8'):
+            self.send_response(status)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(payload)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
             try:
-                proc.stdin.write('stop\n'); proc.stdin.flush(); proc.stdin.close()
-                proc.wait(timeout=7)
-            except (OSError,subprocess.TimeoutExpired):
-                proc.terminate()
-                try: proc.wait(timeout=3)
-                except subprocess.TimeoutExpired: proc.kill()
-        with self.lock:
-            self.status='stopped'
-            self.proc=None
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
-    def start(self,profile):
-        if profile not in ('pose','full'): raise ValueError('Invalid profile')
-        self.stop()
-        with self.lock:
-            self.generation+=1
-            generation=self.generation
-            self.status='starting'
-            self.profile=profile
-            self.frame=None
-            self.received=None
-            self.error=None
-            self.times.clear()
-            cmd=[sys.executable,'-u',str(ROOT.parent/'live-worker.py'),'--profile',profile]
-            with (ROOT/'live-worker.log').open('a',encoding='utf-8') as err:
-                self.proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,
-                                           text=True,encoding='utf-8',bufsize=1)
-            threading.Thread(target=self.read,args=(self.proc,generation),daemon=True).start()
+        def send_json(self, data, status=200):
+            self.send_bytes(json.dumps(data, ensure_ascii=False).encode('utf-8'), status)
 
-    def control(self,action,profile):
-        with self.operations:
-            if action=='start': self.start(profile)
-            elif action=='stop': self.stop()
-            elif action in ('pause','resume'):
-                with self.lock:
-                    if not self.proc or self.proc.poll() is not None: raise ValueError('Inference is not running')
-                    self.proc.stdin.write(action+'\n'); self.proc.stdin.flush()
-                    self.status='paused' if action=='pause' else 'running'
-                    if action=='resume': self.times.clear()
-            else: raise ValueError('Unknown action')
+        def valid_host(self):
+            port = self.server.server_port
+            allowed = {f'{host}:{port}', f'127.0.0.1:{port}', f'localhost:{port}'}
+            return self.headers.get('Host') in allowed
 
-    def snapshot(self,since):
-        with self.lock:
-            fps=(len(self.times)-1)/(self.times[-1]-self.times[0]) if len(self.times)>1 else 0
-            key=f'{self.generation}:{self.frame["sequence"]}' if self.frame else None
-            data={'status':self.status,'profile':self.profile,'error':self.error,'frame_key':key,
-                  'transport':'direct-pi' if DIRECT_PI else 'ssh-relay',
-                  'received_fps':fps,'cycle':self.cycle,'frame_age_s':time.monotonic()-self.received if self.received else None}
-            if self.frame and since!=key: data['frame']=self.frame
-            return data
+        def do_GET(self):
+            if not self.valid_host():
+                return self.send_json({'error': '访问主机不匹配'}, 403)
+            parsed = urlparse(self.path)
+            if parsed.path == '/api/live':
+                return self.send_json(session.snapshot(parse_qs(parsed.query).get('since', [''])[0]))
+            file = static.get(parsed.path)
+            if not file:
+                return self.send_json({'error': '接口或文件不存在'}, 404)
+            kind = {'.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml'}[file.suffix]
+            self.send_bytes(file.read_bytes(), content_type=kind+'; charset=utf-8')
 
-controller=LiveController()
-atexit.register(controller.stop)
+        def do_POST(self):
+            if not self.valid_host():
+                return self.send_json({'error': '访问主机不匹配'}, 403)
+            origin = self.headers.get('Origin')
+            if origin and origin != 'http://' + self.headers.get('Host', ''):
+                return self.send_json({'error': '请求来源不匹配'}, 403)
+            path = urlparse(self.path).path
+            if path not in ('/api/control', '/api/mock'):
+                return self.send_json({'error': '接口不存在'}, 404)
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json({'error': '需要 application/json'}, 415)
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 1024:
+                    raise ApiError('请求大小无效', 413)
+                self.connection.settimeout(5)
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ApiError('请求必须是 JSON 对象')
+                if path == '/api/mock':
+                    session.scenario(body.get('scenario'))
+                else:
+                    session.control(body.get('action'), body.get('profile', 'pose'), body.get('source', 'video'))
+                self.send_json(session.snapshot())
+            except ApiError as exc:
+                self.send_json({'error': str(exc)}, exc.status)
+            except (ValueError, TypeError, OSError) as exc:
+                self.send_json({'error': str(exc)}, 400)
 
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self,*args,**kwargs): super().__init__(*args,directory=str(ROOT),**kwargs)
-    def send_json(self,data,status=200):
-        payload=json.dumps(data,separators=(',',':')).encode()
-        self.send_response(status)
-        self.send_header('Content-Type','application/json; charset=utf-8')
-        self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Length',str(len(payload)))
-        self.end_headers()
-        try: self.wfile.write(payload)
-        except (BrokenPipeError,ConnectionResetError): pass
-    def do_GET(self):
-        parsed=urlparse(self.path)
-        if parsed.path=='/api/live':
-            return self.send_json(controller.snapshot(parse_qs(parsed.query).get('since',[''])[0]))
-        return super().do_GET()
-    def do_POST(self):
-        if self.path!='/api/control': return self.send_error(404)
-        origin=self.headers.get('Origin')
-        if origin and origin not in ('http://127.0.0.1:8766','http://localhost:8766',f'http://{BIND_HOST}:8766'):
-            return self.send_error(403)
-        if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send_error(415)
-        try:
-            length=int(self.headers.get('Content-Length','0'))
-            if length<1 or length>1024: raise ValueError('Invalid request size')
-            body=json.loads(self.rfile.read(length))
-            controller.control(body.get('action'),body.get('profile','pose'))
-            self.send_json(controller.snapshot(''))
-        except (ValueError,OSError,TypeError) as exc:
-            self.send_json({'error':str(exc)},400)
-    def log_message(self,format,*args):
-        if not self.path.startswith('/api/live'): super().log_message(format,*args)
+        def log_message(self, format, *args):
+            if not self.path.startswith('/api/live'):
+                super().log_message(format, *args)
 
-print(f'Live dashboard: http://{BIND_HOST}:8766 (direct_pi={DIRECT_PI})',flush=True)
-server=ThreadingHTTPServer((BIND_HOST,8766),Handler)
-try: server.serve_forever()
-finally: controller.stop(); server.server_close()
+    return ThreadingHTTPServer((host, port), Handler), session
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mode', choices=('pi', 'mock'), default='pi')
+    parser.add_argument('--host', default=os.environ.get('DMS_WEB_HOST', '127.0.0.1'))
+    parser.add_argument('--port', type=int, default=int(os.environ.get('DMS_WEB_PORT', '8766')))
+    args = parser.parse_args()
+    if args.mode == 'mock' and args.host not in ('127.0.0.1', 'localhost'):
+        parser.error('模拟服务只允许绑定本机 127.0.0.1 或 localhost')
+    server, session = make_server(args.host, args.port, args.mode)
+    print(f'Local dashboard: http://{args.host}:{server.server_port} (mode={args.mode})', flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        session.close()
+        server.server_close()
+
+
+if __name__ == '__main__':
+    main()

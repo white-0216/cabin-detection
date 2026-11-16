@@ -1,0 +1,161 @@
+/* HTTP interaction only. Session decisions belong to live-web/session.py. */
+const el = id => document.getElementById(id);
+const active = status => ['starting', 'running', 'paused'].includes(status);
+const stateNames = {starting:'正在加载模型…', running:'正在推理', paused:'已暂停',
+    stopped:'已停止 / 空闲', completed:'检测完成', occupied:'设备被占用', error:'检测异常'};
+let snapshot = null, frameKey = '', generation = null, busy = false, requestEpoch = 0;
+let connected = false;
+
+function markDisabledMetrics(profile) {
+    if (profile !== 'pose') return;
+    for (const seat of ['driver', 'codriver']) {
+        for (const suffix of ['age', 'gender', 'height', 'bodytype', 'bodytype-card', 'bodytype-summary']) {
+            el(`${seat}-${suffix}`).textContent = '未启用';
+        }
+        el(`${seat}-bodytype-badge`).textContent = '体型未启用';
+        el(`${seat}-bodytype-badge`).className = 'bodytype-badge off';
+    }
+}
+
+function resetDisplay(profile) {
+    frameKey = '';
+    currentState = null;
+    el('live-image').removeAttribute('src');
+    el('live-image').hidden = true;
+    el('live-placeholder').hidden = false;
+    el('live-placeholder').textContent = '暂无本次结果，选择输入后点击开始';
+    el('live-progress').value = 0;
+    for (const id of ['live-ms', 'live-position', 'live-targets', 'live-belt']) el(id).textContent = '—';
+    updateUI(defaultState);
+    markDisabledMetrics(profile);
+}
+
+function updateControls() {
+    const running = active(snapshot?.status), locked = !!snapshot?.occupied;
+    el('start-live').disabled = busy || !connected || locked || running;
+    el('start-live').textContent = locked ? '设备使用中' : snapshot?.mode === 'mock' ? '开始模拟检测' : '开始推理';
+    el('pause-live').disabled = busy || !connected || !['running', 'paused'].includes(snapshot?.status);
+    el('pause-live').textContent = snapshot?.status === 'paused' ? '继续' : '暂停';
+    el('stop-live').disabled = busy || !connected || !running;
+    el('preview-mode').disabled = el('input-source').disabled = busy || running || locked;
+    el('apply-scenario').disabled = busy || !connected;
+    el('delete-result').disabled = busy || !connected || running || locked || !snapshot?.has_result;
+}
+
+async function api(path, body) {
+    const options = {cache:'no-store', signal:AbortSignal.timeout(20000)};
+    if (body) Object.assign(options, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const response = await fetch(path, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `请求失败 (${response.status})`);
+    if (data.api_version !== 1) throw new Error('接口版本不匹配，请更新网页与服务');
+    return data;
+}
+
+async function renderLive(data, epoch) {
+    if (epoch !== requestEpoch) return;
+    const mock = data.mode === 'mock', camera = data.source === 'camera';
+    const contextKey = `${data.session_id}:${data.generation}`;
+    if (generation !== contextKey) {
+        resetDisplay(data.profile);
+        generation = contextKey;
+    }
+    snapshot = data;
+    connected = true;
+    el('mode-badge').textContent = mock ? '模拟开发模式 · 非真实 AI 检测' : '真实推理模式 · 树莓派 CPU';
+    el('mock-controls').hidden = !data.capabilities.scenarios;
+    el('occupancy').textContent = data.occupied
+        ? `${data.occupied.name} 正在使用。${data.occupied.external ? '请协调后使用；此处为模拟占用。' : '先停止，再切换输入或开始新任务。'}`
+        : '设备空闲，可以开始。';
+    el('execution-label').textContent = mock ? '无硬件界面开发 · 使用合成帧与状态' : '现场逐帧推理 · 骨架与状态同步更新';
+    el('input-title').textContent = mock ? '模拟输入 · 640 × 480' : camera ? 'USB 摄像头 · 640 × 480' : '已有视频 · 640 × 480';
+    el('input-description').textContent = mock ? '开始后约 9 秒完成；也可切换固定场景' : camera ? '实时采集最新画面，丢弃积压帧' : '完整片段 7.5 秒 / 225 帧';
+    el('input-note').textContent = mock ? '画面、数值和耗时均为合成示例，不能作为准确率或性能结果。'
+        : camera ? '摄像头尚未进行车内标定，座位名称只作界面分区，距离和体型估计尚未校准。'
+        : '样本带旧检测框，可能干扰识别；这里显示的是本轮重新计算的结果。';
+    el('live-belt-label').textContent = '左侧对象安全带';
+    el('live-status').textContent = data.error || stateNames[data.status] || data.status;
+    el('system-status-text').textContent = stateNames[data.status] || data.status;
+    el('live-fps').textContent = data.status === 'running' ? Number(data.received_fps).toFixed(1) : '—';
+    el('live-cycle').textContent = mock ? '模拟单次' : camera ? '持续采集' : (data.cycle || '—');
+    el('live-progress').hidden = camera && !mock;
+    el('live-age').textContent = data.frame_age_s == null ? '等待首帧' : `最近一帧：${data.frame_age_s.toFixed(1)} 秒前`;
+    el('mock-result').textContent = data.has_result ? active(data.status)
+        ? '正在生成模拟结果，停止后才能删除' : `本次模拟结果 · ${stateNames[data.status]} · 可删除或重新开始` : '尚无模拟结果';
+    if (active(data.status)) {
+        el('preview-mode').value = data.profile;
+        el('input-source').value = data.source;
+    }
+    updateControls();
+    if (!data.frame) return;
+    const f = data.frame, decoded = new Image();
+    // Mock previews may only use this repository's bundled fixture; no arbitrary HTML/URL.
+    decoded.src = mock ? '/fixtures/cabin.svg' : 'data:image/jpeg;base64,' + f.jpeg;
+    try { await decoded.decode(); }
+    catch (_) { if (epoch === requestEpoch) el('action-message').textContent = '画面解码失败，等待下一帧'; return; }
+    if (epoch !== requestEpoch || generation !== contextKey) return;
+    el('live-image').src = decoded.src;
+    el('live-image').alt = mock ? '模拟乘员及骨架示意图，非真实检测' : '树莓派当前帧推理画面';
+    el('live-image').hidden = false;
+    el('live-placeholder').hidden = true;
+    frameKey = data.frame_key;
+    currentState = f.ui_state;
+    updateUI({...defaultState, ...f.ui_state});
+    markDisabledMetrics(data.profile);
+    // updateUI also writes the status label; keep task state authoritative.
+    el('system-status-text').textContent = stateNames[data.status] || data.status;
+    el('live-ms').textContent = Number(f.processing_ms).toFixed(0) + (mock ? ' ms（模拟）' : ' ms');
+    el('live-position').textContent = `${f.frame_id+1}${f.source_frames > 0 ? ' / '+f.source_frames : ''}`;
+    el('live-targets').textContent = f.ui_state.target_count;
+    el('live-belt').textContent = f.ui_state.driver_present ? normalizeBelt(f.ui_state.driver_belt_status).text : '未检测到左侧对象';
+    if (f.source_frames > 0) {
+        el('live-progress').max = f.source_frames;
+        el('live-progress').value = f.frame_id+1;
+    }
+}
+
+async function command(action, scenario) {
+    if (busy) return;
+    if (action === 'delete_result' && !confirm('删除当前模拟结果？这只清除本机模拟服务内存，不涉及真实视频。')) return;
+    busy = true;
+    const epoch = ++requestEpoch;
+    updateControls();
+    el('action-message').textContent = '正在处理操作…';
+    try {
+        const data = await api(scenario ? '/api/mock' : '/api/control', scenario ? {scenario} : {
+            action, profile:el('preview-mode').value, source:el('input-source').value,
+        });
+        await renderLive(data, epoch);
+        el('action-message').textContent = action === 'delete_result' ? '模拟结果已删除，可重新开始。' : '操作已完成';
+    } catch (error) {
+        // Do not retry a timed-out mutation: query the authoritative state on the next poll.
+        el('action-message').textContent = error.message + '；将查询当前状态，不会自动重复操作。';
+    } finally { busy = false; updateControls(); }
+}
+
+async function pollLive() {
+    const epoch = requestEpoch;
+    try {
+        if (!busy) {
+            const data = await api('/api/live?since=' + encodeURIComponent(frameKey));
+            if (!busy && epoch === requestEpoch) await renderLive(data, epoch);
+        }
+    } catch (error) {
+        if (epoch === requestEpoch) {
+            connected = false;
+            el('live-status').textContent = '连接中断：' + error.message;
+            el('system-status-text').textContent = '已断开';
+            updateControls();
+        }
+    } finally { setTimeout(pollLive, connected && active(snapshot?.status) ? 100 : 700); }
+}
+
+el('start-live').onclick = () => command('start');
+el('pause-live').onclick = () => command(snapshot?.status === 'paused' ? 'resume' : 'pause');
+el('stop-live').onclick = () => command('stop');
+el('apply-scenario').onclick = () => command(null, el('mock-scenario').value);
+el('delete-result').onclick = () => command('delete_result');
+el('preview-mode').value = 'pose';
+resetDisplay('pose');
+updateControls();
+pollLive();
