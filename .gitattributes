@@ -4,6 +4,12 @@
 *.cpp text eol=lf
 *.h text eol=lf
 *.hpp text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
 *.onnx binary
 *.so* binary
 *.mp4 binary

@@ -16,3 +16,8 @@ id_ed25519*
 id_rsa*
 prepared-state.json
 ~$*.docx
+node_modules/
+outputs/
+artifacts/
+data/local/
+*.pid
