@@ -46,4 +46,6 @@ python3 scripts/check-pi.py --source camera
 
 配置 Windows/Linux × Python 3.10/3.11 的 GitHub Actions，调用统一检查入口并安装 Node 22 作 JS 语法检查。远端执行状态以 PR 的实际 Actions 结果为准；本文件不把“已配置”写成“已通过”。
 
+首次远端 Windows CI 在 ONNX Runtime 的 GIT_COMMIT_ID 字节哈希处失败：干净检出时 Git 的 CRLF 转换改变了供应商文件。本机原工作目录保留了原始字节，因此先前本机检查没有触发。修复为在 `.gitattributes` 对已纳入清单的 vendor 发行目录设置 `-text`，保留原始字节，不修改清单哈希、不跳过校验；再以 `core.autocrlf=true` 导出全新 Windows 检出进行回归。Linux 首轮已通过，修复后重新检查远端矩阵。
+
 功能分支按三部分提交：已有能力同步、模拟模式与测试、协作文档及 CI。云端网站未纳入；真实模型文件未修改。分支完成后推送并建立 PR，不自动合并或部署正式服务。

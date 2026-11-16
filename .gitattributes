@@ -14,3 +14,6 @@
 *.so* binary
 *.mp4 binary
 *.docx binary
+# Vendor distribution bytes participate in assets-manifest.json hashes.
+# Disable newline conversion even for its LICENSE, headers and metadata files.
+greey0417/third_party/onnxruntime-linux-aarch64-1.18.1/** -text
