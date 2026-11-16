@@ -2059,7 +2059,9 @@ int main(int argc, char** argv) {
         return stop_requested ? FrameProcessAction::Stop : FrameProcessAction::Continue;
     };
 
-    const bool use_latest_camera_mode = (cli.mode == InputMode::Camera) && !use_depth_video;
+    // Browser MJPEG is live input too. Drop old frames instead of accumulating latency.
+    const bool live_video = cli.mode == InputMode::Video && std::getenv("DMS_LIVE_VIDEO_LATEST") != nullptr;
+    const bool use_latest_camera_mode = (cli.mode == InputMode::Camera || live_video) && !use_depth_video;
     if (use_latest_camera_mode) {
         std::cout << "[input] camera mode=latest-frame drop-old=1" << std::endl;
         LatestFrameBuffer latest;

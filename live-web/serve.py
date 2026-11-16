@@ -6,7 +6,6 @@ from urllib.parse import urlparse,parse_qs
 import atexit
 import json
 import os
-import shlex
 import subprocess
 import sys
 import threading
@@ -25,6 +24,7 @@ class LiveController:
         self.generation=0
         self.status='stopped'
         self.profile='pose'
+        self.source='camera'
         self.error=None
         self.times=deque(maxlen=30)
         self.received=None
@@ -76,27 +76,30 @@ class LiveController:
             self.status='stopped'
             self.proc=None
 
-    def start(self,profile):
+    def start(self,profile,source):
         if profile not in ('pose','full'): raise ValueError('Invalid profile')
+        if source not in ('video','camera'): raise ValueError('Invalid input source')
         self.stop()
         with self.lock:
             self.generation+=1
             generation=self.generation
             self.status='starting'
             self.profile=profile
+            self.source=source
+            self.cycle=0
             self.frame=None
             self.received=None
             self.error=None
             self.times.clear()
-            cmd=[sys.executable,'-u',str(ROOT.parent/'live-worker.py'),'--profile',profile]
+            cmd=[sys.executable,'-u',str(ROOT.parent/'live-worker.py'),'--profile',profile,'--source',source]
             with (ROOT/'live-worker.log').open('a',encoding='utf-8') as err:
                 self.proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,
                                            text=True,encoding='utf-8',bufsize=1)
             threading.Thread(target=self.read,args=(self.proc,generation),daemon=True).start()
 
-    def control(self,action,profile):
+    def control(self,action,profile,source):
         with self.operations:
-            if action=='start': self.start(profile)
+            if action=='start': self.start(profile,source)
             elif action=='stop': self.stop()
             elif action in ('pause','resume'):
                 with self.lock:
@@ -110,7 +113,7 @@ class LiveController:
         with self.lock:
             fps=(len(self.times)-1)/(self.times[-1]-self.times[0]) if len(self.times)>1 else 0
             key=f'{self.generation}:{self.frame["sequence"]}' if self.frame else None
-            data={'status':self.status,'profile':self.profile,'error':self.error,'frame_key':key,
+            data={'status':self.status,'profile':self.profile,'source':self.source,'error':self.error,'frame_key':key,
                   'transport':'direct-pi' if DIRECT_PI else 'ssh-relay',
                   'received_fps':fps,'cycle':self.cycle,'frame_age_s':time.monotonic()-self.received if self.received else None}
             if self.frame and since!=key: data['frame']=self.frame
@@ -145,7 +148,7 @@ class Handler(SimpleHTTPRequestHandler):
             length=int(self.headers.get('Content-Length','0'))
             if length<1 or length>1024: raise ValueError('Invalid request size')
             body=json.loads(self.rfile.read(length))
-            controller.control(body.get('action'),body.get('profile','pose'))
+            controller.control(body.get('action'),body.get('profile','pose'),body.get('source','video'))
             self.send_json(controller.snapshot(''))
         except (ValueError,OSError,TypeError) as exc:
             self.send_json({'error':str(exc)},400)
