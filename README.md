@@ -4,7 +4,27 @@
 
 **当前是已跑通视觉处理与网页展示的课程项目原型。** 2026 年 11 月 13 日已接通 USB 摄像头实时输入；LCD 实机显示、毫米波雷达、车辆 CAN、呼吸检测、儿童遗留告警及整车联动尚未完成。模型输出不代表已经达到准确率或安全验收要求。
 
-## 当前能力
+## 没有树莓派也能开发网页
+
+只需 Python 3.10+，在仓库根目录运行：
+
+```sh
+python live-web/serve.py --mode mock
+```
+
+打开 `http://127.0.0.1:8766`。Windows 也可用 `py -3`，Linux/macOS 可用 `python3`。页面明确标注模拟模式，可测试推理中、组员占用、完成、异常、暂停恢复和删除当前模拟结果；不需要模型运行依赖或摄像头。模拟数据不代表实际识别效果，删除不涉及真实文件。
+
+本仓库维护本地网页和树莓派流程，**暂不纳入另一个云端测试网站**。尚未合并本批 PR 时，请切到 `feat/local-mock-collaboration` 分支使用新增模式。
+
+- [小组启动、分支协作与发布](docs/workflow.md)
+- [开发规则、五人职责和固定路径](docs/development.md)
+- [本地接口和状态契约](docs/api.md)
+- [AI 开发入口](AGENTS.md)
+- [本批验证记录](docs/validation/local-development.md)
+
+统一检查：`python scripts/check.py`。模拟服务无需安装任何 Python 第三方包。
+
+## 真实推理当前能力
 
 | 部分 | 当前状态 |
 | --- | --- |
@@ -13,7 +33,7 @@
 | 儿童座椅及朝向 | 模型和流程已接入，缺专项样本验证 |
 | 危险姿态 | 有骨架几何规则，未实现头部距仪表台 20 cm 的实际距离判断 |
 | 座位区域 | 前排区域和后排统计；后排左中右独立状态尚未完整实现 |
-| 网页控制 | 开始、暂停、继续、停止、模式切换；USB 摄像头和已有视频切换；视频循环推理 |
+| 网页控制 | 开始、暂停、继续、停止；停止后切换模式/输入；USB 摄像头和已有视频；视频循环推理 |
 | 硬件加速 | 正式流程使用 ONNX Runtime CPU；独立 RTMPose ncnn/Vulkan GPU 实验已跑通但明显更慢，未切换正式流程；RKNN 需要 Rockchip NPU |
 
 选择 USB 摄像头时，输入来自现场采集的最新画面；选择已有视频时，输入是预录的。两种模式的网页结果都由树莓派现场重新计算，不是播放提前推理好的结果录像。随仓库提供的视频本身已有标注框，只适合验证流程和速度，不能用于独立准确率评估。
@@ -86,11 +106,14 @@ sh run-demo.sh --profile pose --camera 0 --frames -1 --display --no-roi --tag ca
 
 ```text
 greey0417/             C++ 源码、模型、配置、ARM64 运行库
-live-web/             实时网页和 Python HTTP 服务
+live-web/             同一网页、HTTP/会话服务、真实/模拟适配、assets 与合成 fixtures
 live-worker.py        启动 C++ 推理并传递同帧结果
 config/               两种模式的可迁移启动参数
 samples/              随原项目提供的已标注视频
 docs/                 小组介绍 Word、原部署记录和性能数据
+tests/                离线行为回归和可选浏览器验收
+scripts/              统一离线检查及可选树莓派检查
+AGENTS.md             AI 开发硬约束与文档入口
 assets-manifest.json  模型、运行库、示例视频的来源与 SHA-256
 build.sh              CPU 路线编译
 prepare-input.py      准备裁剪后的视频输入
