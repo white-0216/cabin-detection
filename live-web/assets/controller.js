@@ -5,37 +5,39 @@ const stateNames = {starting:'正在加载模型…', running:'正在推理', pa
     stopped:'已停止 / 空闲', completed:'检测完成', occupied:'设备被占用', error:'检测异常'};
 let snapshot = null, frameKey = '', generation = null, busy = false, requestEpoch = 0;
 let connected = false;
+let displayTimes = [];
 
 function markDisabledMetrics(profile) {
     if (profile !== 'pose') return;
     for (const seat of ['driver', 'codriver']) {
         for (const suffix of ['age', 'gender', 'height', 'bodytype', 'bodytype-card', 'bodytype-summary']) {
-            el(`${seat}-${suffix}`).textContent = '未启用';
+            setText(el(`${seat}-${suffix}`), '未启用');
         }
-        el(`${seat}-bodytype-badge`).textContent = '体型未启用';
+        setText(el(`${seat}-bodytype-badge`), '体型未启用');
         el(`${seat}-bodytype-badge`).className = 'bodytype-badge off';
     }
 }
 
 function resetDisplay(profile) {
     frameKey = '';
+    displayTimes = [];
+    setText(el('display-rate'), '网页更新：等待画面');
     currentState = null;
     el('live-image').removeAttribute('src');
     el('live-image').hidden = true;
     el('live-placeholder').hidden = false;
-    el('live-placeholder').textContent = '暂无本次结果，选择输入后点击开始';
+    setText(el('live-placeholder'), '暂无本次结果，选择输入后点击开始');
     el('live-progress').value = 0;
-    for (const id of ['live-ms', 'live-position', 'live-targets', 'live-belt']) el(id).textContent = '—';
-    updateUI(defaultState);
-    markDisabledMetrics(profile);
+    for (const id of ['live-ms', 'live-position', 'live-targets', 'live-belt']) setText(el(id), '—');
+    if (updateUI(defaultState, profile)) markDisabledMetrics(profile);
 }
 
 function updateControls() {
     const running = active(snapshot?.status), locked = !!snapshot?.occupied;
     el('start-live').disabled = busy || !connected || locked || running;
-    el('start-live').textContent = locked ? '设备使用中' : snapshot?.mode === 'mock' ? '开始模拟检测' : '开始推理';
+    setText(el('start-live'), locked ? '设备使用中' : snapshot?.mode === 'mock' ? '开始模拟检测' : '开始推理');
     el('pause-live').disabled = busy || !connected || !['running', 'paused'].includes(snapshot?.status);
-    el('pause-live').textContent = snapshot?.status === 'paused' ? '继续' : '暂停';
+    setText(el('pause-live'), snapshot?.status === 'paused' ? '继续' : '暂停');
     el('stop-live').disabled = busy || !connected || !running;
     el('preview-mode').disabled = el('input-source').disabled = busy || running || locked;
     el('apply-scenario').disabled = busy || !connected;
@@ -62,26 +64,31 @@ async function renderLive(data, epoch) {
     }
     snapshot = data;
     connected = true;
-    el('mode-badge').textContent = mock ? '模拟开发模式 · 非真实 AI 检测' : '真实推理模式 · 树莓派 CPU';
+    document.body.classList.toggle('pi-display', !mock);
+    setText(el('mode-badge'), mock ? '模拟开发模式 · 非真实 AI 检测' : '真实推理模式 · 树莓派 CPU');
     el('mock-controls').hidden = !data.capabilities.scenarios;
-    el('occupancy').textContent = data.occupied
+    setText(el('occupancy'), data.occupied
         ? `${data.occupied.name} 正在使用。${data.occupied.external ? '请协调后使用；此处为模拟占用。' : '先停止，再切换输入或开始新任务。'}`
-        : '设备空闲，可以开始。';
-    el('execution-label').textContent = mock ? '无硬件界面开发 · 使用合成帧与状态' : '现场逐帧推理 · 骨架与状态同步更新';
-    el('input-title').textContent = mock ? '模拟输入 · 640 × 480' : camera ? 'USB 摄像头 · 640 × 480' : '已有视频 · 640 × 480';
-    el('input-description').textContent = mock ? '开始后约 9 秒完成；也可切换固定场景' : camera ? '实时采集最新画面，丢弃积压帧' : '完整片段 7.5 秒 / 225 帧';
-    el('input-note').textContent = mock ? '画面、数值和耗时均为合成示例，不能作为准确率或性能结果。'
+        : '设备空闲，可以开始。');
+    setText(el('execution-label'), mock ? '无硬件界面开发 · 使用合成帧与状态' : '现场逐帧推理 · 骨架与状态同步更新');
+    setText(el('input-title'), mock ? '模拟输入 · 640 × 480' : camera ? 'USB 摄像头 · 640 × 480' : '已有视频 · 640 × 480');
+    setText(el('input-description'), mock ? '开始后约 9 秒完成；也可切换固定场景' : camera ? '实时采集最新画面，丢弃积压帧' : '完整片段 7.5 秒 / 225 帧');
+    setText(el('input-note'), mock ? '画面、数值和耗时均为合成示例，不能作为准确率或性能结果。'
         : camera ? '摄像头尚未进行车内标定，座位名称只作界面分区，距离和体型估计尚未校准。'
-        : '样本带旧检测框，可能干扰识别；这里显示的是本轮重新计算的结果。';
-    el('live-belt-label').textContent = '左侧对象安全带';
-    el('live-status').textContent = data.error || stateNames[data.status] || data.status;
-    el('system-status-text').textContent = stateNames[data.status] || data.status;
-    el('live-fps').textContent = data.status === 'running' ? Number(data.received_fps).toFixed(1) : '—';
-    el('live-cycle').textContent = mock ? '模拟单次' : camera ? '持续采集' : (data.cycle || '—');
+        : '样本带旧检测框，可能干扰识别；这里显示的是本轮重新计算的结果。');
+    setText(el('live-belt-label'), '左侧对象安全带');
+    setText(el('live-status'), data.error || stateNames[data.status] || data.status);
+    setText(el('system-status-text'), stateNames[data.status] || data.status);
+    setText(el('live-fps'), data.status === 'running' ? Number(data.received_fps).toFixed(1) : '—');
+    if (data.status !== 'running') {
+        displayTimes = [];
+        setText(el('display-rate'), '网页更新：—');
+    }
+    setText(el('live-cycle'), mock ? '模拟单次' : camera ? '持续采集' : (data.cycle || '—'));
     el('live-progress').hidden = camera && !mock;
-    el('live-age').textContent = data.frame_age_s == null ? '等待首帧' : `最近一帧：${data.frame_age_s.toFixed(1)} 秒前`;
-    el('mock-result').textContent = data.has_result ? active(data.status)
-        ? '正在生成模拟结果，停止后才能删除' : `本次模拟结果 · ${stateNames[data.status]} · 可删除或重新开始` : '尚无模拟结果';
+    setText(el('live-age'), data.frame_age_s == null ? '等待首帧' : `最近一帧：${data.frame_age_s.toFixed(1)} 秒前`);
+    setText(el('mock-result'), data.has_result ? active(data.status)
+        ? '正在生成模拟结果，停止后才能删除' : `本次模拟结果 · ${stateNames[data.status]} · 可删除或重新开始` : '尚无模拟结果');
     if (active(data.status)) {
         el('preview-mode').value = data.profile;
         el('input-source').value = data.source;
@@ -92,22 +99,27 @@ async function renderLive(data, epoch) {
     // Mock previews may only use this repository's bundled fixture; no arbitrary HTML/URL.
     decoded.src = mock ? '/fixtures/cabin.svg' : 'data:image/jpeg;base64,' + f.jpeg;
     try { await decoded.decode(); }
-    catch (_) { if (epoch === requestEpoch) el('action-message').textContent = '画面解码失败，等待下一帧'; return; }
+    catch (_) { if (epoch === requestEpoch) setText(el('action-message'), '画面解码失败，等待下一帧'); return; }
     if (epoch !== requestEpoch || generation !== contextKey) return;
     el('live-image').src = decoded.src;
     el('live-image').alt = mock ? '模拟乘员及骨架示意图，非真实检测' : '树莓派当前帧推理画面';
     el('live-image').hidden = false;
     el('live-placeholder').hidden = true;
+    if (data.status === 'running' && data.frame_key !== frameKey) {
+        displayTimes.push(performance.now());
+        if (displayTimes.length > 30) displayTimes.shift();
+        const duration = displayTimes.at(-1) - displayTimes[0];
+        if (duration > 0) setText(el('display-rate'), `网页更新：${((displayTimes.length-1)*1000/duration).toFixed(1)} 帧/秒`);
+    }
     frameKey = data.frame_key;
     currentState = f.ui_state;
-    updateUI({...defaultState, ...f.ui_state});
-    markDisabledMetrics(data.profile);
+    if (updateUI({...defaultState, ...f.ui_state}, data.profile)) markDisabledMetrics(data.profile);
     // updateUI also writes the status label; keep task state authoritative.
-    el('system-status-text').textContent = stateNames[data.status] || data.status;
-    el('live-ms').textContent = Number(f.processing_ms).toFixed(0) + (mock ? ' ms（模拟）' : ' ms');
-    el('live-position').textContent = `${f.frame_id+1}${f.source_frames > 0 ? ' / '+f.source_frames : ''}`;
-    el('live-targets').textContent = f.ui_state.target_count;
-    el('live-belt').textContent = f.ui_state.driver_present ? normalizeBelt(f.ui_state.driver_belt_status).text : '未检测到左侧对象';
+    setText(el('system-status-text'), stateNames[data.status] || data.status);
+    setText(el('live-ms'), Number(f.processing_ms).toFixed(0) + (mock ? ' ms（模拟）' : ' ms'));
+    setText(el('live-position'), `${f.frame_id+1}${f.source_frames > 0 ? ' / '+f.source_frames : ''}`);
+    setText(el('live-targets'), f.ui_state.target_count);
+    setText(el('live-belt'), f.ui_state.driver_present ? normalizeBelt(f.ui_state.driver_belt_status).text : '未检测到左侧对象');
     if (f.source_frames > 0) {
         el('live-progress').max = f.source_frames;
         el('live-progress').value = f.frame_id+1;
@@ -120,21 +132,22 @@ async function command(action, scenario) {
     busy = true;
     const epoch = ++requestEpoch;
     updateControls();
-    el('action-message').textContent = '正在处理操作…';
+    setText(el('action-message'), '正在处理操作…');
     try {
         const data = await api(scenario ? '/api/mock' : '/api/control', scenario ? {scenario} : {
             action, profile:el('preview-mode').value, source:el('input-source').value,
         });
         await renderLive(data, epoch);
-        el('action-message').textContent = action === 'delete_result' ? '模拟结果已删除，可重新开始。' : '操作已完成';
+        setText(el('action-message'), action === 'delete_result' ? '模拟结果已删除，可重新开始。' : '操作已完成');
     } catch (error) {
         // Do not retry a timed-out mutation: query the authoritative state on the next poll.
-        el('action-message').textContent = error.message + '；将查询当前状态，不会自动重复操作。';
+        setText(el('action-message'), error.message + '；将查询当前状态，不会自动重复操作。');
     } finally { busy = false; updateControls(); }
 }
 
 async function pollLive() {
     const epoch = requestEpoch;
+    const started = performance.now();
     try {
         if (!busy) {
             const data = await api('/api/live?since=' + encodeURIComponent(frameKey));
@@ -143,11 +156,21 @@ async function pollLive() {
     } catch (error) {
         if (epoch === requestEpoch) {
             connected = false;
-            el('live-status').textContent = '连接中断：' + error.message;
-            el('system-status-text').textContent = '已断开';
+            displayTimes = [];
+            setText(el('display-rate'), '网页更新：—');
+            setText(el('live-status'), '连接中断：' + error.message);
+            setText(el('system-status-text'), '已断开');
             updateControls();
         }
-    } finally { setTimeout(pollLive, connected && active(snapshot?.status) ? 100 : 700); }
+    } finally {
+        // Budget the complete request/decode/render cycle, not another 100 ms after it.
+        // Keep one request in flight; poll at most 25 Hz and slow down with inference.
+        const running = connected && ['starting', 'running'].includes(snapshot?.status);
+        const interval = running
+            ? snapshot?.mode === 'mock' ? 100 : Math.max(40, Math.min(100, 500 / (snapshot?.received_fps || 10)))
+            : 700;
+        setTimeout(pollLive, Math.max(10, interval - (performance.now() - started)));
+    }
 }
 
 el('start-live').onclick = () => command('start');

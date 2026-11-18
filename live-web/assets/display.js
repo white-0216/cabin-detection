@@ -16,8 +16,15 @@ const defaultState = {
 };
 
 let currentState = null;
+let displayedStateKey = null;
 
 // ── Helpers ──────────────────────────────────────────
+// Setting unchanged textContent still replaces nodes and invalidates layout.
+function setText(element, value) {
+    const text = value == null ? '' : String(value);
+    if (element.textContent !== text) element.textContent = text;
+}
+
 function pt(v, fb = "--") {
     if (v === null || v === undefined || v === "") return fb;
     return String(v).replace(/_/g, " ");
@@ -70,12 +77,12 @@ function formatBodyTypeBadge(label, features = 0) {
 function setBodyTypeBadge(el, present, label, features) {
     if (!el) return;
     if (!present) {
-        el.textContent = "体型 --";
+        setText(el, "体型 --");
         el.className = "bodytype-badge off";
         return;
     }
     const k = pt(label, "unknown").toUpperCase();
-    el.textContent = formatBodyTypeBadge(label, features);
+    setText(el, formatBodyTypeBadge(label, features));
     el.className = `bodytype-badge ${k === "P5" || k === "P50" || k === "P95" ? "known" : "pending"}`;
 }
 
@@ -134,28 +141,33 @@ function setIndicator(el, mode, text) {
     if (!el) return;
     if (mode === "off") {
         el.className = "avatar-badge";
-        el.textContent = "";
+        setText(el, "");
     } else {
         el.className = `avatar-badge show ${mode}`;
-        el.textContent = text;
+        setText(el, text);
     }
 }
 
 // ── Badge ────────────────────────────────────────────
 function setBadge(el, mode, text) {
     if (!el) return;
-    el.textContent = text;
+    setText(el, text);
     el.className = `status-badge ${mode}`;
 }
 
 // ── Main update ──────────────────────────────────────
-function updateUI(data) {
-    document.getElementById("raw-data").textContent = JSON.stringify(data, null, 2);
-    document.getElementById("sys-frame").textContent = data.frame_id >= 0 ? data.frame_id : "--";
-    document.getElementById("sys-targets").textContent = data.target_count ?? 0;
-    document.getElementById("sys-rear").textContent = (data.rear_passenger_count ?? 0) + (data.rear_babyseat_count ?? 0);
-    document.getElementById("rear-passengers").textContent = data.rear_passenger_count ?? 0;
-    document.getElementById("rear-babyseats").textContent = data.rear_babyseat_count ?? 0;
+function updateUI(data, profile = 'full') {
+    setText(document.getElementById("raw-data"), JSON.stringify(data, null, 2));
+    setText(document.getElementById("sys-frame"), data.frame_id >= 0 ? data.frame_id : "--");
+    // The frame counter changes continuously; most detection labels do not.
+    const {frame_id, ...fields} = data;
+    const key = JSON.stringify([profile, fields]);
+    if (key === displayedStateKey) return false;
+    displayedStateKey = key;
+    setText(document.getElementById("sys-targets"), data.target_count ?? 0);
+    setText(document.getElementById("sys-rear"), (data.rear_passenger_count ?? 0) + (data.rear_babyseat_count ?? 0));
+    setText(document.getElementById("rear-passengers"), data.rear_passenger_count ?? 0);
+    setText(document.getElementById("rear-babyseats"), data.rear_babyseat_count ?? 0);
 
     // ── Driver ──────────────────────────────────────
     const dp = !!data.driver_present;
@@ -165,29 +177,29 @@ function updateUI(data) {
     const dav = document.getElementById("driver-avatar");
     if (dp) {
         dav.className = "avatar-inner driver";
-        dav.textContent = "D";
+        setText(dav, "D");
     } else {
         dav.className = "avatar-inner";
-        dav.textContent = "--";
+        setText(dav, "--");
     }
 
-    document.getElementById("driver-gender").textContent   = dp ? formatGender(data.driver_gender) : "--";
-    document.getElementById("driver-age").textContent      = dp ? pt(data.driver_age) : "--";
-    document.getElementById("driver-height").textContent   = dp ? formatHeight(data.driver_height_mm) : "--";
+    setText(document.getElementById("driver-gender"), dp ? formatGender(data.driver_gender) : "--");
+    setText(document.getElementById("driver-age"), dp ? pt(data.driver_age) : "--");
+    setText(document.getElementById("driver-height"), dp ? formatHeight(data.driver_height_mm) : "--");
     const driverBodytype = dp ? formatBodyType(data.driver_bodytype_label, data.driver_bodytype_conf, data.driver_bodytype_features) : "--";
-    document.getElementById("driver-bodytype").textContent = driverBodytype;
-    document.getElementById("driver-bodytype-card").textContent = driverBodytype;
-    document.getElementById("driver-bodytype-summary").textContent = driverBodytype;
+    setText(document.getElementById("driver-bodytype"), driverBodytype);
+    setText(document.getElementById("driver-bodytype-card"), driverBodytype);
+    setText(document.getElementById("driver-bodytype-summary"), driverBodytype);
     document.getElementById("driver-bodytype-card").className = `mc-value ${dp ? "text-ok" : "text-muted"}`;
     setBodyTypeBadge(document.getElementById("driver-bodytype-badge"), dp, data.driver_bodytype_label, data.driver_bodytype_features);
-    document.getElementById("driver-confidence-value").textContent = dp ? formatConf(data.driver_height_conf) : "--";
+    setText(document.getElementById("driver-confidence-value"), dp ? formatConf(data.driver_height_conf) : "--");
 
     const dPresentEl = document.getElementById("driver-present-text");
-    dPresentEl.textContent = dp ? "YES" : "NO";
+    setText(dPresentEl, dp ? "YES" : "NO");
     dPresentEl.className   = `mc-value ${dp ? "text-ok" : "text-muted"}`;
 
     const dBeltEl = document.getElementById("driver-belt-text");
-    dBeltEl.textContent = dp ? db.text : "N/A";
+    setText(dBeltEl, dp ? db.text : "N/A");
     dBeltEl.className   = `mc-value ${dp ? db.cls : "text-muted"}`;
 
     setIndicator(document.getElementById("driver-belt-indicator"), dp ? db.mode : "off", dp ? db.icon : "");
@@ -220,30 +232,30 @@ function updateUI(data) {
     setBadge(document.getElementById("codriver-status-badge"), codriverBadgeMode, codriverBadgeText);
     const cav = document.getElementById("codriver-avatar");
     cav.className = `avatar-inner ${codriverAvatarMode}`;
-    cav.textContent = codriverAvatarText;
+    setText(cav, codriverAvatarText);
 
-    document.getElementById("codriver-gender").textContent   = cp ? formatGender(data.codriver_gender) : "--";
-    document.getElementById("codriver-age").textContent      = cp ? pt(data.codriver_age) : "--";
-    document.getElementById("codriver-height").textContent   = cp ? formatHeight(data.codriver_height_mm) : "--";
+    setText(document.getElementById("codriver-gender"), cp ? formatGender(data.codriver_gender) : "--");
+    setText(document.getElementById("codriver-age"), cp ? pt(data.codriver_age) : "--");
+    setText(document.getElementById("codriver-height"), cp ? formatHeight(data.codriver_height_mm) : "--");
     const codriverBodytype = cp ? formatBodyType(data.codriver_bodytype_label, data.codriver_bodytype_conf, data.codriver_bodytype_features) : "--";
-    document.getElementById("codriver-bodytype").textContent = codriverBodytype;
-    document.getElementById("codriver-bodytype-card").textContent = codriverBodytype;
-    document.getElementById("codriver-bodytype-summary").textContent = codriverBodytype;
+    setText(document.getElementById("codriver-bodytype"), codriverBodytype);
+    setText(document.getElementById("codriver-bodytype-card"), codriverBodytype);
+    setText(document.getElementById("codriver-bodytype-summary"), codriverBodytype);
     document.getElementById("codriver-bodytype-card").className = `mc-value ${cp ? "text-warn" : "text-muted"}`;
     setBodyTypeBadge(document.getElementById("codriver-bodytype-badge"), cp, data.codriver_bodytype_label, data.codriver_bodytype_features);
-    document.getElementById("codriver-confidence-value").textContent = cp ? formatConf(data.codriver_height_conf) : "--";
+    setText(document.getElementById("codriver-confidence-value"), cp ? formatConf(data.codriver_height_conf) : "--");
 
     const cBeltEl = document.getElementById("codriver-belt-text");
-    cBeltEl.textContent = cp ? cb.text : "N/A";
+    setText(cBeltEl, cp ? cb.text : "N/A");
     cBeltEl.className   = `mc-value ${cp ? cb.cls : "text-muted"}`;
 
     const bsEl = document.getElementById("babyseat-text");
     if (cbs) {
-        bsEl.textContent = `已检测 · ${formatBabyseatDir(data.codriver_babyseat_dir)}`;
+        setText(bsEl, `已检测 · ${formatBabyseatDir(data.codriver_babyseat_dir)}`);
         bsEl.className = "mc-value text-warn";
         setIndicator(document.getElementById("babyseat-indicator"), "babyseat", "BS");
     } else {
-        bsEl.textContent = "NONE";
+        setText(bsEl, "NONE");
         bsEl.className = "mc-value text-muted";
         setIndicator(document.getElementById("babyseat-indicator"), "off", "");
     }
@@ -253,7 +265,7 @@ function updateUI(data) {
     if (ca) {
         alertPill.classList.add("show");
         alertBar.classList.add("show");
-        document.getElementById("abnormal-text").textContent = `⚠  ${abnormalText(data.codriver_abnormal_type)}`;
+        setText(document.getElementById("abnormal-text"), `⚠  ${abnormalText(data.codriver_abnormal_type)}`);
     } else {
         alertPill.classList.remove("show");
         alertBar.classList.remove("show");
@@ -262,4 +274,5 @@ function updateUI(data) {
     setRing("codriver-ring", cp ? (data.codriver_height_conf ?? 0) : 0);
     setArc("codriver-arc-path", cp ? (data.codriver_height_conf ?? 0) : 0,
         { hi: "rgba(180,132,69,0.9)", mid: "rgba(180,132,69,0.64)", lo: "rgba(180,132,69,0.28)" });
+    return true;
 }
