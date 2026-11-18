@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <iomanip>
 
 #include "dms_log.h"
 
@@ -780,6 +781,10 @@ bool PersonPipeline::load() {
 bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, const cv::Mat& ir_raw,
                          std::vector<PersonResult>& out_results) {
     out_results.clear();
+    if (experiment_schedule_.enabled() && (!std::getenv("DMS_EXPERIMENT_TRACE") || std::getenv("DMS_LIVE_PACKET"))) {
+        DMS_LOG_ERROR("Experimental scheduling requires an offline trace and is forbidden for live web packets");
+        return false;
+    }
     if (!det_loaded_ || !belt_loaded_ || !pose_loaded_) {
         DMS_LOG_ERROR("pipeline not loaded");
         return false;
@@ -821,6 +826,7 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
     const MetricSmoothConfig& metric_cfg = metric_cfg_;
 
     if (reset_temporal_state_requested_) {
+        experiment_schedule_.reset();
         behavior_tracks_.clear();
         behavior_frame_id_ = 0;
         behavior_next_track_id_ = 0;
@@ -830,6 +836,7 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
         bodytype_smoothers_.clear();
         reset_temporal_state_requested_ = false;
     }
+    experiment_schedule_.begin(frame.bgr);
     if (behavior_cfg.enable) {
         ++behavior_frame_id_;
         cleanup_behavior_tracks(behavior_tracks_, behavior_frame_id_, behavior_cfg);
@@ -895,9 +902,10 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
 
     // 1) detection (runs in parallel with mono)
     std::vector<FastestDet> dets;
+    const bool detector_fresh = !experiment_schedule_.track(dets);
     try {
         auto t_det_start = std::chrono::steady_clock::now();
-        bool det_ok = infer_fastestdet_onnx(cfg_.det_onnx, frame.bgr, det_labels_,
+        bool det_ok = !detector_fresh || infer_fastestdet_onnx(cfg_.det_onnx, frame.bgr, det_labels_,
                                             /*use_int8*/false, cfg_.det_conf,
                                             dets, "", nullptr);
         if (!det_ok) {
@@ -913,6 +921,7 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
         DMS_LOG_ERROR("fastestdet exception: " << e.what());
         return false;
     }
+    experiment_schedule_.remember(dets, detector_fresh);
 
     // Debug: save detection input with results drawn
     if (save_dbg) {
@@ -1324,9 +1333,13 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
             cv::Mat belt_input_tmp = ir_gray(belt_crop_rect).clone();
             MobilenetV3OnnxResult belt;
             const auto t_belt_start = std::chrono::steady_clock::now();
-            bool belt_ok = false;
+            // Conservative seat-local cache: only a unique candidate can reuse it.
+            const int cache_worker = indices.size()==1 ? front_worker_idx : -1;
+            if (cache_worker<0 && front_worker_idx>=0) experiment_schedule_.belts[front_worker_idx] = {};
+            bool belt_ok = experiment_schedule_.reuse_belt(cache_worker,belt_crop_rect,belt_input_tmp,belt);
+            const bool belt_reused = belt_ok;
             try {
-                belt_ok = infer_mobilenetv3_onnx(cfg_.belt_onnx, belt_input_tmp, belt_labels_, belt, "", nullptr);
+                if (!belt_reused) belt_ok = infer_mobilenetv3_onnx(cfg_.belt_onnx, belt_input_tmp, belt_labels_, belt, "", nullptr);
             } catch (const std::exception& e) {
                 DMS_LOG_ERROR("belt exception: " << e.what());
             }
@@ -1335,6 +1348,7 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
                 belt.label = "unknown";
                 belt.probability = 0.f;
             }
+            if (!belt_reused) experiment_schedule_.save_belt(cache_worker,belt_crop_rect,belt_input_tmp,belt);
             const auto t_belt_end = std::chrono::steady_clock::now();
             const auto belt_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(t_belt_end - t_belt_start).count();
@@ -1612,6 +1626,33 @@ bool PersonPipeline::run(const cv::Mat& bgr, const cv::Mat& depth_measured, cons
     }
 
     DMS_LOG_DEBUG("[pose onnx] persons=" << out_results.size());
+
+    if (const char* trace_path = std::getenv("DMS_EXPERIMENT_TRACE")) {
+        std::ofstream trace(trace_path, std::ios::app);
+        if (!trace) { DMS_LOG_ERROR("Cannot write experiment trace"); return false; }
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t_frame_start).count();
+        trace << "{\"frame\":" << experiment_schedule_.frame << ",\"ms\":" << ms
+              << ",\"detector_fresh\":" << (detector_fresh?"true":"false")
+              << ",\"detection_age_frames\":" << experiment_schedule_.frame-experiment_schedule_.detection_frame
+              << ",\"belt_source_frames\":[" << experiment_schedule_.belts[0].frame << "," << experiment_schedule_.belts[1].frame
+              << "],\"persons\":[";
+        bool first=true;
+        for (const auto& r:out_results) {
+            if (!first) trace << ','; first=false;
+            trace << "{\"seat\":" << std::quoted(r.seat_region) << ",\"class\":" << r.det.cls
+                  << ",\"bbox\":[" << r.det.bbox.x << ',' << r.det.bbox.y << ',' << r.det.bbox.width << ',' << r.det.bbox.height
+                  << "],\"belt\":" << std::quoted(r.belt_label) << ",\"foot\":" << (r.foot_on_dashboard?"true":"false")
+                  << ",\"head\":" << (r.head_near_dashboard?"true":"false") << ",\"keypoints\":[";
+            bool first_point=true;
+            for (const auto& p:r.kps2d) {
+                if (!first_point) trace << ',';first_point=false;
+                if (std::isfinite(p.x)&&std::isfinite(p.y)) trace << '[' << p.x << ',' << p.y << ']';
+                else trace << "null";
+            }
+            trace << "]}";
+        }
+        trace << "]}\n";
+    }
 
     DMS_LOG_DEBUG("[pipeline onnx] frame total = "
               << std::chrono::duration_cast<std::chrono::milliseconds>(

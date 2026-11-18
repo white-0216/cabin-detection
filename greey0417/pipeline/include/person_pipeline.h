@@ -18,6 +18,7 @@
 #include "height_estimate.h"
 #include "bodytype_classify.h"
 #include "seat_filter.h"
+#include "experiment_schedule.h"
 // DMS_RKNN_WAIT_TIMEOUT_MS=5000 DMS_LOG_LEVEL=3 ./build_rknn/pipeline/person_pipeline_app ...
 
 class PersonPipeline {
@@ -126,6 +127,7 @@ private:
     bool front_left_seat_roi_override_valid_{false};
     bool front_right_seat_roi_override_valid_{false};
     bool reset_temporal_state_requested_{false};
+    ExperimentSchedule experiment_schedule_;
 
     // Temporal tracking state (P1二: 全局状态消除 — previously thread_local globals)
     std::vector<BehaviorTrackState> behavior_tracks_;
