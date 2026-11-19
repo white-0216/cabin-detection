@@ -42,6 +42,10 @@ def main():
         request('start')
         first = wait_frame()
         assert first['jpeg'] and first['frame_id'] == first['ui_state']['frame_id']
+        assert first['observation_version'] == 1
+        assert first['observations']['target_count']['value'] == first['ui_state']['target_count']
+        assert all(event['synthetic'] is False and event['frame_id'] == first['frame_id']
+                   for event in first['events'])
         process = session.backend.proc
         assert request('pause')['status'] == 'paused'
         assert request('resume')['status'] == 'running'

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from inference_device import reserve_device
 
 p=argparse.ArgumentParser()
 p.add_argument('--profile',choices=['pose','full'],default='pose')
@@ -89,6 +90,12 @@ env.update(DMS_ORT_THREADS='2',DMS_ORT_SPIN='0',DMS_LOG_LEVEL='1')
 sequence=0
 cycle=0
 failed=False
+reservation = reserve_device()
+try:
+    device_fd = reservation.__enter__()
+except (RuntimeError, OSError) as exc:
+    emit({'kind':'status','status':'error','message':str(exc)})
+    raise SystemExit(1)
 try:
     with tempfile.TemporaryDirectory(prefix='dms-live-piadmin-',dir='/dev/shm') as folder:
         folder=Path(folder)
@@ -103,7 +110,8 @@ try:
             emit({'kind':'status','status':'starting','cycle':cycle,'profile':a.profile,'source':a.source})
             with (base/'results'/f'live-{a.profile}.log').open('w') as log:
                 with process_lock:
-                    process=subprocess.Popen(args,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT)
+                    process=subprocess.Popen(args,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,
+                                             pass_fds=(device_fd,))
                     if paused.is_set(): process.send_signal(signal.SIGSTOP)
                 last_frame=-1
                 while not stop.is_set():
@@ -148,3 +156,4 @@ finally:
             try: process.wait(timeout=4)
             except subprocess.TimeoutExpired: process.kill(); process.wait()
     if not failed: emit({'kind':'status','status':'stopped'})
+    reservation.__exit__(None, None, None)
