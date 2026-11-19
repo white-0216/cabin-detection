@@ -1,0 +1,2259 @@
+{
+  "video": {
+    "input_sha256": "d7ae19fdc292b4fd9e40099b91f89301f9bb91ced2a9223f08b1507bf0c475d3",
+    "frames": 225,
+    "warmup_frames_excluded": 5,
+    "repeats": 3,
+    "threads": 2,
+    "web_active": false,
+    "scope": "offline full C++ pipeline; visualization and output IO included only in wall time",
+    "input_note": "unlabelled input; comparisons are agreement with baseline, not accuracy",
+    "tiny_sha256": "a6c2f6a3896a4d51131d14d7a80a3d08b50f559af5a58a45d5b098aef510a70f",
+    "runs": [
+      {
+        "variant": "baseline",
+        "repeat": 1,
+        "mean_ms": 80.83560772727273,
+        "p95_ms": 120.109,
+        "core_fps": 12.37078594588972,
+        "wall_s": 21.510247210011585,
+        "wall_fps": 10.460130829890115,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 47.95,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 61.15,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "det3",
+        "repeat": 1,
+        "mean_ms": 71.97260181818181,
+        "p95_ms": 119.009,
+        "core_fps": 13.894176043909235,
+        "wall_s": 19.50362461799523,
+        "wall_fps": 11.53631719267204,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 61.15,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 64.45,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "belt3",
+        "repeat": 1,
+        "mean_ms": 77.28528,
+        "p95_ms": 117.192,
+        "core_fps": 12.939074555982717,
+        "wall_s": 20.695252025005175,
+        "wall_fps": 10.87205894995346,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 64.45,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 64.45,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "schedule3",
+        "repeat": 1,
+        "mean_ms": 68.94842045454546,
+        "p95_ms": 117.976,
+        "core_fps": 14.503595490766235,
+        "wall_s": 18.86191006199806,
+        "wall_fps": 11.928802505177757,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 64.45,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny",
+        "repeat": 1,
+        "mean_ms": 60.74955272727273,
+        "p95_ms": 86.9851,
+        "core_fps": 16.461026544333105,
+        "wall_s": 16.797123730997555,
+        "wall_fps": 13.3951504795302,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 65.0,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny_schedule3",
+        "repeat": 1,
+        "mean_ms": 49.98689681818182,
+        "p95_ms": 84.8531,
+        "core_fps": 20.005242646634315,
+        "wall_s": 14.497368454001844,
+        "wall_fps": 15.520058051493555,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 65.0,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "det3",
+        "repeat": 2,
+        "mean_ms": 72.85765318181818,
+        "p95_ms": 122.391,
+        "core_fps": 13.725394057155174,
+        "wall_s": 19.65547741399496,
+        "wall_fps": 11.447190788649939,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 65.55,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "belt3",
+        "repeat": 2,
+        "mean_ms": 78.56566090909091,
+        "p95_ms": 117.503,
+        "core_fps": 12.7282070618245,
+        "wall_s": 20.99698998799431,
+        "wall_fps": 10.715821654849139,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "schedule3",
+        "repeat": 2,
+        "mean_ms": 69.95503181818182,
+        "p95_ms": 120.238,
+        "core_fps": 14.294897364911106,
+        "wall_s": 19.07815419198596,
+        "wall_fps": 11.793593747895923,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.65,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.75,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny",
+        "repeat": 2,
+        "mean_ms": 61.996129545454544,
+        "p95_ms": 93.1581,
+        "core_fps": 16.130039202960507,
+        "wall_s": 17.172755359992152,
+        "wall_fps": 13.10214903102788,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 66.65,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 65.55,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny_schedule3",
+        "repeat": 2,
+        "mean_ms": 50.49829090909091,
+        "p95_ms": 90.6432,
+        "core_fps": 19.80265038672776,
+        "wall_s": 14.555204787990078,
+        "wall_fps": 15.458387791675321,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 65.55,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "baseline",
+        "repeat": 2,
+        "mean_ms": 79.134715,
+        "p95_ms": 114.688,
+        "core_fps": 12.636679111057644,
+        "wall_s": 21.148965246014996,
+        "wall_fps": 10.638818371617294,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "belt3",
+        "repeat": 3,
+        "mean_ms": 76.68132545454546,
+        "p95_ms": 112.421,
+        "core_fps": 13.04098480395689,
+        "wall_s": 20.63538572899415,
+        "wall_fps": 10.903600395695989,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "schedule3",
+        "repeat": 3,
+        "mean_ms": 69.42225954545455,
+        "p95_ms": 116.884,
+        "core_fps": 14.404601730735159,
+        "wall_s": 18.970671711023897,
+        "wall_fps": 11.860412927247696,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.65,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny",
+        "repeat": 3,
+        "mean_ms": 60.582260454545455,
+        "p95_ms": 85.4544,
+        "core_fps": 16.506482136801328,
+        "wall_s": 16.845432175003225,
+        "wall_fps": 13.356736571821253,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 66.65,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "tiny_schedule3",
+        "repeat": 3,
+        "mean_ms": 50.07251636363636,
+        "p95_ms": 85.2898,
+        "core_fps": 19.971035462603982,
+        "wall_s": 14.545116046996554,
+        "wall_fps": 15.469109993554202,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.1,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "baseline",
+        "repeat": 3,
+        "mean_ms": 79.02763136363636,
+        "p95_ms": 115.655,
+        "core_fps": 12.65380200247452,
+        "wall_s": 21.105930375983007,
+        "wall_fps": 10.66051086077842,
+        "fresh_detection_frames": 225,
+        "before": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      },
+      {
+        "variant": "det3",
+        "repeat": 3,
+        "mean_ms": 71.70413545454545,
+        "p95_ms": 116.916,
+        "core_fps": 13.946197017240632,
+        "wall_s": 19.4299496000167,
+        "wall_fps": 11.580060917904111,
+        "fresh_detection_frames": 121,
+        "before": {
+          "temperature_c": 66.65,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        },
+        "after": {
+          "temperature_c": 67.2,
+          "frequency_khz": 2400000,
+          "throttled": "throttled=0x0"
+        }
+      }
+    ]
+  },
+  "video_agreement": {
+    "baseline-r1": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "baseline-r2": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "baseline-r3": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "belt3-r1": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 12,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "belt3-r2": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 12,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "belt3-r3": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 12,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "det3-r1": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 24,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "det3-r2": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 24,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "det3-r3": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 24,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "schedule3-r1": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 26,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "schedule3-r2": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 26,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "schedule3-r3": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 26,
+      "danger_comparisons": 247,
+      "danger_differences": 4,
+      "keypoint_visibility_differences": 72,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 1.519653249106497,
+      "p95_keypoint_delta_image_px": 5.789268174821429,
+      "worst_frames": [
+        [
+          94.26735433330032,
+          175
+        ],
+        [
+          62.16155599725605,
+          84
+        ],
+        [
+          61.35272711950141,
+          217
+        ],
+        [
+          56.47630381850427,
+          205
+        ],
+        [
+          54.90775007228031,
+          144
+        ],
+        [
+          50.84277702879735,
+          211
+        ],
+        [
+          46.985006800042086,
+          224
+        ],
+        [
+          46.93577208270893,
+          81
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny-r1": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 50,
+      "danger_comparisons": 260,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 280,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 5.183295010290458,
+      "p95_keypoint_delta_image_px": 14.110755755805526,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          74.57883481256596,
+          154
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          55.19499999999999,
+          217
+        ],
+        [
+          48.37867253242897,
+          199
+        ],
+        [
+          47.909419741842,
+          26
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny-r2": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 50,
+      "danger_comparisons": 260,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 280,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 5.183295010290458,
+      "p95_keypoint_delta_image_px": 14.110755755805526,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          74.57883481256596,
+          154
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          55.19499999999999,
+          217
+        ],
+        [
+          48.37867253242897,
+          199
+        ],
+        [
+          47.909419741842,
+          26
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny-r3": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 50,
+      "danger_comparisons": 260,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 280,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 5.183295010290458,
+      "p95_keypoint_delta_image_px": 14.110755755805526,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          74.57883481256596,
+          154
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          55.19499999999999,
+          217
+        ],
+        [
+          48.37867253242897,
+          199
+        ],
+        [
+          47.909419741842,
+          26
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny_schedule3-r1": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 59,
+      "danger_comparisons": 247,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 293,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 5.389830185123828,
+      "p95_keypoint_delta_image_px": 14.781319629857109,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          91.39891633930898,
+          185
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          58.10553440938311,
+          217
+        ],
+        [
+          49.83459017590093,
+          200
+        ],
+        [
+          49.56628677841426,
+          60
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny_schedule3-r2": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 59,
+      "danger_comparisons": 247,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 293,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 5.389830185123828,
+      "p95_keypoint_delta_image_px": 14.781319629857109,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          91.39891633930898,
+          185
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          58.10553440938311,
+          217
+        ],
+        [
+          49.83459017590093,
+          200
+        ],
+        [
+          49.56628677841426,
+          60
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny_schedule3-r3": {
+      "frames": 225,
+      "count_difference_frames": 71,
+      "unmatched_baseline_targets": 138,
+      "unmatched_candidate_targets": 86,
+      "matched_targets": 549,
+      "belt_comparisons": 247,
+      "belt_differences": 59,
+      "danger_comparisons": 247,
+      "danger_differences": 7,
+      "keypoint_visibility_differences": 293,
+      "keypoint_slots": 4199,
+      "mean_bbox_iou": 0.9457722230788899,
+      "mean_keypoint_delta_image_px": 5.389830185123828,
+      "p95_keypoint_delta_image_px": 14.781319629857109,
+      "worst_frames": [
+        [
+          183.88193980105822,
+          50
+        ],
+        [
+          91.39891633930898,
+          185
+        ],
+        [
+          80.18474000706118,
+          158
+        ],
+        [
+          62.48467380886294,
+          29
+        ],
+        [
+          60.998184604133904,
+          56
+        ],
+        [
+          58.10553440938311,
+          217
+        ],
+        [
+          49.83459017590093,
+          200
+        ],
+        [
+          49.56628677841426,
+          60
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    }
+  },
+  "quality_agreement": {
+    "baseline-r1": {
+      "frames": 455,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 541,
+      "belt_comparisons": 489,
+      "belt_differences": 0,
+      "danger_comparisons": 489,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 8313,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          454
+        ],
+        [
+          0.0,
+          453
+        ],
+        [
+          0.0,
+          452
+        ],
+        [
+          0.0,
+          451
+        ],
+        [
+          0.0,
+          450
+        ],
+        [
+          0.0,
+          449
+        ],
+        [
+          0.0,
+          448
+        ],
+        [
+          0.0,
+          447
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "belt3-r1": {
+      "frames": 455,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 541,
+      "belt_comparisons": 489,
+      "belt_differences": 14,
+      "danger_comparisons": 489,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 8313,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          454
+        ],
+        [
+          0.0,
+          453
+        ],
+        [
+          0.0,
+          452
+        ],
+        [
+          0.0,
+          451
+        ],
+        [
+          0.0,
+          450
+        ],
+        [
+          0.0,
+          449
+        ],
+        [
+          0.0,
+          448
+        ],
+        [
+          0.0,
+          447
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "schedule3-r1": {
+      "frames": 455,
+      "count_difference_frames": 31,
+      "unmatched_baseline_targets": 23,
+      "unmatched_candidate_targets": 19,
+      "matched_targets": 518,
+      "belt_comparisons": 481,
+      "belt_differences": 34,
+      "danger_comparisons": 481,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 150,
+      "keypoint_slots": 8177,
+      "mean_bbox_iou": 0.9631433585744313,
+      "mean_keypoint_delta_image_px": 2.017433227484639,
+      "p95_keypoint_delta_image_px": 6.1838212296282125,
+      "worst_frames": [
+        [
+          83.95519296029285,
+          350
+        ],
+        [
+          83.40050044214362,
+          412
+        ],
+        [
+          83.14971600673093,
+          193
+        ],
+        [
+          77.7409873104272,
+          386
+        ],
+        [
+          76.8108552028944,
+          352
+        ],
+        [
+          75.40804055271565,
+          421
+        ],
+        [
+          75.30666369585096,
+          187
+        ],
+        [
+          74.7240733967307,
+          346
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "tiny-r1": {
+      "frames": 455,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 541,
+      "belt_comparisons": 489,
+      "belt_differences": 66,
+      "danger_comparisons": 489,
+      "danger_differences": 6,
+      "keypoint_visibility_differences": 512,
+      "keypoint_slots": 8313,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 7.027196036467476,
+      "p95_keypoint_delta_image_px": 20.625,
+      "worst_frames": [
+        [
+          141.33846787056947,
+          398
+        ],
+        [
+          116.60290200934107,
+          405
+        ],
+        [
+          112.54742596790034,
+          351
+        ],
+        [
+          111.3872661707791,
+          139
+        ],
+        [
+          109.4105358820621,
+          336
+        ],
+        [
+          106.47925511572662,
+          176
+        ],
+        [
+          100.41057714205216,
+          251
+        ],
+        [
+          100.170263791207,
+          175
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    }
+  },
+  "quality_note": "455 frames, 29.8976 seconds, actual capture 15.1851 fps; baseline timing excluded due to possible ffprobe overlap; no labelled accuracy",
+  "pose_cpu": {
+    "scope": "single model, host input/output included; excludes detection/preprocessing/web",
+    "hashes": {
+      "rgb": "ad4b573a8b4f539e3c59b1c84997e0be06ea834c72fe8013af3b703b92d777c5",
+      "onnx": "98d54d054f7963cf3d7b61272c9327e03ba8e39c410558464060f9c3af286a21",
+      "tiny": "a6c2f6a3896a4d51131d14d7a80a3d08b50f559af5a58a45d5b098aef510a70f",
+      "ncnn_param": "0f6612adc56f5e31e66f689e040614437d2de44332ec4ddb3754fd93b336fd5d",
+      "ncnn_bin": "91b53dd92f09850443d88c40ffef1abc98dedc8435302c8afeed073944f7bbbe"
+    },
+    "warmup": 8,
+    "timed_runs": 80,
+    "ort_version": "1.18.1",
+    "runs": [
+      {
+        "backend": "ort_s",
+        "threads": 2,
+        "repeat": 1,
+        "mean_ms": 39.40584320189373,
+        "p95_ms": 41.27687915461138,
+        "model_calls_per_s": 25.37694714148238,
+        "load_ms": 121.55720399459824,
+        "temperature_before": 54.55,
+        "temperature_after": 60.05,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 0.0,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 2,
+        "repeat": 1,
+        "mean_ms": 46.24777131284645,
+        "p95_ms": 49.63599934853846,
+        "model_calls_per_s": 21.622663570865424,
+        "load_ms": 74.26194398431107,
+        "temperature_before": 59.5,
+        "temperature_after": 61.15,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_t",
+        "threads": 2,
+        "repeat": 1,
+        "mean_ms": 21.761607412190642,
+        "p95_ms": 22.514381840301212,
+        "model_calls_per_s": 45.95248784057237,
+        "load_ms": 35.00390698900446,
+        "temperature_before": 61.15,
+        "temperature_after": 63.9,
+        "mean_keypoint_delta_input_px": 13.97761920286172,
+        "max_keypoint_delta_input_px": 191.51631784263188,
+        "visible_points": 93,
+        "visible_mean_delta_px": 3.861199103303789,
+        "tensor_max_abs_diff": 0.5822991132736206,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 1,
+        "repeat": 1,
+        "mean_ms": 66.00752590275079,
+        "p95_ms": 67.50030199327739,
+        "model_calls_per_s": 15.149787638962637,
+        "load_ms": 50.86659200605936,
+        "temperature_before": 61.7,
+        "temperature_after": 61.15,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.2442469596862793e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 1,
+        "repeat": 1,
+        "mean_ms": 57.53388556622667,
+        "p95_ms": 59.40387546288548,
+        "model_calls_per_s": 17.381061441590106,
+        "load_ms": 42.70451798220165,
+        "temperature_before": 61.7,
+        "temperature_after": 60.6,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 4,
+        "repeat": 1,
+        "mean_ms": 36.39171681461448,
+        "p95_ms": 40.103817312046885,
+        "model_calls_per_s": 27.47878054487421,
+        "load_ms": 50.284944009035826,
+        "temperature_before": 63.35,
+        "temperature_after": 66.65,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.6689300537109375e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 4,
+        "repeat": 1,
+        "mean_ms": 45.97667796369933,
+        "p95_ms": 56.95532825775444,
+        "model_calls_per_s": 21.750157781942082,
+        "load_ms": 47.118259011767805,
+        "temperature_before": 66.1,
+        "temperature_after": 68.3,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 2,
+        "repeat": 2,
+        "mean_ms": 45.61760166325257,
+        "p95_ms": 47.27212276338832,
+        "model_calls_per_s": 21.921362884922416,
+        "load_ms": 37.097814987646416,
+        "temperature_before": 67.2,
+        "temperature_after": 66.65,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_t",
+        "threads": 2,
+        "repeat": 2,
+        "mean_ms": 21.64666075077548,
+        "p95_ms": 22.64571870327927,
+        "model_calls_per_s": 46.19650169203005,
+        "load_ms": 31.19390699430369,
+        "temperature_before": 68.85,
+        "temperature_after": 67.75,
+        "mean_keypoint_delta_input_px": 13.97761920286172,
+        "max_keypoint_delta_input_px": 191.51631784263188,
+        "visible_points": 93,
+        "visible_mean_delta_px": 3.861199103303789,
+        "tensor_max_abs_diff": 0.5822991132736206,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 1,
+        "repeat": 2,
+        "mean_ms": 65.56729138792434,
+        "p95_ms": 67.28133304859512,
+        "model_calls_per_s": 15.251506945491604,
+        "load_ms": 50.310704013099894,
+        "temperature_before": 66.65,
+        "temperature_after": 64.45,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.2442469596862793e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 1,
+        "repeat": 2,
+        "mean_ms": 57.76437868880748,
+        "p95_ms": 59.82966721931007,
+        "model_calls_per_s": 17.31170701908305,
+        "load_ms": 42.212776985252276,
+        "temperature_before": 63.35,
+        "temperature_after": 62.8,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 4,
+        "repeat": 2,
+        "mean_ms": 35.56184677545389,
+        "p95_ms": 40.50301271490753,
+        "model_calls_per_s": 28.120024427140756,
+        "load_ms": 49.35853701317683,
+        "temperature_before": 65.0,
+        "temperature_after": 68.85,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.6689300537109375e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 4,
+        "repeat": 2,
+        "mean_ms": 46.01080500106036,
+        "p95_ms": 58.20892196934437,
+        "model_calls_per_s": 21.734025300729993,
+        "load_ms": 55.078852019505575,
+        "temperature_before": 67.2,
+        "temperature_after": 69.95,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 2,
+        "repeat": 2,
+        "mean_ms": 38.81860457586299,
+        "p95_ms": 40.14374968101037,
+        "model_calls_per_s": 25.760843567823397,
+        "load_ms": 48.36372201680206,
+        "temperature_before": 69.4,
+        "temperature_after": 69.4,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 0.0,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_t",
+        "threads": 2,
+        "repeat": 3,
+        "mean_ms": 21.783932935795747,
+        "p95_ms": 22.55158905463759,
+        "model_calls_per_s": 45.90539288508285,
+        "load_ms": 34.68292497564107,
+        "temperature_before": 68.85,
+        "temperature_after": 69.4,
+        "mean_keypoint_delta_input_px": 13.97761920286172,
+        "max_keypoint_delta_input_px": 191.51631784263188,
+        "visible_points": 93,
+        "visible_mean_delta_px": 3.861199103303789,
+        "tensor_max_abs_diff": 0.5822991132736206,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 1,
+        "repeat": 3,
+        "mean_ms": 65.60890757355082,
+        "p95_ms": 67.27776286570588,
+        "model_calls_per_s": 15.24183280873791,
+        "load_ms": 49.37681497540325,
+        "temperature_before": 67.75,
+        "temperature_after": 64.45,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.2442469596862793e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 1,
+        "repeat": 3,
+        "mean_ms": 58.25645501281542,
+        "p95_ms": 60.380226545385085,
+        "model_calls_per_s": 17.16547977009616,
+        "load_ms": 39.779240993084386,
+        "temperature_before": 64.45,
+        "temperature_after": 63.9,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 4,
+        "repeat": 3,
+        "mean_ms": 33.888666924030986,
+        "p95_ms": 37.94919085194124,
+        "model_calls_per_s": 29.508389994853538,
+        "load_ms": 50.4713139962405,
+        "temperature_before": 66.65,
+        "temperature_after": 70.5,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 1.6689300537109375e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 4,
+        "repeat": 3,
+        "mean_ms": 46.395964226758224,
+        "p95_ms": 54.5496968072257,
+        "model_calls_per_s": 21.553598824081856,
+        "load_ms": 55.15405599726364,
+        "temperature_before": 68.3,
+        "temperature_after": 69.95,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ort_s",
+        "threads": 2,
+        "repeat": 3,
+        "mean_ms": 39.13025071196898,
+        "p95_ms": 41.00847463560058,
+        "model_calls_per_s": 25.55567577015612,
+        "load_ms": 48.77100000157952,
+        "temperature_before": 69.95,
+        "temperature_after": 69.95,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 0.0,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      },
+      {
+        "backend": "ncnn_s",
+        "threads": 2,
+        "repeat": 3,
+        "mean_ms": 45.11635023736744,
+        "p95_ms": 49.28513958438998,
+        "model_calls_per_s": 22.16491349009331,
+        "load_ms": 33.555962989339605,
+        "temperature_before": 67.75,
+        "temperature_after": 69.4,
+        "mean_keypoint_delta_input_px": 0.0,
+        "max_keypoint_delta_input_px": 0.0,
+        "visible_points": 101,
+        "visible_mean_delta_px": 0.0,
+        "tensor_max_abs_diff": 9.462237358093262e-06,
+        "note": "agreement with ORT-s, not ground-truth accuracy"
+      }
+    ]
+  },
+  "threads": {
+    "1": {
+      "input_sha256": "d7ae19fdc292b4fd9e40099b91f89301f9bb91ced2a9223f08b1507bf0c475d3",
+      "frames": 225,
+      "warmup_frames_excluded": 5,
+      "repeats": 2,
+      "threads": 1,
+      "web_active": false,
+      "scope": "offline full C++ pipeline; visualization and output IO included only in wall time",
+      "input_note": "unlabelled input; comparisons are agreement with baseline, not accuracy",
+      "tiny_sha256": "a6c2f6a3896a4d51131d14d7a80a3d08b50f559af5a58a45d5b098aef510a70f",
+      "runs": [
+        {
+          "variant": "baseline",
+          "repeat": 1,
+          "mean_ms": 106.52968318181819,
+          "p95_ms": 121.842,
+          "core_fps": 9.38705504543051,
+          "wall_s": 27.38498848400195,
+          "wall_fps": 8.216180194176195,
+          "fresh_detection_frames": 225,
+          "before": {
+            "temperature_c": 66.1,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          },
+          "after": {
+            "temperature_c": 62.8,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          }
+        },
+        {
+          "variant": "baseline",
+          "repeat": 2,
+          "mean_ms": 106.22439863636363,
+          "p95_ms": 120.815,
+          "core_fps": 9.414033054903749,
+          "wall_s": 27.290752131986665,
+          "wall_fps": 8.244551081327081,
+          "fresh_detection_frames": 225,
+          "before": {
+            "temperature_c": 62.8,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          },
+          "after": {
+            "temperature_c": 61.7,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          }
+        }
+      ]
+    },
+    "4": {
+      "input_sha256": "d7ae19fdc292b4fd9e40099b91f89301f9bb91ced2a9223f08b1507bf0c475d3",
+      "frames": 225,
+      "warmup_frames_excluded": 5,
+      "repeats": 3,
+      "threads": 4,
+      "web_active": false,
+      "scope": "offline full C++ pipeline; visualization and output IO included only in wall time",
+      "input_note": "unlabelled input; comparisons are agreement with baseline, not accuracy",
+      "tiny_sha256": "a6c2f6a3896a4d51131d14d7a80a3d08b50f559af5a58a45d5b098aef510a70f",
+      "runs": [
+        {
+          "variant": "baseline",
+          "repeat": 1,
+          "mean_ms": 80.5498590909091,
+          "p95_ms": 119.628,
+          "core_fps": 12.41467100360031,
+          "wall_s": 21.574391116999323,
+          "wall_fps": 10.42903128898565,
+          "fresh_detection_frames": 225,
+          "before": {
+            "temperature_c": 56.75,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          },
+          "after": {
+            "temperature_c": 66.65,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          }
+        },
+        {
+          "variant": "baseline",
+          "repeat": 2,
+          "mean_ms": 81.46140363636364,
+          "p95_ms": 128.965,
+          "core_fps": 12.275752139797515,
+          "wall_s": 23.050890097016236,
+          "wall_fps": 9.76101135587491,
+          "fresh_detection_frames": 225,
+          "before": {
+            "temperature_c": 66.65,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          },
+          "after": {
+            "temperature_c": 67.75,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          }
+        },
+        {
+          "variant": "baseline",
+          "repeat": 3,
+          "mean_ms": 81.43407681818182,
+          "p95_ms": 126.781,
+          "core_fps": 12.279871511685506,
+          "wall_s": 21.718455283000367,
+          "wall_fps": 10.359852810347599,
+          "fresh_detection_frames": 225,
+          "before": {
+            "temperature_c": 67.75,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          },
+          "after": {
+            "temperature_c": 67.2,
+            "frequency_khz": 2400000,
+            "throttled": "throttled=0x0"
+          }
+        }
+      ]
+    }
+  },
+  "thread_agreement": {
+    "threads1-baseline-r1": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "threads1-baseline-r2": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "threads4-baseline-r1": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "threads4-baseline-r2": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    },
+    "threads4-baseline-r3": {
+      "frames": 225,
+      "count_difference_frames": 0,
+      "unmatched_baseline_targets": 0,
+      "unmatched_candidate_targets": 0,
+      "matched_targets": 687,
+      "belt_comparisons": 260,
+      "belt_differences": 0,
+      "danger_comparisons": 260,
+      "danger_differences": 0,
+      "keypoint_visibility_differences": 0,
+      "keypoint_slots": 4420,
+      "mean_bbox_iou": 1.0,
+      "mean_keypoint_delta_image_px": 0.0,
+      "p95_keypoint_delta_image_px": 0.0,
+      "worst_frames": [
+        [
+          0.0,
+          224
+        ],
+        [
+          0.0,
+          223
+        ],
+        [
+          0.0,
+          222
+        ],
+        [
+          0.0,
+          221
+        ],
+        [
+          0.0,
+          220
+        ],
+        [
+          0.0,
+          219
+        ],
+        [
+          0.0,
+          218
+        ],
+        [
+          0.0,
+          217
+        ]
+      ],
+      "note": "baseline agreement only; unmatched targets are not ground-truth misses"
+    }
+  }
+}

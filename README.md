@@ -21,6 +21,7 @@ python live-web/serve.py --mode mock
 - [本地接口和状态契约](docs/api.md)
 - [AI 开发入口](AGENTS.md)
 - [本批验证记录](docs/validation/local-development.md)
+- [无训练提速对照实验：速度、效果与采用结论](docs/validation/pi-inference-comparison.md)
 
 统一检查：`python scripts/check.py`。模拟服务无需安装任何 Python 第三方包。
 
