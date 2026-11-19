@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from session import DETECTION_SCENARIOS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,6 +100,7 @@ class MockBackend:
         self.elapsed, self.last, self.last_frame = 0, self.clock(), -1
         self.sequence = 0
         self.paused, self.auto_complete = False, True
+        self.scenario_name = None
 
     def _frame(self, index):
         frame = copy.deepcopy(self.fixture)
@@ -106,6 +108,26 @@ class MockBackend:
         frame.update(kind='frame', sequence=self.sequence, frame_id=index,
                      profile=self.profile, source=self.source, cycle=1)
         frame['ui_state']['frame_id'] = index
+        ui = frame['ui_state']
+        name = self.scenario_name
+        if name in DETECTION_SCENARIOS:
+            frame['scenario'] = name
+            frame['preview_url'] = '/fixtures/detection.svg#' + name
+            ui.update(target_count={'empty': 0, 'multiple': 3}.get(name, 1),
+                      driver_present=name == 'multiple', codriver_present=name != 'empty',
+                      rear_passenger_count=int(name == 'multiple'),
+                      codriver_abnormal=name == 'danger',
+                      codriver_abnormal_type='foot_on_dashboard' if name == 'danger' else None,
+                      codriver_belt_status='unknown' if name in ('empty', 'occluded') else 'unfastened')
+        for seat in ('driver', 'codriver'):
+            if not ui[seat + '_present']:
+                ui[seat + '_belt_status'] = 'unknown'
+            if not ui[seat + '_present'] or self.profile == 'pose':
+                for key in ('age', 'gender', 'bodytype_label'):
+                    ui[seat + '_' + key] = 'unknown'
+                for key in ('height_mm', 'height_conf', 'height_src', 'bodytype_conf', 'bodytype_src'):
+                    ui[seat + '_' + key] = None
+                ui[seat + '_bodytype_features'] = 0
         self.emit(frame)
 
     def tick(self):
@@ -135,8 +157,9 @@ class MockBackend:
 
     def load_scenario(self, name, profile, source, emit):
         self.start(profile, source, emit)
+        self.scenario_name = name
         self._frame(79 if name == 'completed' else 0)
-        if name == 'running':
+        if name == 'running' or name in DETECTION_SCENARIOS:
             self.elapsed, self.auto_complete = 0.6, False
         else:
             emit({'status': name, 'message': '模拟异常：摄像头断开。切换空闲后可重新开始。' if name == 'error' else None})

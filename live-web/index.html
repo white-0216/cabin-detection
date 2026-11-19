@@ -34,6 +34,8 @@
           <select id="mock-scenario">
             <option value="idle">空闲 / 初始状态</option><option value="running">持续推理中</option>
             <option value="busy">其他组员占用</option><option value="completed">检测完成</option><option value="error">检测异常</option>
+            <option value="multiple">多人占位</option><option value="empty">无目标</option>
+            <option value="occluded">遮挡，判断依据不足</option><option value="danger">副驾危险姿态提示</option>
           </select>
           <button id="apply-scenario" type="button">切换场景</button>
           <button id="delete-result" type="button" disabled>删除模拟结果</button>

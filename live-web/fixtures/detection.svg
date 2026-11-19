@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480">
+  <title>座位分区模拟场景</title>
+  <style>.scene{display:none}.scene:target{display:inline}text{font:22px sans-serif;fill:#fff;text-anchor:middle}</style>
+  <rect width="640" height="480" fill="#202c32"/>
+  <text x="320" y="50">模拟检测 · 座位分区示意</text>
+  <g stroke="#657980" stroke-width="3" fill="#33434a">
+    <rect x="75" y="100" width="200" height="160" rx="24"/>
+    <rect x="365" y="100" width="200" height="160" rx="24"/>
+    <rect x="120" y="288" width="400" height="85" rx="20"/>
+  </g>
+  <g id="multiple" class="scene"><text x="175" y="185">左侧乘员</text><text x="465" y="185">右侧乘员</text><text x="320" y="344">后排乘员 × 1</text></g>
+  <g id="empty" class="scene"><text x="320" y="420">未检测到目标</text></g>
+  <g id="occluded" class="scene"><text x="465" y="170">右侧乘员</text><text x="465" y="211">上身遮挡</text><text x="320" y="420">模拟判断依据不足</text></g>
+  <g id="danger" class="scene"><text x="465" y="170">右侧乘员</text><text x="465" y="211">脚搭仪表台</text><text x="320" y="420">模拟姿态告警</text></g>
+</svg>

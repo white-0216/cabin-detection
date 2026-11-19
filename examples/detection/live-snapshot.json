@@ -1,0 +1,173 @@
+{
+  "api_version": 1,
+  "mode": "pi",
+  "generation": 2,
+  "status": "running",
+  "profile": "pose",
+  "source": "video",
+  "error": null,
+  "has_result": true,
+  "capabilities": {
+    "scenarios": false,
+    "delete_result": false
+  },
+  "transport": "direct-pi",
+  "received_fps": 12.116009433340514,
+  "cycle": 1,
+  "frame_age_s": 0.006395239999960722,
+  "frame": {
+    "frame_id": 1,
+    "source_fps": 30,
+    "source_frames": 225,
+    "processing_ms": 77.9337,
+    "ui_state": {
+      "frame_id": 1,
+      "target_count": 2,
+      "driver_present": true,
+      "driver_age": "unknown",
+      "driver_gender": "unknown",
+      "driver_belt_status": "unfastened",
+      "driver_height_mm": null,
+      "driver_height_conf": null,
+      "driver_height_src": null,
+      "driver_bodytype_label": "unknown",
+      "driver_bodytype_conf": null,
+      "driver_bodytype_src": null,
+      "driver_bodytype_features": 0,
+      "codriver_present": false,
+      "codriver_age": "unknown",
+      "codriver_gender": "unknown",
+      "codriver_belt_status": "unknown",
+      "codriver_abnormal": false,
+      "codriver_abnormal_type": null,
+      "codriver_height_mm": null,
+      "codriver_height_conf": null,
+      "codriver_height_src": null,
+      "codriver_bodytype_label": "unknown",
+      "codriver_bodytype_conf": null,
+      "codriver_bodytype_src": null,
+      "codriver_bodytype_features": 0,
+      "codriver_babyseat_present": false,
+      "codriver_babyseat_dir": null,
+      "rear_passenger_count": 1,
+      "rear_babyseat_count": 0
+    },
+    "kind": "frame",
+    "sequence": 2,
+    "cycle": 1,
+    "profile": "pose",
+    "source": "video",
+    "observations": {
+      "target_count": {
+        "state": "reported",
+        "value": 2
+      },
+      "rear_passenger_count": {
+        "state": "reported",
+        "value": 1
+      },
+      "rear_babyseat_count": {
+        "state": "reported",
+        "value": 0
+      },
+      "driver.present": {
+        "state": "reported",
+        "value": true
+      },
+      "driver.belt_status": {
+        "state": "reported",
+        "value": "unfastened"
+      },
+      "driver.age": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "driver.gender": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "driver.height_mm": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "driver.bodytype_label": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "codriver.present": {
+        "state": "reported",
+        "value": false
+      },
+      "codriver.belt_status": {
+        "state": "no_target",
+        "value": null
+      },
+      "codriver.age": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "codriver.gender": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "codriver.height_mm": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "codriver.bodytype_label": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      },
+      "codriver.danger": {
+        "state": "no_target",
+        "value": null
+      },
+      "codriver.babyseat_present": {
+        "state": "reported",
+        "value": false
+      },
+      "codriver.babyseat_dir": {
+        "state": "disabled",
+        "value": null,
+        "reason": "profile"
+      }
+    },
+    "events": [
+      {
+        "schema_version": 1,
+        "kind": "change",
+        "frame_id": 1,
+        "time_s": 0.083,
+        "time_basis": "session_elapsed",
+        "source": "video",
+        "profile": "pose",
+        "synthetic": false,
+        "field": "target_count",
+        "state": "reported",
+        "value": 2
+      },
+      {
+        "schema_version": 1,
+        "kind": "change",
+        "frame_id": 1,
+        "time_s": 0.083,
+        "time_basis": "session_elapsed",
+        "source": "video",
+        "profile": "pose",
+        "synthetic": false,
+        "field": "rear_passenger_count",
+        "state": "reported",
+        "value": 1
+      }
+    ],
+    "observation_version": 1
+  }
+}

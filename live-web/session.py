@@ -3,9 +3,11 @@ from collections import deque
 import threading
 import time
 import uuid
+from observations import changes, observe
 
 ACTIVE = frozenset(('starting', 'running', 'paused'))
-SCENARIOS = ('idle', 'running', 'busy', 'completed', 'error')
+DETECTION_SCENARIOS = ('multiple', 'empty', 'occluded', 'danger')
+SCENARIOS = ('idle', 'running', 'busy', 'completed', 'error') + DETECTION_SCENARIOS
 
 
 class ApiError(ValueError):
@@ -34,6 +36,8 @@ class Session:
         self.received = None
         self.cycle = 0
         self.times = deque(maxlen=30)
+        self.previous_observations = None
+        self.first_received = None
         self.occupied = None
 
     def _accept(self, message, generation):
@@ -41,8 +45,20 @@ class Session:
             if generation != self.generation or self.status not in ACTIVE:
                 return
             if message.get('kind') == 'frame':
-                self.frame = message
                 self.received = self.clock()
+                if self.first_received is None:
+                    self.first_received = self.received
+                if message.get('cycle', 1) != self.cycle:
+                    self.previous_observations = None
+                synthetic = self.backend.mode == 'mock'
+                fields = observe(message.get('ui_state', {}), self.profile,
+                                 synthetic_occlusion=synthetic and message.get('scenario') == 'occluded')
+                events = changes(self.previous_observations, fields, frame_id=message['frame_id'],
+                                 time_s=round(self.received - self.first_received, 3),
+                                 time_basis='session_elapsed', source=self.source, profile=self.profile,
+                                 synthetic=synthetic)
+                self.frame = dict(message, observations=fields, events=events, observation_version=1)
+                self.previous_observations = fields
                 self.times.append(self.received)
                 self.cycle = message.get('cycle', self.cycle)
                 if self.status != 'paused':

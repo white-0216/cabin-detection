@@ -12,7 +12,7 @@ python live-web/serve.py --mode mock
 
 Windows 若没有 python 命令可用 `py -3 live-web/serve.py --mode mock`；Linux/macOS 使用 `python3`。浏览器打开 `http://127.0.0.1:8766`，必须看到“模拟开发模式 · 非真实 AI 检测”。端口冲突时加 `--port 8770`，访问对应端口。
 
-启动前先确认功能已合并到 main；尚在本次 PR 时先执行 `git fetch origin`、`git switch --track origin/feat/local-mock-collaboration`。不从过期的 main 开新功能，以免漏掉模拟开发支持。
+基础模拟模式已在 main。新增检测场景、真实样例和批量入口的分支及启动命令见[小组联调说明](team-inference.md)。
 
 页面操作：
 

@@ -1934,6 +1934,14 @@ int main(int argc, char** argv) {
     }
     cv::VideoWriter writer;
     int frame_idx = 0;
+    std::ofstream observations;
+    if (const char* output = std::getenv("DMS_BATCH_UI_JSONL")) {
+        observations.open(output);
+        if (!observations) {
+            std::cerr << "Cannot open batch observations" << std::endl;
+            return 1;
+        }
+    }
     enum class FrameProcessAction {
         Continue,
         Stop,
@@ -2011,8 +2019,22 @@ int main(int argc, char** argv) {
         }
         if (!ui_state_mgr.writeStateFile(cli.ui_state_file, frame_idx, results)) {
             std::cerr << "[ui] state file update failed at frame " << frame_idx << std::endl;
+            if (observations.is_open()) return FrameProcessAction::Fatal;
         }
 
+        if (observations.is_open()) {
+            const auto elapsed = std::chrono::steady_clock::now() - t_process_start;
+            // Export exactly the smoothed state used by the display, without updating it twice.
+            std::ifstream state(cli.ui_state_file);
+            if (!state) return FrameProcessAction::Fatal;
+            observations << "{\"processing_ms\":"
+                         << std::chrono::duration<double, std::milli>(elapsed).count()
+                         << ",\"ui_state\":";
+            std::string line;
+            while (std::getline(state, line)) observations << line;
+            observations << "}\n";
+            if (state.bad() || !observations) return FrameProcessAction::Fatal;
+        }
         printFrameSummary(frame_idx, results);
         printResultDetails(results);
         cv::Mat show = vis.empty() ? bgr_input : vis;
