@@ -6,9 +6,13 @@ import os
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from inference_device import reserve_offline_device
+
 VARIANTS = {'baseline': (1, 1, False), 'det3': (3, 1, False),
             'belt3': (1, 3, False), 'schedule3': (3, 3, False),
             'tiny': (1, 1, True), 'tiny_schedule3': (3, 3, True)}
@@ -30,9 +34,11 @@ def main():
     parser.add_argument('--no-roi', action='store_true')
     a = parser.parse_args()
     if a.frames < 10 or a.repeats < 1: parser.error('Use at least 10 frames and one repeat')
-    # Fail rather than contend with an existing model process.
-    if subprocess.run(['pgrep','-f','^.*build_pi_release/pipeline/person_pipeline_app'],stdout=subprocess.DEVNULL).returncode == 0:
-        raise RuntimeError('Another pipeline is active; stop it before benchmarking')
+    with reserve_offline_device() as device_fd:
+        run(a, device_fd)
+
+
+def run(a, device_fd):
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     config = json.loads((ROOT/'config/pose.json').read_text())
@@ -57,15 +63,18 @@ def main():
             if a.no_roi:setarg(args,'--front-seat-roi-file',folder/'unconfigured-roi.txt')
             if tiny: args[3]=str(a.tiny.resolve())
             env={**os.environ,**{k:v.replace('{ROOT}',str(ROOT)) for k,v in config['env_overrides'].items()}}
-            for key in ('DMS_LIVE_PACKET','DMS_LIVE_VIDEO'):env.pop(key,None)
+            for key in ('DMS_LIVE_PACKET', 'DMS_LIVE_VIDEO_LATEST', 'DMS_BATCH_UI_JSONL'):
+                env.pop(key, None)
             env.update(DMS_EXPERIMENT_TRACE=str(folder/'trace.jsonl'), DMS_EXPERIMENT_DET_INTERVAL=str(det),
                        DMS_EXPERIMENT_BELT_INTERVAL=str(belt),DMS_ORT_THREADS=str(a.threads),DMS_ORT_SPIN='0',DMS_LOG_LEVEL='3')
             before=thermal();started=time.perf_counter()
             with (folder/'run.log').open('w') as log:
-                subprocess.run(args,env=env,cwd=folder,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
+                subprocess.run(args,env=env,cwd=folder,stdout=log,stderr=subprocess.STDOUT,
+                               pass_fds=(device_fd,),check=True,timeout=180)
             wall=time.perf_counter()-started
             rows=[json.loads(s) for s in (folder/'trace.jsonl').read_text().splitlines()]
-            assert len(rows)==a.frames and [r['frame'] for r in rows]==list(range(a.frames)), 'Dropped or failed frames'
+            if [r['frame'] for r in rows] != list(range(a.frames)):
+                raise ValueError('Dropped or failed frames')
             values=[r['ms'] for r in rows[5:]]
             row={'variant':name,'repeat':repeat+1,'mean_ms':statistics.mean(values),
                  'p95_ms':sorted(values)[min(len(values)-1,int(.95*len(values)))],
@@ -76,4 +85,8 @@ def main():
             (out/'summary.json').write_text(json.dumps(report,indent=2))
             print(json.dumps(row),flush=True)
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    try:
+        main()
+    except RuntimeError as exc:
+        sys.exit(str(exc))

@@ -11,13 +11,15 @@ def iou(a,b):
     return inter/max(1,a[2]*a[3]+b[2]*b[3]-inter)
 
 def compare(reference,actual):
-    assert len(reference)==len(actual)
+    if len(reference) != len(actual):
+        raise ValueError("Different frame counts")
     result={'frames':len(reference),'count_difference_frames':0,'unmatched_baseline_targets':0,
             'unmatched_candidate_targets':0,'matched_targets':0,'belt_comparisons':0,'belt_differences':0,
             'danger_comparisons':0,'danger_differences':0,'keypoint_visibility_differences':0,'keypoint_slots':0}
     distances=[];overlaps=[];worst=[]
     for ref,act in zip(reference,actual):
-        assert ref['frame']==act['frame']
+        if ref['frame'] != act['frame']:
+            raise ValueError("Mismatched frame indices")
         result['count_difference_frames']+=len(ref['persons'])!=len(act['persons'])
         remaining=set(range(len(act['persons'])))
         frame_distances=[]

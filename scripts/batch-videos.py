@@ -16,7 +16,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "live-web"))
-from inference_device import reserve_device
+from inference_device import reserve_offline_device
 from observations import changes, observe
 
 EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"}
@@ -131,11 +131,6 @@ def main():
     binary = Path(config["args"][0].replace("{ROOT}", str(ROOT)))
     if not binary.is_file():
         parser.error("当前版本尚未编译，请执行 sh build.sh")
-    # Installed releases can predate the shared lock and accept a job at any time.
-    if shutil.which("systemctl"):
-        for unit in ("cabin-cloud-agent.service", "cabin-display.service"):
-            if subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit]).returncode == 0:
-                parser.error(f"{unit} 已启动，请先协调测试时段并停止该服务")
     revision = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                               text=True, capture_output=True) if shutil.which("git") else None
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
@@ -143,7 +138,7 @@ def main():
     report = {"version": 1, "run_id": run_id, "profile": args.profile, "sample_calibration": args.sample_calibration,
               "git_commit": revision.stdout.strip() if revision and not revision.returncode else None,
               "binary_sha256": digest(binary), "config_sha256": digest(config_path), "jobs": []}
-    with reserve_device() as device_fd:
+    with reserve_offline_device() as device_fd:
         out.mkdir(parents=True, exist_ok=False)
         print(out, flush=True)
         for index, video in enumerate(videos, 1):

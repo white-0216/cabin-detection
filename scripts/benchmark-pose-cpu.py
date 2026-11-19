@@ -5,12 +5,13 @@ import hashlib
 import json
 from pathlib import Path
 import statistics
+import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from inference_device import reserve_offline_device
+
 def main():
-    import numpy as np
-    import onnxruntime as ort
-    import ncnn
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--rgb',type=Path,required=True)
     p.add_argument('--onnx',type=Path,required=True)
@@ -18,7 +19,17 @@ def main():
     p.add_argument('--ncnn-param',type=Path,required=True)
     p.add_argument('--ncnn-bin',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
-    a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+    a = p.parse_args()
+    with reserve_offline_device():
+        run(a)
+
+
+def run(a):
+    import numpy as np
+    import onnxruntime as ort
+    import ncnn
+
+    a.output.mkdir(parents=True, exist_ok=False)
     raw=np.fromfile(a.rgb,dtype=np.uint8).reshape(-1,256,192,3)
     inputs=np.ascontiguousarray(((raw.astype(np.float32)-np.array([123.675,116.28,103.53],np.float32))/np.array([58.395,57.12,57.375],np.float32)).transpose(0,3,1,2))
     report={'scope':'single model, host input/output included; excludes detection/preprocessing/web',
@@ -39,12 +50,18 @@ def main():
             else:
                 net=ncnn.Net();net.opt.num_threads=threads;net.opt.use_vulkan_compute=False
                 net.opt.use_fp16_storage=False;net.opt.use_fp16_packed=False;net.opt.use_fp16_arithmetic=False;net.opt.use_bf16_storage=False
-                assert net.load_param(str(a.ncnn_param))==0 and net.load_model(str(a.ncnn_bin))==0
+                if net.load_param(str(a.ncnn_param)) != 0 or net.load_model(str(a.ncnn_bin)) != 0:
+                    raise RuntimeError("Failed to load ncnn model")
                 def infer(x):
                     with net.create_extractor() as ex:
-                        assert ex.input('in0',ncnn.Mat(x,batch_index=0).clone())==0
-                        c,y=ex.extract('out0');assert c==0
-                        c,z=ex.extract('out1');assert c==0
+                        if ex.input('in0', ncnn.Mat(x,batch_index=0).clone()) != 0:
+                            raise RuntimeError("Failed to set ncnn input")
+                        c,y=ex.extract('out0')
+                        if c != 0:
+                            raise RuntimeError("Failed to extract ncnn out0")
+                        c,z=ex.extract('out1')
+                        if c != 0:
+                            raise RuntimeError("Failed to extract ncnn out1")
                         return [y.numpy(batch_index=0).copy(),z.numpy(batch_index=0).copy()]
             load_ms=(time.perf_counter()-loaded)*1000
             for i in range(8):infer(inputs[i%len(inputs):i%len(inputs)+1])
@@ -54,8 +71,10 @@ def main():
                 start=time.perf_counter();infer(inputs[i%len(inputs):i%len(inputs)+1]);durations.append((time.perf_counter()-start)*1000)
             values=[infer(x[None]) for x in inputs]
             outputs=[np.stack([pair[j].reshape(17,-1) for pair in values]) for j in range(2)]
-            assert outputs[0].shape==(len(inputs),17,384) and outputs[1].shape==(len(inputs),17,512)
-            assert all(np.isfinite(x).all() for x in outputs)
+            if outputs[0].shape != (len(inputs),17,384) or outputs[1].shape != (len(inputs),17,512):
+                raise ValueError("Unexpected pose output shape")
+            if not all(np.isfinite(x).all() for x in outputs):
+                raise ValueError("Non-finite pose output")
             if reference is None:reference=outputs
             xy=lambda o:np.stack([o[0].argmax(-1),o[1].argmax(-1)],axis=-1)/2
             distances=np.linalg.norm(xy(reference)-xy(outputs),axis=-1)
@@ -76,4 +95,8 @@ def main():
             else:net.clear();del net
             gc.collect()
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    try:
+        main()
+    except RuntimeError as exc:
+        sys.exit(str(exc))

@@ -28,7 +28,6 @@ if a.image and a.camera is not None:
 base = Path(__file__).resolve().parent
 src = base / 'greey0417'
 out = base / 'results' / a.tag
-out.mkdir(parents=True, exist_ok=True)
 binary = base / 'build_pi_release/pipeline/person_pipeline_app'
 args = [str(binary),
         str(src/'models/FastestDet/babyseat-ap05-0.6751-352x352.onnx'),
@@ -63,7 +62,6 @@ if a.profile == 'full':
              '--gender-labels', 'female,male', '--camera-param-profile', 'ir']
 env = dict(os.environ, DMS_LOG_LEVEL='3')
 env['LD_LIBRARY_PATH'] = str(src/'third_party/onnxruntime-linux-aarch64-1.18.1/lib')+':'+env.get('LD_LIBRARY_PATH','')
-(out/'command.json').write_text(json.dumps({'args':args,'env_overrides':{k:env[k] for k in ['DMS_LOG_LEVEL','LD_LIBRARY_PATH','DMS_ORT_THREADS','DMS_ORT_SPIN'] if k in env},'profile':a.profile},indent=2))
 
 def thermal():
     r = {}
@@ -75,37 +73,40 @@ def thermal():
         r['throttled'] = result.stdout.strip() if result.returncode == 0 else 'unavailable to current user'
     return r
 
-before = thermal()
-start = time.monotonic()
-with reserve_device() as device_fd, (out/'inference.log').open('w') as f:
-    proc = subprocess.Popen(args, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT,
-                            pass_fds=(device_fd,))
-    samples=[]
-    while proc.poll() is None:
-        sample=thermal()
-        sample['elapsed_s']=time.monotonic()-start
-        try:
-            status=Path('/proc/%d/status'%proc.pid).read_text()
-            sample['rss_kib']=int(re.search(r'VmRSS:\s+(\d+)',status)[1])
-            sample['threads']=int(re.search(r'Threads:\s+(\d+)',status)[1])
-        except (OSError,TypeError): pass
-        samples.append(sample)
-        time.sleep(0.5)
-wall=time.monotonic()-start
-usage=resource.getrusage(resource.RUSAGE_CHILDREN)
-log=(out/'inference.log').read_text(errors='replace')
-rows=[(float(x),int(n)) for x,n in re.findall(r'\[pipeline onnx\] frame total = ([\d.]+) ms\s+persons=(\d+)',log)]
-steady=[x for x,n in rows[5:]] if len(rows)>5 else [x for x,n in rows]
-report={'exit_code':proc.returncode,'profile':a.profile,'input':('camera:'+str(a.camera)) if a.camera is not None else str(src/a.input),'input_note':'Live camera; calibration must match this camera' if a.camera is not None else ('Image; bundled calibration may not match this scene' if a.image else 'Previously annotated bundled video (or cropped camera area); not an independent accuracy set'),
-        'frames_measured':len(rows),'warmup_frames_excluded':5 if len(rows)>5 else 0,
-        'process_wall_s':wall,'process_cpu_s':usage.ru_utime+usage.ru_stime,'max_rss_kib':usage.ru_maxrss,
-        'thermal_before':before,'thermal_after':thermal(),'samples':samples,'frame_ms':[x for x,n in rows], 'persons_per_frame':[n for x,n in rows]}
-if steady:
-    report.update(mean_pipeline_ms=statistics.mean(steady),median_pipeline_ms=statistics.median(steady),
-                  p95_pipeline_ms=sorted(steady)[min(len(steady)-1,int(len(steady)*0.95))],
-                  pipeline_fps=1000/statistics.mean(steady))
-(out/'metrics.json').write_text(json.dumps(report,indent=2))
-print(json.dumps({k:v for k,v in report.items() if k not in ['samples','frame_ms','persons_per_frame']},indent=2),flush=True)
-if proc.returncode:
-    print(log[-3500:],flush=True)
-raise SystemExit(proc.returncode)
+with reserve_device() as device_fd:
+    out.mkdir(parents=True, exist_ok=True)
+    (out/'command.json').write_text(json.dumps({'args':args,'env_overrides':{k:env[k] for k in ['DMS_LOG_LEVEL','LD_LIBRARY_PATH','DMS_ORT_THREADS','DMS_ORT_SPIN'] if k in env},'profile':a.profile},indent=2))
+    before = thermal()
+    start = time.monotonic()
+    with (out/'inference.log').open('w') as f:
+        proc = subprocess.Popen(args, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT,
+                                pass_fds=(device_fd,))
+        samples=[]
+        while proc.poll() is None:
+            sample=thermal()
+            sample['elapsed_s']=time.monotonic()-start
+            try:
+                status=Path('/proc/%d/status'%proc.pid).read_text()
+                sample['rss_kib']=int(re.search(r'VmRSS:\s+(\d+)',status)[1])
+                sample['threads']=int(re.search(r'Threads:\s+(\d+)',status)[1])
+            except (OSError,TypeError): pass
+            samples.append(sample)
+            time.sleep(0.5)
+    wall=time.monotonic()-start
+    usage=resource.getrusage(resource.RUSAGE_CHILDREN)
+    log=(out/'inference.log').read_text(errors='replace')
+    rows=[(float(x),int(n)) for x,n in re.findall(r'\[pipeline onnx\] frame total = ([\d.]+) ms\s+persons=(\d+)',log)]
+    steady=[x for x,n in rows[5:]] if len(rows)>5 else [x for x,n in rows]
+    report={'exit_code':proc.returncode,'profile':a.profile,'input':('camera:'+str(a.camera)) if a.camera is not None else str(src/a.input),'input_note':'Live camera; calibration must match this camera' if a.camera is not None else ('Image; bundled calibration may not match this scene' if a.image else 'Previously annotated bundled video (or cropped camera area); not an independent accuracy set'),
+            'frames_measured':len(rows),'warmup_frames_excluded':5 if len(rows)>5 else 0,
+            'process_wall_s':wall,'process_cpu_s':usage.ru_utime+usage.ru_stime,'max_rss_kib':usage.ru_maxrss,
+            'thermal_before':before,'thermal_after':thermal(),'samples':samples,'frame_ms':[x for x,n in rows], 'persons_per_frame':[n for x,n in rows]}
+    if steady:
+        report.update(mean_pipeline_ms=statistics.mean(steady),median_pipeline_ms=statistics.median(steady),
+                      p95_pipeline_ms=sorted(steady)[min(len(steady)-1,int(len(steady)*0.95))],
+                      pipeline_fps=1000/statistics.mean(steady))
+    (out/'metrics.json').write_text(json.dumps(report,indent=2))
+    print(json.dumps({k:v for k,v in report.items() if k not in ['samples','frame_ms','persons_per_frame']},indent=2),flush=True)
+    if proc.returncode:
+        print(log[-3500:],flush=True)
+    raise SystemExit(proc.returncode)
