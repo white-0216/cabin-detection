@@ -10,6 +10,7 @@ import shutil
 import statistics
 import subprocess
 import time
+from inference_device import reserve_device
 
 p = argparse.ArgumentParser()
 p.add_argument('--profile', choices=['full', 'pose'], default='full')
@@ -76,8 +77,9 @@ def thermal():
 
 before = thermal()
 start = time.monotonic()
-with (out/'inference.log').open('w') as f:
-    proc = subprocess.Popen(args, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT)
+with reserve_device() as device_fd, (out/'inference.log').open('w') as f:
+    proc = subprocess.Popen(args, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT,
+                            pass_fds=(device_fd,))
     samples=[]
     while proc.poll() is None:
         sample=thermal()

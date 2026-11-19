@@ -97,7 +97,9 @@ async function renderLive(data, epoch) {
     if (!data.frame) return;
     const f = data.frame, decoded = new Image();
     // Mock previews may only use this repository's bundled fixture; no arbitrary HTML/URL.
-    decoded.src = mock ? '/fixtures/cabin.svg' : 'data:image/jpeg;base64,' + f.jpeg;
+    const preview = ['multiple', 'empty', 'occluded', 'danger'].includes(f.scenario)
+        ? '/fixtures/detection.svg#' + f.scenario : '/fixtures/cabin.svg';
+    decoded.src = mock ? preview : 'data:image/jpeg;base64,' + f.jpeg;
     try { await decoded.decode(); }
     catch (_) { if (epoch === requestEpoch) setText(el('action-message'), '画面解码失败，等待下一帧'); return; }
     if (epoch !== requestEpoch || generation !== contextKey) return;

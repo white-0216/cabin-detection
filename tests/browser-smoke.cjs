@@ -58,6 +58,12 @@ let browser;
     assert.equal(await page.locator('#start-live').isDisabled(), true);
     assert.ok((await page.locator('#occupancy').textContent()).includes('小李'));
     assert.equal(await page.locator('#live-image').isHidden(), true);
+    for (const [name, count] of [['multiple', 3], ['empty', 0], ['occluded', 1], ['danger', 1]]) {
+        await scenario(name, '正在推理');
+        await page.waitForFunction(([name, count]) =>
+            document.querySelector('#live-image').src.endsWith('/fixtures/detection.svg#' + name) &&
+            document.querySelector('#live-targets').textContent === String(count), [name, count]);
+    }
     await scenario('error', '模拟异常');
     await scenario('completed', '检测完成');
     await page.locator('#live-image').waitFor({state:'visible'});
