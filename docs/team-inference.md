@@ -1,10 +1,11 @@
 # 小组联调入口
 
-本分支为 `feat/team-inference-tools`。在干净的仓库副本执行下面两条命令，然后按自己的任务选择入口。
+在干净的仓库副本同步主分支，然后按自己的任务选择入口。
 
 ```sh
 git fetch origin --tags
-git switch feat/team-inference-tools
+git switch main
+git merge --ff-only origin/main
 ```
 
 | 使用者 | 从哪里开始 | 能看到什么 |

@@ -14,7 +14,7 @@ python live-web/serve.py --mode mock
 
 打开 `http://127.0.0.1:8766`。Windows 也可用 `py -3`，Linux/macOS 可用 `python3`。页面明确标注模拟模式，可测试推理中、组员占用、完成、异常、暂停恢复和删除当前模拟结果；不需要模型运行依赖或摄像头。模拟数据不代表实际识别效果，删除不涉及真实文件。
 
-联调工具位于 `feat/team-inference-tools` 分支。前端可切换四个检测场景，大模型同学可直接读取脱敏事件，测试同学可在树莓派批量处理视频。[小组联调、样例与恢复](docs/team-inference.md)
+前端可切换四个检测场景，大模型同学可直接读取脱敏事件，测试同学可在树莓派批量处理视频。[小组联调、样例与恢复](docs/team-inference.md)
 
 - [小组启动、分支协作与发布](docs/workflow.md)
 - [开发规则、五人职责和固定路径](docs/development.md)
