@@ -834,10 +834,14 @@ body::after {
 .preview-video video {display:block;width:100%;max-height:480px;background:#161616}
 .preview-video p {padding:12px 20px;font-size:12px;line-height:1.7}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Local inference shares the Pi with this browser. Keep decoration out of its budget. */
+.pi-display *, .pi-display *::before, .pi-display *::after { animation: none !important; transition: none !important; }
+.pi-display .hud-panel, .pi-display .card, .pi-display .status-badge { backdrop-filter: none; }
+.pi-display .panel-grid { content-visibility: auto; contain-intrinsic-size: auto 650px; }
 
 .live-stage{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:20px;margin-bottom:14px}
-.live-picture{background:#181817;border-radius:14px;overflow:hidden;aspect-ratio:4/3;position:relative;display:grid;place-items:center}
-.live-picture img{width:100%;height:100%;object-fit:contain;display:block}
+.live-picture{background:#181817;border-radius:14px;overflow:hidden;aspect-ratio:4/3;position:relative;display:grid;place-items:center;contain:layout paint}
+.live-picture img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .live-picture img[hidden]{display:none}
 #live-placeholder{color:#e9dfce;padding:30px;text-align:center;font-size:15px}
 .live-info{background:var(--panel-strong);border:1px solid var(--border);border-radius:14px;padding:24px;display:flex;flex-direction:column;justify-content:center}

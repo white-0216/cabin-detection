@@ -37,6 +37,8 @@ profile 为 `pose`/`full`，source 为 `camera`/`video`；start 缺省 pose/vide
 | cycle | 视频循环次数；未开始为 0，模拟通常为 1 |
 | transport | pi 为 direct-pi，mock 为 mock |
 
+页面将 `received_fps` 标为“后端输出”，另用最近 30 次不同帧画面提交的时间计算“网页更新”。后者是当前浏览器更新图片的速度，不是屏幕刷新率，也不是模型速度；暂停、停止、断线或新会话会清空这项统计。两者不同通常意味着浏览器没有显示每一份后端结果。
+
 ## 帧与检测字段
 
 - `kind="frame"`、`sequence` 为本代次内的帧序列；`frame_id` 为从 0 起的源帧编号；`source_frames` 是源总帧数，未知时不据此造进度。
