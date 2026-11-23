@@ -25,9 +25,10 @@ def observe(ui, profile, *, synthetic_occlusion=False):
                 item = reading(state="disabled", reason="profile")
             elif present is False:
                 item = reading(state="no_target")
+            elif synthetic_occlusion and seat == "codriver":
+                item = reading(state="unknown", reason="simulated_occlusion")
             elif present is not True or value in ("unknown", "", None):
-                reason = "simulated_occlusion" if synthetic_occlusion and seat == "codriver" else "unavailable"
-                item = reading(state="unknown", reason=reason)
+                item = reading(state="unknown", reason="unavailable")
             else:
                 item = reading(value)
             result[seat + "." + name] = item

@@ -103,6 +103,7 @@ class MockBackend:
         self.scenario_name = None
 
     def _frame(self, index):
+        self.last_frame = index
         frame = copy.deepcopy(self.fixture)
         self.sequence += 1
         frame.update(kind='frame', sequence=self.sequence, frame_id=index,

@@ -18,6 +18,27 @@ function markDisabledMetrics(profile) {
     }
 }
 
+function updateSystemStatus() {
+    const status = snapshot?.status || 'stopped';
+    const mode = !connected || status === 'error' ? 'offline'
+        : ['starting', 'paused'].includes(status) ? 'warning'
+        : ['stopped', 'completed', 'occupied'].includes(status) ? 'idle' : '';
+    el('status-dot').className = `status-dot ${mode}`;
+    el('status-dot-wrap').className = `status-dot-wrap ${mode}`;
+}
+
+function updateFreshness(data) {
+    const badge = el('live-freshness');
+    badge.hidden = el('live-image').hidden;
+    const labels = {
+        starting:'正在等待首帧', running:data.mode === 'mock' ? '模拟画面 · 持续更新' : '实时推理 · 持续更新',
+        paused:'已暂停 · 结果定格', stopped:'已停止 · 最后一帧', completed:'检测完成 · 最后一帧',
+        error:'异常中断 · 最后一帧', occupied:'设备占用中'
+    };
+    setText(badge, labels[data.status] || data.status);
+    badge.className = `live-freshness ${data.status === 'running' ? 'live' : 'stale'}`;
+}
+
 function resetDisplay(profile) {
     frameKey = '';
     displayTimes = [];
@@ -25,10 +46,12 @@ function resetDisplay(profile) {
     currentState = null;
     el('live-image').removeAttribute('src');
     el('live-image').hidden = true;
+    el('live-freshness').hidden = true;
     el('live-placeholder').hidden = false;
     setText(el('live-placeholder'), '暂无本次结果，选择输入后点击开始');
     el('live-progress').value = 0;
     for (const id of ['live-ms', 'live-position', 'live-targets', 'live-belt']) setText(el(id), '—');
+    resetEventDisplay();
     if (updateUI(defaultState, profile)) markDisabledMetrics(profile);
 }
 
@@ -76,10 +99,12 @@ async function renderLive(data, epoch) {
     setText(el('input-note'), mock ? '画面、数值和耗时均为合成示例，不能作为准确率或性能结果。'
         : camera ? '摄像头尚未进行车内标定，座位名称只作界面分区，距离和体型估计尚未校准。'
         : '样本带旧检测框，可能干扰识别；这里显示的是本轮重新计算的结果。');
-    setText(el('live-belt-label'), '左侧对象安全带');
+    setText(el('live-belt-label'), '主驾安全带');
     setText(el('live-status'), data.error || stateNames[data.status] || data.status);
     setText(el('system-status-text'), stateNames[data.status] || data.status);
-    setText(el('live-fps'), data.status === 'running' ? Number(data.received_fps).toFixed(1) : '—');
+    updateSystemStatus();
+    setText(el('live-fps'), data.status !== 'running' ? '—' : mock ? '模拟' : Number(data.received_fps).toFixed(1));
+    setText(el('live-rate-label'), mock ? '合成更新 · 非性能数据' : '帧 / 秒 · 后端输出');
     if (data.status !== 'running') {
         displayTimes = [];
         setText(el('display-rate'), '网页更新：—');
@@ -94,6 +119,7 @@ async function renderLive(data, epoch) {
         el('input-source').value = data.source;
     }
     updateControls();
+    updateFreshness(data);
     if (!data.frame) return;
     const f = data.frame, decoded = new Image();
     // Mock previews may only use this repository's bundled fixture; no arbitrary HTML/URL.
@@ -107,6 +133,7 @@ async function renderLive(data, epoch) {
     el('live-image').alt = mock ? '模拟乘员及骨架示意图，非真实检测' : '树莓派当前帧推理画面';
     el('live-image').hidden = false;
     el('live-placeholder').hidden = true;
+    updateFreshness(data);
     if (data.status === 'running' && data.frame_key !== frameKey) {
         displayTimes.push(performance.now());
         if (displayTimes.length > 30) displayTimes.shift();
@@ -115,13 +142,14 @@ async function renderLive(data, epoch) {
     }
     frameKey = data.frame_key;
     currentState = f.ui_state;
-    if (updateUI({...defaultState, ...f.ui_state}, data.profile)) markDisabledMetrics(data.profile);
+    if (updateUI({...defaultState, ...f.ui_state}, data.profile, f.observations || {})) markDisabledMetrics(data.profile);
+    updateEventDisplay(f.events);
     // updateUI also writes the status label; keep task state authoritative.
     setText(el('system-status-text'), stateNames[data.status] || data.status);
     setText(el('live-ms'), Number(f.processing_ms).toFixed(0) + (mock ? ' ms（模拟）' : ' ms'));
     setText(el('live-position'), `${f.frame_id+1}${f.source_frames > 0 ? ' / '+f.source_frames : ''}`);
-    setText(el('live-targets'), f.ui_state.target_count);
-    setText(el('live-belt'), f.ui_state.driver_present ? normalizeBelt(f.ui_state.driver_belt_status).text : '未检测到左侧对象');
+    const targetReading = f.observations?.target_count;
+    setText(el('live-targets'), targetReading?.state === 'unknown' ? '—' : targetReading?.value ?? f.ui_state.target_count);
     if (f.source_frames > 0) {
         el('live-progress').max = f.source_frames;
         el('live-progress').value = f.frame_id+1;
@@ -162,6 +190,8 @@ async function pollLive() {
             setText(el('display-rate'), '网页更新：—');
             setText(el('live-status'), '连接中断：' + error.message);
             setText(el('system-status-text'), '已断开');
+            updateSystemStatus();
+            updateFreshness({status:'error', mode:snapshot?.mode || 'mock'});
             updateControls();
         }
     } finally {

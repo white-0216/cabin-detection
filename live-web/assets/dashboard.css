@@ -859,3 +859,81 @@ body::after {
 .preview-controls button:disabled{opacity:.45;cursor:default}
 #start-live{background:#755637;color:#fff}
 @media(max-width:900px){.live-stage{grid-template-columns:1fr}.live-info{padding:20px}.live-rate{margin:14px 0}.live-picture{max-height:500px}}
+
+:root {
+    --muted: rgba(77, 58, 39, 0.72);
+    --green: #55705a;
+    --rose: #a54c42;
+    --amber: #a76823;
+}
+.live-info { justify-content: flex-start; }
+.live-freshness {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 2;
+    padding: 6px 10px;
+    border: 1px solid rgba(255,255,255,0.24);
+    border-radius: 999px;
+    background: rgba(24,24,23,0.84);
+    color: #fff8ee;
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+}
+.live-freshness.live { border-color: rgba(159,190,151,0.72); }
+.live-freshness.stale { border-color: rgba(239,191,122,0.82); color: #ffe0ae; }
+.current-summary { display: grid; gap: 9px; margin: 18px 0 8px; }
+.summary-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 12px;
+    padding: 11px 13px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--muted);
+    border-radius: 10px;
+    background: rgba(255,255,255,0.48);
+}
+.summary-seat { color: var(--text-hi); font-size: 13px; font-weight: 600; }
+.summary-state { color: var(--text-hi); font-size: 14px; font-weight: 700; }
+.summary-detail { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.summary-row.occupied { border-left-color: var(--green); }
+.summary-row.review { border-left-color: var(--amber); background: var(--amber-dim); }
+.summary-row.alert { border-left-color: var(--rose); background: var(--rose-dim); }
+.summary-row.alert .summary-state { color: var(--rose); }
+.summary-row.review .summary-state { color: var(--amber); }
+.live-rate { margin: 14px 0 8px; }
+.live-rate strong { font-size: 36px; }
+.performance-details { margin: 12px 0; }
+.performance-details summary { color: var(--text-hi); cursor: pointer; font-size: 13px; font-weight: 600; }
+.performance-details dl { margin-top: 10px; }
+.event-panel {
+    margin: 0 0 18px;
+    padding: 18px 22px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel-strong);
+}
+.event-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.event-heading h2 { color: var(--text-hi); font-size: 15px; }
+.event-heading span, .event-empty { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.event-empty { margin-top: 14px; }
+.event-list { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin-top: 12px; }
+.event-item { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.48); font-size: 13px; line-height: 1.5; }
+.event-item time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.event-item.review { background: var(--amber-dim); }
+.advanced-attributes { margin-bottom: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+.advanced-attributes > summary { padding: 13px 20px; color: var(--muted); cursor: pointer; font-size: 13px; }
+.advanced-attributes .bodytype-strip { margin: 0; border-top: 1px solid var(--border); }
+.status-badge.pending { border-color: rgba(167,104,35,0.35); background: var(--amber-dim); color: var(--amber); }
+.status-badge.pending::before { background: var(--amber); }
+.avatar-badge.pending { color: var(--amber); border-color: rgba(167,104,35,0.4); }
+.alert-bar.review { border-color: rgba(167,104,35,0.30); background: var(--amber-dim); color: var(--amber); animation: none; }
+.alert-pill-inline.review { border-color: rgba(167,104,35,0.30); background: var(--amber-dim); color: var(--amber); animation: none; }
+.status-dot.offline { background: var(--rose); }
+.status-dot-wrap.offline::before { background: var(--rose); }
+.status-dot.warning { background: var(--amber); }
+.status-dot-wrap.warning::before { background: var(--amber); }
+.status-dot.idle { background: var(--muted); animation: none; }
+.status-dot-wrap.idle::before { background: var(--muted); animation: none; }
+@media(max-width:700px){.event-list{grid-template-columns:1fr}.event-heading{align-items:flex-start}.live-freshness{top:8px;left:8px;font-size:11px}}
