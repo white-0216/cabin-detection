@@ -49,7 +49,7 @@
     <section class="development-panel" aria-label="运行模式">
       <strong id="mode-badge">正在连接本地服务…</strong>
       <p id="occupancy" role="status">正在读取状态</p>
-      <div id="mock-controls" hidden>
+      <details id="mock-controls" hidden><summary>模拟测试工具</summary>
         <p>模拟数据仅用于界面开发，不调用模型、不打开摄像头。完成和删除仅操作本机内存中的模拟结果。</p>
         <div class="preview-controls">
           <label for="mock-scenario">测试场景</label>
@@ -63,12 +63,16 @@
           <button id="delete-result" type="button" disabled>删除模拟结果</button>
         </div>
         <p id="mock-result" role="status">尚无模拟结果</p>
-      </div>
+      </details>
       <p id="action-message" role="status" aria-live="polite"></p>
+    </section>
+    <section class="demo-selector" aria-label="演示重点选择">
+      <div class="demo-selector-heading"><h2>演示重点</h2><span>只切换展示，不改变推理模式或画面叠加</span></div>
+      <div class="demo-buttons" role="group" aria-label="选择展示功能"><button type="button" data-demo-focus="overview" aria-pressed="true">全部概览</button><button type="button" data-demo-focus="occupants" aria-pressed="false">乘员检测</button><button type="button" data-demo-focus="pose" aria-pressed="false">人体姿态</button><button type="button" data-demo-focus="belt" aria-pressed="false">安全带检测</button><button type="button" data-demo-focus="babyseat" aria-pressed="false">儿童座椅</button><button type="button" data-demo-focus="face" aria-pressed="false">人脸与属性</button><button type="button" data-demo-focus="danger" aria-pressed="false">危险姿态</button><button type="button" data-demo-focus="seats" aria-pressed="false">座位判断</button></div>
     </section>
     <div class="live-stage">
       <div class="live-picture">
-        <img id="live-image" alt="等待树莓派输出骨架画面" hidden>
+        <img id="live-image" alt="等待当前帧检测画面" hidden>
         <div id="live-placeholder">选择输入来源，点击“开始推理”</div>
         <div id="live-freshness" class="live-freshness" hidden></div>
       </div>
@@ -76,15 +80,30 @@
         <div class="live-status" id="live-status" role="status">尚未开始</div>
         <h3 id="input-title">USB 摄像头 · 640 × 480</h3>
         <p class="live-caption" id="input-description">实时采集最新画面，丢弃积压帧</p>
+        <p id="live-info-warning" class="freshness-warning" role="status" hidden></p>
+        <section class="attention-panel" aria-labelledby="attention-title">
+          <div class="attention-heading"><h2 id="attention-title">当前关注项</h2><span id="result-frame-context">尚无检测结果</span></div>
+          <p class="attention-note">对应当前显示画面；切换演示重点不会隐藏关注项。</p>
+          <ul id="attention-list"><li>等待本次检测结果</li></ul>
+        </section>
+        <section id="demo-focus-panel" class="demo-focus-panel" aria-labelledby="demo-focus-title" hidden>
+          <div class="focus-title-row"><h2 id="demo-focus-title"></h2><span id="demo-focus-status" class="focus-status"></span></div>
+          <p id="demo-focus-description" class="focus-description"></p>
+          <dl id="demo-focus-readings" class="focus-readings"></dl>
+          <p id="demo-focus-limit" class="focus-limit"></p>
+          <div class="shooting-guide"><h3>拍摄提示</h3><p id="demo-focus-shooting"></p></div>
+        </section>
+        <details id="overview-readings" open><summary>其他座位与检测项目</summary>
         <div class="current-summary" aria-label="当前检测摘要">
-          <div class="summary-row vacant" id="summary-driver"><span class="summary-seat">主驾</span><strong class="summary-state">无人</strong><span class="summary-detail">等待检测数据</span></div>
-          <div class="summary-row vacant" id="summary-codriver"><span class="summary-seat">副驾</span><strong class="summary-state">无人</strong><span class="summary-detail">等待检测数据</span></div>
-          <div class="summary-row vacant" id="summary-rear"><span class="summary-seat">后排</span><strong class="summary-state">乘员 0</strong><span class="summary-detail">儿童座椅 0</span></div>
+          <div class="summary-row vacant" id="summary-driver"><span class="summary-seat">主驾</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-driver" aria-label="主驾逐项检测"></dl></div>
+          <div class="summary-row vacant" id="summary-codriver"><span class="summary-seat">副驾</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-codriver" aria-label="副驾逐项检测"></dl></div>
+          <div class="summary-row vacant" id="summary-rear"><span class="summary-seat">后排</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-rear" aria-label="后排逐项检测"></dl></div>
         </div>
-        <div class="live-rate"><strong id="live-fps">—</strong><span id="live-rate-label">帧 / 秒 · 后端输出</span></div>
-        <p class="live-caption" id="display-rate">网页更新：等待画面</p>
+        </details>
         <details class="performance-details">
           <summary>查看性能与帧信息</summary>
+          <div class="live-rate"><strong id="live-fps">—</strong><span id="live-rate-label">帧 / 秒 · 后端输出</span></div>
+          <p class="live-caption" id="display-rate">网页更新：等待画面</p>
           <dl><div><dt>单帧处理</dt><dd id="live-ms">—</dd></div>
           <div><dt>当前帧</dt><dd id="live-position">—</dd></div>
           <div><dt>循环次数</dt><dd id="live-cycle">—</dd></div>
@@ -102,8 +121,8 @@
       <ol id="event-list" class="event-list"></ol>
     </section>
     <p class="preview-note live-footnote">状态卡显示同帧输出的平滑结果；“待复核”表示依据不足，不代表安全或无人。位姿模式未启用年龄、性别、深度和体型估计。</p>
-    <details class="advanced-attributes">
-        <summary>查看体型估计摘要（次要信息）</summary>
+    <details class="advanced-attributes" id="more-attributes">
+        <summary>更多属性与逐项数据（年龄、性别、身体估计）</summary>
         <section class="bodytype-strip hud-panel">
         <div class="bodytype-summary">
             <div>
@@ -120,7 +139,6 @@
             <div class="bt-value" id="codriver-bodytype-summary">--</div>
         </div>
         </section>
-    </details>
 
     <!-- ── Main panels ────────────────────────────── -->
     <main class="panel-grid">
@@ -136,13 +154,13 @@
                     </div>
                     <div class="card-sub">DRIVER SEAT · FRONT-LEFT</div>
                 </div>
-                <div class="height-arc-wrap">
+                <div class="height-arc-wrap" hidden>
                     <svg class="height-arc-svg" id="driver-arc-svg" viewBox="0 0 70 40">
                         <path d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(141,146,113,0.18)" stroke-width="4" stroke-linecap="round"/>
                         <path id="driver-arc-path" d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(141,146,113,0.24)" stroke-width="4" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="94.2"/>
                     </svg>
                     <span class="height-arc-value" id="driver-confidence-value">--</span>
-                    <span class="height-arc-label">HT CONF</span>
+                    <span class="height-arc-label">身高估计置信值（非准确率）</span>
                 </div>
             </div>
 
@@ -208,13 +226,13 @@
                     </div>
                     <div class="card-sub">PASSENGER SEAT · FRONT-RIGHT</div>
                 </div>
-                <div class="height-arc-wrap">
+                <div class="height-arc-wrap" hidden>
                     <svg class="height-arc-svg" id="codriver-arc-svg" viewBox="0 0 70 40">
                         <path d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(180,132,69,0.18)" stroke-width="4" stroke-linecap="round"/>
                         <path id="codriver-arc-path" d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(180,132,69,0.24)" stroke-width="4" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="94.2"/>
                     </svg>
                     <span class="height-arc-value text-purple" id="codriver-confidence-value">--</span>
-                    <span class="height-arc-label">HT CONF</span>
+                    <span class="height-arc-label">身高估计置信值（非准确率）</span>
                 </div>
             </div>
 
@@ -288,6 +306,8 @@
             </div>
         </div>
     </div>
+
+    </details>
 
     <!-- ── Debug telemetry ────────────────────────── -->
     <div class="debug-card">

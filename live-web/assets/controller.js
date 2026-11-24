@@ -29,18 +29,34 @@ function updateSystemStatus() {
 
 function updateFreshness(data) {
     const badge = el('live-freshness');
+    updateResultContext({status:data.status, online:connected, stalled:data.status==='running' && data.frame_age_s>=5,
+        pending:!!displayedFrameMeta && !!data.frame_key && data.frame_key!==frameKey});
     badge.hidden = el('live-image').hidden;
     const labels = {
         starting:'正在等待首帧', running:data.mode === 'mock' ? '模拟画面 · 持续更新' : '实时推理 · 持续更新',
         paused:'已暂停 · 结果定格', stopped:'已停止 · 最后一帧', completed:'检测完成 · 最后一帧',
         error:'异常中断 · 最后一帧', occupied:'设备占用中'
     };
-    setText(badge, labels[data.status] || data.status);
-    badge.className = `live-freshness ${data.status === 'running' ? 'live' : 'stale'}`;
+    // Five seconds is a UI freshness threshold, not a model failure decision.
+    const stalled = data.status === 'running' && Number.isFinite(data.frame_age_s) && data.frame_age_s >= 5;
+    const waiting = el('live-image').hidden;
+    const label = waiting && ['starting', 'running'].includes(data.status) ? '等待首帧 · 尚无检测结果'
+        : stalled ? '结果更新延迟 · 保留最后一帧' : labels[data.status] || data.status;
+    setText(badge, label);
+    badge.className = `live-freshness ${data.status === 'running' && !stalled ? 'live' : 'stale'}`;
+    el('live-info-warning').hidden = !stalled;
+    setText(el('live-info-warning'), stalled ? `最近 ${data.frame_age_s.toFixed(1)} 秒无新结果，请检查输入或服务；当前数据是最后一帧。` : '');
+    if (stalled) {
+        displayTimes = [];
+        setText(el('display-rate'), '网页更新：停滞，保留最后一帧');
+    }
+
 }
 
 function resetDisplay(profile) {
     frameKey = '';
+    displayedFrameMeta = null;
+    updateResultContext({status:'stopped', online:connected, stalled:false, pending:false});
     displayTimes = [];
     setText(el('display-rate'), '网页更新：等待画面');
     currentState = null;
@@ -143,6 +159,8 @@ async function renderLive(data, epoch) {
     frameKey = data.frame_key;
     currentState = f.ui_state;
     if (updateUI({...defaultState, ...f.ui_state}, data.profile, f.observations || {})) markDisabledMetrics(data.profile);
+    displayedFrameMeta = {frameId:f.frame_id, cycle:f.cycle ?? data.cycle ?? 1};
+    updateResultContext({status:data.status, online:connected, stalled:data.status==='running' && data.frame_age_s>=5, pending:false});
     updateEventDisplay(f.events);
     // updateUI also writes the status label; keep task state authoritative.
     setText(el('system-status-text'), stateNames[data.status] || data.status);

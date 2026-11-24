@@ -268,6 +268,186 @@ function updateEventDisplay(events) {
     if (empty) empty.hidden = eventHistory.length > 0;
 }
 
+
+// Presentation only: never infer new detections or task lifecycle states.
+function setChecks(seat, rows) {
+    const list = document.getElementById(`checks-${seat}`);
+    list.replaceChildren();
+    for (const [label, value, tone = ""] of rows) {
+        const row = document.createElement("div");
+        const term = document.createElement("dt"), result = document.createElement("dd");
+        setText(term, label); setText(result, value);
+        result.className = tone;
+        row.append(term, result); list.append(row);
+    }
+}
+
+function showWaitingReadings(profile) {
+    for (const seat of ["driver", "codriver", "rear"]) {
+        setSummaryRow(seat, "等待检测", "尚未收到本次检测帧", "vacant");
+        setChecks(seat, (seat === "driver" ? ["安全带"] : seat === "codriver" ? ["安全带", "姿态", "儿童座椅"] : ["乘员目标", "儿童座椅目标"])
+            .map(label => [label, "等待检测"]));
+    }
+    for (const id of ["sys-targets", "sys-rear", "rear-passengers", "rear-babyseats", "live-belt"]) setText(document.getElementById(id), "—");
+    for (const seat of ["driver", "codriver"]) {
+        setBadge(document.getElementById(`${seat}-status-badge`), "vacant", "等待检测");
+        setText(document.getElementById(`${seat}-belt-text`), "等待检测");
+        for (const suffix of ["gender", "age", "height", "bodytype", "bodytype-card", "bodytype-summary"])
+            setText(document.getElementById(`${seat}-${suffix}`), profile === "pose" ? "未启用" : "等待检测");
+        setText(document.getElementById(`${seat}-bodytype-badge`), profile === "pose" ? "体型未启用" : "体型等待检测");
+    }
+    setText(document.getElementById("driver-present-text"), "等待检测");
+    setText(document.getElementById("babyseat-text"), "等待检测");
+}
+
+
+// Demo focus is presentation state only. It does not call /api/control or toggle models.
+let demoFocus = 'overview';
+let demoReadings = null;
+const demoFeatures = {
+    occupants: {title:'乘员检测', description:'观察人体检测框和检测目标数变化。', shooting:'一人入座，保持数秒，再增加一人。', limit:'检测目标数可能包括儿童座椅或误检，不等于总人数；人体框由后端画在画面中。'},
+    pose: {title:'人体姿态', description:'观察画面中的 17 点人体骨架随动作变化。', shooting:'正坐 → 抬手 → 转身；每个动作保持数秒。', limit:'接口没有逐点坐标或关键点可见性；不能据此确认 17 点均被检出，也不能独立开关骨架。'},
+    belt: {title:'安全带检测', description:'主驾与副驾分别展示已系、未系、仅系腰带或待复核。', shooting:'在静止车辆或安全演示环境中，依次展示三种系带状态，各保持数秒。', limit:'这里只展示模型发布结果，不能代替实际安全检查。'},
+    babyseat: {title:'儿童座椅', description:'分开展示座椅检出结果与前向、后向判断。', shooting:'同一座椅分别以两种安装方向拍摄，可使用空座椅。', limit:'当前朝向结果对应副驾区域，后排只有座椅目标计数；检出座椅不等于有儿童。', full:true},
+    face: {title:'人脸、年龄和性别', description:'将前排年龄段和性别估计提升到主要读数区。', shooting:'人脸清晰朝向镜头，保持数秒；不需要身份识别。', limit:'接口未提供人脸位置坐标，位置只能查看输出画面是否已绘制人脸框；属性为模型估计，不是身份或精确年龄。', full:true},
+    danger: {title:'危险姿态', description:'分别观察副驾前倾提示与抬腿风险提示。', shooting:'固定机位安全演示：正坐 → 前倾 → 恢复 → 抬腿 → 恢复；不要在行驶中演示。', limit:'由关键点几何规则触发，并非头距仪表台 20 cm 的实测；未触发不代表姿态安全。'},
+    seats: {title:'座位判断', description:'前排分区在位状态与后排区域乘员目标统计。', shooting:'主驾、副驾、后排依次坐人，核对位置与界面对应关系。', limit:'机位变化后需重新标定；前排名称只是分区，后排暂不提供左中右独立状态。'}
+};
+
+
+// This metadata belongs only to the image successfully committed to the page.
+let displayedFrameMeta = null;
+let resultView = {status:'stopped', online:false, stalled:false, pending:false};
+function resultContextText() {
+    const state = !resultView.online ? '已断开' : resultView.status === 'paused' ? '已暂停 · 已定格' :
+        resultView.status === 'stopped' ? '已停止 · 最后结果' : resultView.status === 'completed' ? '已完成 · 最后结果' :
+        resultView.status === 'error' ? '异常中断 · 最后结果' : resultView.stalled ? '更新延迟 · 最后结果' :
+        resultView.pending ? '新画面待显示' : resultView.status === 'running' ? '持续更新' : '等待画面';
+    if (!displayedFrameMeta) return `${resultView.online ? '等待首帧' : '尚无检测结果'} · ${state}`;
+    const cycle = displayedFrameMeta.cycle > 1 ? ` · 第 ${displayedFrameMeta.cycle} 轮` : '';
+    return `第 ${displayedFrameMeta.frameId + 1} 帧${cycle} · ${state}`;
+}
+function updateResultContext(view) {
+    resultView = view;
+    setText(document.getElementById('result-frame-context'), resultContextText());
+    renderFocusStatus();
+}
+function renderFocusStatus() {
+    if (demoFocus === 'overview' || !demoReadings) return;
+    const feature=demoFeatures[demoFocus];
+    const limited=feature.full && demoReadings.profile === 'pose';
+    const prefix=limited ? (demoFocus==='babyseat' ? '朝向未启用 · ' : '未启用 · ') : demoFocus==='pose' ? '画面展示 · ' : '';
+    setText(document.getElementById('demo-focus-status'),prefix+resultContextText());
+    document.getElementById('demo-focus-status').className=`focus-status ${limited || !resultView.online || resultView.stalled ? 'review' : ''}`;
+}
+function renderAttention() {
+    const list=document.getElementById('attention-list');
+    if (!demoReadings) return;
+    const {data:d, observations:o, profile}=demoReadings;
+    const messages=[];
+    const add=(text,tone='review')=>messages.push({text,tone});
+    if(d.frame_id<0) add('等待本次检测结果','neutral');
+    else {
+        for(const [key,label] of [['driver','主驾'],['codriver','副驾']]) {
+            const p=presenceState(o,key,d[key+'_present']);
+            if(p.unknown) add(`${label}：在位状态待复核`);
+            const belt=beltState(o,key,p.value,d[key+'_belt_status']);
+            if(belt.mode==='warn') add(`${label}：安全带${belt.text.startsWith('腰带') ? '仅系腰带' : belt.text.split(' / ')[0]}`,'alert');
+            else if(belt.mode==='pending' || p.value && belt.text.startsWith('未知')) add(`${label}：安全带待复核`);
+        }
+        const danger=getReading(o,'codriver.danger');
+        const value=danger?.state==='reported'?danger.value:d.codriver_abnormal?d.codriver_abnormal_type || 'unspecified_alert':'no_alert';
+        if(danger?.state==='unknown') add('副驾：姿态判断待复核');
+        else if((!danger || danger.state==='reported') && value!=='no_alert' && (d.codriver_present || danger?.state==='reported'))
+            add('副驾：'+(value==='unspecified_alert'?'姿态告警，类型待复核':abnormalText(value).split(' / ')[0]),'alert');
+        const baby=getReading(o,'codriver.babyseat_present');
+        if(baby?.state==='unknown') add('副驾：儿童座椅检出状态待复核');
+        if(profile==='full' && (baby?.state==='reported'?baby.value:d.codriver_babyseat_present)) {
+            const dir=getReading(o,'codriver.babyseat_dir');
+            if(dir?.state==='unknown' || !dir && !d.codriver_babyseat_dir) add('副驾：儿童座椅朝向待复核');
+        }
+        if(!messages.length) add('当前无规则告警；未触发不等于安全，关键点可见性未提供。','neutral');
+    }
+    // Alert/review ordering is display-only, not a new risk score.
+    messages.sort((a,b)=>(a.tone==='alert'?0:1)-(b.tone==='alert'?0:1));
+    list.replaceChildren();
+    for(const {text,tone} of messages) {
+        const li=document.createElement('li');li.className=`attention-${tone}`;
+        setText(li,text);list.append(li);
+    }
+}
+
+function focusReading(field, raw, formatter = String, needsFull = false, hasTarget = true) {
+    const {data, profile, observations} = demoReadings;
+    if (needsFull && profile === 'pose') return '未启用';
+    if (data.frame_id < 0) return '等待检测';
+    const item = getReading(observations, field);
+    if (item?.state === 'disabled') return '未启用';
+    if (item?.state === 'unknown') return '待复核';
+    if (item?.state === 'no_target') return '无目标';
+    if (item?.state === 'reported') return formatter(item.value);
+    if (!hasTarget) return '无目标';
+    return raw == null || raw === 'unknown' ? '待复核' : formatter(raw);
+}
+
+function renderDemoFocus() {
+    const panel = document.getElementById('demo-focus-panel');
+    const selected = demoFocus !== 'overview';
+    panel.hidden = !selected;
+    document.getElementById('overview-readings').classList.toggle('focus-secondary', selected);
+    for (const button of document.querySelectorAll('[data-demo-focus]'))
+        button.setAttribute('aria-pressed', String(button.dataset.demoFocus === demoFocus));
+    if (!selected || !demoReadings) return;
+    const feature = demoFeatures[demoFocus];
+    const {data:d, profile, observations:o} = demoReadings;
+    setText(document.getElementById('demo-focus-title'), feature.title);
+    setText(document.getElementById('demo-focus-description'), feature.description);
+    setText(document.getElementById('demo-focus-shooting'), feature.shooting);
+    const limited = feature.full && profile === 'pose';
+    renderFocusStatus();
+    setText(document.getElementById('demo-focus-limit'), (limited ? '需先停止推理，再切换为完整座舱流程；本按钮不会自动切换模型。 ' : '') + feature.limit);
+    const rows=[];
+    const read=(...args)=>focusReading(...args);
+    const presence=v=>v===true?'有人':'无人';
+    const seats=()=>{
+        rows.push(['主驾分区',read('driver.present',d.driver_present,presence)],['副驾分区',read('codriver.present',d.codriver_present,presence)],['后排乘员目标',read('rear_passenger_count',d.rear_passenger_count)]);
+    };
+    if(demoFocus==='occupants') { rows.push(['检测目标数',read('target_count',d.target_count)]); seats(); }
+    if(demoFocus==='seats') seats();
+    if(demoFocus==='pose') rows.push(['人体骨架',d.frame_id<0?'等待画面':'请查看主画面叠加'],['关键点有效数量','接口未提供']);
+    if(demoFocus==='belt') for(const [key,label] of [['driver','主驾'],['codriver','副驾']])
+        rows.push([label+'安全带',read(key+'.belt_status',d[key+'_belt_status'],v=>normalizeBelt(v).text.split(' / ')[0],false,d[key+'_present'])]);
+    if(demoFocus==='babyseat') rows.push(
+        ['副驾区域座椅',read('codriver.babyseat_present',d.codriver_babyseat_present,v=>v?'已检出':'未检出')],
+        ['副驾座椅朝向',read('codriver.babyseat_dir',d.codriver_babyseat_dir,v=>formatBabyseatDir(v).split(' / ')[0],true,d.codriver_babyseat_present)],
+        ['后排座椅目标',read('rear_babyseat_count',d.rear_babyseat_count)]);
+    if(demoFocus==='face') for(const [key,label] of [['driver','主驾'],['codriver','副驾']]) {
+        rows.push([label+'年龄段',read(key+'.age',d[key+'_age'],String,true,d[key+'_present'])],
+            [label+'性别估计',read(key+'.gender',d[key+'_gender'],v=>formatGender(v).split(' / ')[0],true,d[key+'_present'])]);
+    }
+    if(demoFocus==='danger') {
+        const value=o['codriver.danger']?.state==='reported'?o['codriver.danger'].value:
+            d.codriver_abnormal ? d.codriver_abnormal_type || 'unspecified_alert' : 'no_alert';
+        for(const [label,type] of [['副驾前倾','head_near_dashboard'],['副驾抬腿','foot_on_dashboard']])
+            rows.push([label,read('codriver.danger',value,v=>v==='unspecified_alert'?'已告警，类型待复核':v===type||v==='foot_and_head'?'已触发':'未触发（非安全结论）',false,d.codriver_present)]);
+    }
+    const list=document.getElementById('demo-focus-readings');
+    list.replaceChildren();
+    for(const [label,value] of rows) {
+        const row=document.createElement('div'), term=document.createElement('dt'), result=document.createElement('dd');
+        setText(term,label); setText(result,value);
+        if(['未系','仅系腰带','腰带','已触发'].includes(value)) result.className='text-danger';
+        else if(['待复核','未启用','等待检测'].includes(value)) result.className='text-warn';
+        row.append(term,result); list.append(row);
+    }
+}
+
+for(const button of document.querySelectorAll('[data-demo-focus]')) button.addEventListener('click',()=>{
+    demoFocus=button.dataset.demoFocus;
+    document.getElementById('overview-readings').open=demoFocus==='overview';
+    renderDemoFocus();
+});
+
 // ── Main update ──────────────────────────────────────
 function updateUI(data, profile = "full", observations = {}) {
     setText(document.getElementById("raw-data"), JSON.stringify({ui_state:data, observations}, null, 2));
@@ -322,7 +502,7 @@ function updateUI(data, profile = "full", observations = {}) {
     setArc("driver-arc-path", driverHeightKnown ? data.driver_height_conf ?? 0 : 0,
         { hi: "rgba(113,132,106,0.9)", mid: "rgba(113,132,106,0.62)", lo: "rgba(113,132,106,0.26)" });
     setSummaryRow("driver", driverPresence.unknown ? "待复核" : dp ? "有人" : "无人",
-        driverPresence.unknown ? "当前在位状态缺少可靠依据" : dp ? `安全带：${db.text}` : "当前分区未发布乘员",
+        driverPresence.unknown ? "当前在位状态缺少可靠依据" : dp ? "当前分区已发布乘员" : "当前分区未发布乘员",
         driverPresence.unknown ? "review" : dp ? "occupied" : "vacant");
 
     // ── Co-driver ────────────────────────────────────
@@ -410,15 +590,28 @@ function updateUI(data, profile = "full", observations = {}) {
     }
 
     const codriverSummaryState = codriverPresence.unknown || babyseatUnknown ? "待复核" : cp ? "有人" : cbs ? "有儿童座椅" : "无人";
-    const codriverSummaryDetail = ca ? `异常：${abnormalText(dangerValue).split(" / ")[0]}` : dangerUnknown ? "姿态判断依据不足" :
-        cp ? `安全带：${cb.text}${cbs ? " · 有儿童座椅" : ""}` : cbs ? "仅发布儿童座椅目标" : "当前分区未发布乘员";
-    setSummaryRow("codriver", codriverSummaryState, codriverSummaryDetail,
+    setSummaryRow("codriver", codriverSummaryState,
+        codriverPresence.unknown ? "在位状态待复核" : "各检测项独立显示，不互相覆盖",
         ca ? "alert" : codriverPresence.unknown || babyseatUnknown || dangerUnknown ? "review" : cp || cbs ? "occupied" : "vacant");
+    const shortBelt = value => value.text.split(" / ")[0];
+    setChecks("driver", [["安全带", shortBelt(db), db.cls]]);
+    const posture = dangerReading?.state === "disabled" ? "未启用" : dangerReading?.state === "no_target" ? "无乘员" :
+        dangerUnknown ? "待复核" : ca ? abnormalText(dangerValue).split(" / ")[0] : cp ? "未触发规则告警（可见性未提供）" : "无乘员";
+    setChecks("codriver", [
+        ["安全带", shortBelt(cb), cb.cls],
+        ["姿态", posture, ca ? "text-danger" : dangerUnknown ? "text-warn" : "text-muted"],
+        ["儿童座椅", bsEl.textContent.split(" / ")[0], babyseatUnknown ? "text-warn" : "text-muted"]
+    ]);
+    setChecks("rear", [["乘员目标", rearPassengers ?? "待复核"], ["儿童座椅目标", rearBabyseats ?? "待复核"]]);
     setSummaryRow("rear", `乘员 ${rearPassengers ?? "—"}`, `儿童座椅 ${rearBabyseats ?? "—"}`,
         rearPassengers == null || rearBabyseats == null ? "review" : rearPassengers > 0 || rearBabyseats > 0 ? "occupied" : "vacant");
 
     setRing("codriver-ring", codriverHeightKnown ? data.codriver_height_conf ?? 0 : 0);
     setArc("codriver-arc-path", codriverHeightKnown ? data.codriver_height_conf ?? 0 : 0,
         { hi: "rgba(180,132,69,0.9)", mid: "rgba(180,132,69,0.64)", lo: "rgba(180,132,69,0.28)" });
+    if (data.frame_id < 0) showWaitingReadings(profile);
+    demoReadings = {data, profile, observations};
+    renderAttention();
+    renderDemoFocus();
     return true;
 }
