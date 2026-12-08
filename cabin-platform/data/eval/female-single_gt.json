@@ -1,0 +1,13 @@
+{
+  "clip_id": "female-single",
+  "updated_at": "2026-12-08 16:20:00",
+  "driver_present": true,
+  "codriver_present": false,
+  "driver_belt": "unfastened",
+  "codriver_belt": "ignore",
+  "driver_age": "18-100",
+  "driver_gender": "female",
+  "flip_seats": false,
+  "hand_intervals": [],
+  "tester_note": "车载红外广角女性主驾动态握盘未系带+空副驾+后排乘员几何隔离"
+}

@@ -1,0 +1,18 @@
+{
+  "clip_id": "front-alert",
+  "updated_at": "2026-12-08 16:00:00",
+  "driver_present": true,
+  "codriver_present": false,
+  "driver_belt": "fastened",
+  "codriver_belt": "ignore",
+  "driver_age": "18-100",
+  "driver_gender": "male",
+  "flip_seats": false,
+  "hand_intervals": [
+    {
+      "start": 3.4,
+      "end": 33.5
+    }
+  ],
+  "tester_note": "车载红外广角主驾持续抬手扶头危险姿态正样本"
+}

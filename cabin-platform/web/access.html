@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-density="comfortable">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>访问验证 · 智能座舱交互监测</title>
+  <link rel="stylesheet" href="/tanwei.fonts.css">
+  <link rel="stylesheet" href="/tanwei.flat.css">
+  <style>
+    [hidden] { display: none !important; }
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      background-color: var(--tanwei-color-bg, #050811);
+      background-image:
+        radial-gradient(46% 48% at 50% 52%, rgba(5, 9, 18, 0.36) 0%, rgba(5, 9, 18, 0.14) 62%, rgba(5, 9, 18, 0.48) 100%),
+        radial-gradient(40% 36% at 50% 48%, color-mix(in srgb, var(--tanwei-color-aurum) 10%, transparent), transparent 76%),
+        url("/cabin-ambient.webp");
+      background-position: center center;
+      background-size: cover;
+      background-attachment: fixed;
+      color: var(--tanwei-color-text);
+    }
+
+    header, footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: var(--tanwei-space-5) clamp(1.25rem, 4vw, 3.5rem);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--tanwei-space-2-5);
+      font-weight: var(--tanwei-font-weight-semibold);
+      letter-spacing: 0.06em;
+    }
+
+    main {
+      display: grid;
+      place-items: center;
+      padding: var(--tanwei-space-6) var(--tanwei-space-4);
+    }
+
+    .entry-panel {
+      position: relative;
+      width: min(100%, 24.5rem);
+      padding: clamp(1.65rem, 4vw, 2.25rem);
+      border-top: 2px solid var(--tanwei-color-aurum);
+      background: rgba(5, 11, 22, 0.74);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.65),
+        0 0 36px rgba(78, 227, 212, 0.08),
+        inset 0 0 0 1px rgba(78, 227, 212, 0.22);
+    }
+
+    .entry-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--tanwei-space-3);
+    }
+
+    .step-rail {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--tanwei-space-2);
+      font-size: var(--tanwei-font-size-xs);
+      color: var(--tanwei-color-text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .step-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .step-num {
+      font-family: var(--tanwei-typeface-mono);
+      font-size: 11px;
+      opacity: 0.68;
+    }
+
+    .step-item[aria-current="step"] {
+      color: var(--tanwei-color-aurum-text);
+      font-weight: var(--tanwei-font-weight-semibold);
+    }
+
+    .step-item[aria-current="step"] .step-num {
+      opacity: 1;
+    }
+
+    .step-sep {
+      width: 18px;
+      height: 1px;
+      background-color: color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent);
+    }
+
+    .challenge-well {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: var(--tanwei-space-3) var(--tanwei-space-4);
+    }
+
+    .challenge-expr {
+      font-family: var(--tanwei-typeface-mono);
+      font-size: var(--tanwei-font-size-2xl);
+      font-weight: var(--tanwei-font-weight-medium);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.05em;
+    }
+
+    .full-btn {
+      width: 100%;
+      justify-content: center;
+      margin-top: var(--tanwei-space-1);
+    }
+
+    footer {
+      font-size: var(--tanwei-font-size-xs);
+      color: var(--tanwei-color-text-muted);
+      letter-spacing: 0.1em;
+    }
+
+    @media (max-width: 600px) {
+      header, footer { padding: var(--tanwei-space-4); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="3" y="5" width="22" height="18" rx="5" stroke="#e5b869" stroke-width="1.5" stroke-opacity="0.85"/>
+        <path d="M8.5 17.5C8.5 14.8 10.2 13.2 11.5 13.2C12.8 13.2 14.2 14.8 14.2 17.5" stroke="#4ee3d4" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="11.35" cy="10.2" r="1.9" stroke="#4ee3d4" stroke-width="1.5"/>
+        <path d="M15.2 17.5C15.2 15.3 16.5 14 17.7 14C18.9 14 20.1 15.3 20.1 17.5" stroke="#e5b869" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.8"/>
+        <circle cx="17.65" cy="11.1" r="1.6" stroke="#e5b869" stroke-width="1.4" stroke-opacity="0.8"/>
+      </svg>
+      <span>智能座舱视觉感知系统</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="tw-surface entry-panel" data-variant="floating" aria-labelledby="title">
+      <div class="tw-stack" data-gap="md">
+        <div class="entry-head">
+          <div class="step-rail" aria-label="准入步骤">
+            <span id="first" class="step-item" aria-current="step"><span class="step-num">01</span>验证</span>
+            <span class="step-sep" aria-hidden="true"></span>
+            <span id="second" class="step-item"><span class="step-num">02</span>登录</span>
+          </div>
+          <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <circle cx="18" cy="18" r="15" stroke="#e5b869" stroke-opacity="0.32" stroke-width="1.2" stroke-dasharray="3 3"/>
+            <path d="M10 13C12.2 10.5 14.9 9.2 18 9.2C21.1 9.2 23.8 10.5 26 13" stroke="#4ee3d4" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M12.8 16.5C14.3 14.9 16 14.1 18 14.1C20 14.1 21.7 14.9 23.2 16.5" stroke="#e5b869" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="18" cy="21" r="2.6" fill="#4ee3d4"/>
+          </svg>
+        </div>
+
+        <h1 id="title" class="tw-heading" data-variant="ui" data-level="2">访问验证</h1>
+
+        <form id="form" class="tw-stack" data-gap="sm" hidden>
+          <div id="challengeWell" class="tw-surface challenge-well" data-variant="sunken">
+            <span class="tw-text" data-size="xs" data-tone="muted">校验算式</span>
+            <strong id="challenge" class="challenge-expr"></strong>
+          </div>
+
+          <div class="tw-field">
+            <label id="label" class="tw-field-label" for="value">计算结果</label>
+            <input id="value" class="tw-input" data-glint="true" data-mono autocomplete="off" inputmode="numeric" required maxlength="32" placeholder="输入结果">
+          </div>
+
+          <button class="tw-button full-btn" id="submit">继续</button>
+        </form>
+
+        <div id="statusBanner" class="tw-banner" data-tone="danger" role="status" aria-live="polite" hidden>
+          <span class="tw-banner-icon">!</span>
+          <div class="tw-banner-body">
+            <p id="status" class="tw-banner-title"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="tw-mono">
+    <span>IN-CABIN PERCEPTION</span>
+    <span>人工智能系统实训</span>
+  </footer>
+
+  <script>
+    const byId = (id) => document.getElementById(id);
+    let stage = "";
+
+    function showStatus(msg) {
+      const banner = byId("statusBanner");
+      byId("status").textContent = msg || "";
+      banner.hidden = !msg;
+    }
+
+    async function show() {
+      const response = await fetch("/api/access", { cache: "no-store" });
+      if (response.status === 429) throw Error("请求过于频繁，请稍后重试。");
+      if (!response.ok) throw Error("服务暂不可用，请稍后刷新。");
+      const state = await response.json();
+      stage = state.stage;
+      if (stage === "ready") {
+        location.replace("/");
+        return;
+      }
+      const login = stage === "login";
+      byId("title").textContent = login ? "团队登录" : "访问验证";
+      document.title = byId("title").textContent + " · 智能座舱交互监测";
+
+      byId("first").removeAttribute("aria-current");
+      byId("second").removeAttribute("aria-current");
+      byId(login ? "second" : "first").setAttribute("aria-current", "step");
+
+      byId("challengeWell").hidden = login;
+      byId("challenge").textContent = (state.challenge || "") + " = ?";
+      byId("label").textContent = login ? "访问口令" : "计算结果";
+
+      const field = byId("value");
+      field.value = "";
+      field.type = login ? "password" : "text";
+      field.inputMode = login ? "text" : "numeric";
+      field.placeholder = login ? "输入团队口令" : "输入结果";
+      field.autocomplete = login ? "current-password" : "off";
+      field.maxLength = login ? 128 : 12;
+
+      byId("submit").textContent = login ? "进入主控台" : "继续";
+      byId("form").hidden = false;
+      showStatus("");
+      field.focus({ preventScroll: true });
+    }
+
+    byId("form").onsubmit = async (event) => {
+      event.preventDefault();
+      byId("submit").disabled = true;
+      showStatus("");
+      try {
+        const response = await fetch(stage === "verify" ? "/api/verify" : "/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value: byId("value").value.trim() }),
+        });
+        if (response.status === 401 || response.status === 429) {
+          await show();
+          throw Error("会话已重置，请重新验证。");
+        }
+        if (!response.ok) {
+          throw Error(stage === "verify" ? "结果不正确，请重试。" : "访问口令不正确。");
+        }
+        if (stage === "login") {
+          location.replace("/");
+          return;
+        }
+        await show();
+      } catch (error) {
+        showStatus(error.message);
+      } finally {
+        byId("submit").disabled = false;
+      }
+    };
+
+    show().catch((error) => showStatus(error.message));
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) show().catch((error) => showStatus(error.message));
+    });
+  </script>
+</body>
+</html>

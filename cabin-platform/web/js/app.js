@@ -1,0 +1,1289 @@
+/* 智能座舱交互监测平台主控逻辑（双空间分屏：座舱感知演示台 / 四组研发协作与评测台） */
+(function () {
+  "use strict";
+
+  const state = {
+    space: "demo",
+    terminalMode: new URLSearchParams(window.location.search).get("mode") === "car" ? "car_screen" : "web_full",
+    carMode: "playback",
+    liveRunning: false,
+    liveSeq: 0,
+    lastCopilotKey: "",
+    clips: [],
+    clipCache: {},
+    evalCache: {},
+    selectToken: 0,
+    currentClip: null,
+    currentFrameIdx: 0,
+    liveFrame: null,
+    livePoseSize: null,
+    liveLoopTimer: null,
+    flipSeats: false,
+    gtIntervals: [],
+    teamGroups: [],
+    activeModuleId: "pi_fps",
+    editingMetric: false,
+    loggingUpdate: false
+  };
+
+  const el = (id) => document.getElementById(id);
+  const video = el("stage-video");
+  const liveImg = el("stage-live-img");
+  const stageRenderer = new window.CabinStageRenderer(el("stage-canvas"));
+  const twinRenderer = new window.CabinDigitalTwinRenderer(el("twin-canvas"));
+
+  function toast(msg, variant) {
+    if (window.TanweiUI && window.TanweiUI.toast) {
+      const toneMap = { danger: "danger", warning: "warning", success: "success", info: "accent" };
+      window.TanweiUI.toast(msg, "", toneMap[variant] || "accent");
+    }
+  }
+
+  async function apiFetch(url, opts) {
+    const resp = await fetch(url, opts);
+    if (resp.status === 401) {
+      window.location.reload();
+      throw new Error("会话需重新准入");
+    }
+    return resp;
+  }
+
+  function applyTerminalMode(mode) {
+    if (!mode) return;
+    const isCar = mode === "car_screen" || new URLSearchParams(window.location.search).get("mode") === "car";
+    state.terminalMode = isCar ? "car_screen" : "web_full";
+    document.body.dataset.terminal = state.terminalMode;
+    if (el("web-space-nav")) el("web-space-nav").hidden = isCar;
+    if (el("car-mode-nav")) el("car-mode-nav").hidden = !isCar;
+    if (isCar && state.space !== "demo") {
+      state.space = "demo";
+      el("space-demo").hidden = false;
+      el("space-collab").hidden = true;
+    }
+  }
+  applyTerminalMode(state.terminalMode);
+
+  // 一级空间切换（座舱感知演示台 vs 研发协作与评测台）
+  function switchSpace(space) {
+    if (state.terminalMode === "car_screen" && space === "collab") {
+      return;
+    }
+    state.space = space;
+    document.querySelectorAll("#web-space-nav .space-btn").forEach((btn) => {
+      btn.dataset.active = String(btn.dataset.space === space);
+    });
+    el("space-demo").hidden = space !== "demo";
+    el("space-collab").hidden = space !== "collab";
+    if (space === "demo") {
+      renderActiveFrame();
+    } else {
+      video.pause();
+      loadTeamBoard();
+    }
+  }
+
+  document.querySelectorAll("#web-space-nav .space-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSpace(btn.dataset.space));
+  });
+
+  // 树莓派车载大屏模式：顶栏一键直切「▶ 基准实测回放」与「● 实时摄像头推理」
+  function syncCarModeUI() {
+    const inCam = state.carMode === "camera";
+    document.querySelectorAll("#car-mode-nav [data-car-mode]").forEach((btn) => {
+      btn.dataset.active = String(btn.dataset.carMode === state.carMode);
+    });
+    if (el("clip-strip")) el("clip-strip").hidden = inCam;
+    if (el("car-cam-banner")) el("car-cam-banner").hidden = !inCam;
+    if (el("timeline-playback-box")) el("timeline-playback-box").hidden = inCam;
+    if (el("live-hw-strip")) el("live-hw-strip").hidden = !inCam;
+    if (el("btn-car-live-pause")) {
+      el("btn-car-live-pause").textContent = state.liveRunning ? "暂停定格" : "继续实时推理";
+    }
+  }
+
+  function switchCarMode(mode) {
+    state.carMode = mode === "camera" ? "camera" : "playback";
+    syncCarModeUI();
+    if (state.carMode === "camera") {
+      video.pause();
+      el("clip-tag-label").textContent = "树莓派 5 本机摄像头 (/dev/video0) · 六模型边缘端实时流";
+      startLiveContinuousLoop();
+    } else {
+      stopLiveLoop(true);
+      exitLiveSnapshotView();
+      if (state.currentClip) {
+        el("clip-tag-label").textContent = `${state.currentClip.title} · ${state.currentClip.tag}`;
+      }
+    }
+  }
+
+  document.querySelectorAll("#car-mode-nav [data-car-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => switchCarMode(btn.dataset.carMode));
+  });
+
+  el("device-badge").addEventListener("click", () => {
+    if (state.terminalMode === "car_screen") {
+      switchCarMode(state.carMode === "camera" ? "playback" : "camera");
+      return;
+    }
+    switchSpace("collab");
+    switchToolTab("pi");
+  });
+
+  // 研发中心子工具页签切换
+  function switchToolTab(target) {
+    document.querySelectorAll("[data-tool-tab]").forEach((t) => {
+      t.setAttribute("aria-selected", String(t.dataset.toolTab === target));
+    });
+    el("tool-panel-upload").hidden = target !== "upload";
+    el("tool-panel-eval").hidden = target !== "eval";
+    if (el("tool-panel-spec")) el("tool-panel-spec").hidden = target !== "spec";
+    el("tool-panel-pi").hidden = target !== "pi";
+  }
+
+  document.querySelectorAll("[data-tool-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => switchToolTab(tab.dataset.toolTab));
+  });
+
+  // 左右席位镜像与原片参考角标开关
+  el("tog-flip").addEventListener("change", () => {
+    state.flipSeats = el("tog-flip").checked;
+    stageRenderer.setOptions({ flip: state.flipSeats });
+    twinRenderer.setFlip(state.flipSeats);
+    renderActiveFrame();
+  });
+
+  el("tog-refbox").addEventListener("change", () => {
+    stageRenderer.setOptions({ showRefBoxes: el("tog-refbox").checked });
+    renderActiveFrame();
+  });
+
+  function findFrameIndexByTime(frames, t) {
+    if (!frames || !frames.length) return 0;
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (frames[mid].time <= t + 0.005) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  function formatSec(s) {
+    return Number(s || 0).toFixed(2).padStart(5, "0") + "s";
+  }
+
+  function renderActiveFrame() {
+    if (state.liveFrame && !liveImg.hidden) {
+      stageRenderer.render(state.liveFrame, state.livePoseSize);
+      twinRenderer.setFrame(state.liveFrame);
+      updateTelemetryUI(state.liveFrame, 0, 1, "实机抓拍");
+      return;
+    }
+    const clip = state.currentClip;
+    if (!clip || !clip.frames || !clip.frames.length) {
+      stageRenderer.clear();
+      return;
+    }
+    const idx = Math.max(0, Math.min(state.currentFrameIdx, clip.frames.length - 1));
+    const frame = clip.frames[idx];
+    stageRenderer.render(frame, clip.pose_size);
+    twinRenderer.setFrame(frame);
+    updateTelemetryUI(frame, idx, clip.frames.length, `${clip.fps} FPS`);
+
+    const dur = Math.max(clip.duration || video.duration || 1, 0.01);
+    const pct = Math.min(100, Math.max(0, (frame.time / dur) * 100));
+    el("timeline-playhead").style.left = `${pct.toFixed(2)}%`;
+    el("timeline-readout").textContent =
+      `帧 ${String(idx + 1).padStart(4, "0")} / ${String(clip.frames.length).padStart(4, "0")} · ${formatSec(frame.time)} / ${formatSec(dur)}`;
+  }
+
+  function updateTelemetryUI(frame, idx, totalFrames, fpsLabel) {
+    const flip = state.flipSeats;
+    const drvKey = flip ? "codriver" : "driver";
+    const codKey = flip ? "driver" : "codriver";
+
+    const drvPresent = Boolean(frame[`${drvKey}_present`]);
+    const codPresent = Boolean(frame[`${codKey}_present`]);
+    const drvBelt = frame[`${drvKey}_belt_status`] || "unknown";
+    const codBelt = frame[`${codKey}_belt_status`] || "unknown";
+    const handAlert = Boolean(frame.driver_hand_raised);
+    const waistWarn = (drvPresent && drvBelt === "waist_only") || (codPresent && codBelt === "waist_only");
+    const unfastenedWarn = (drvPresent && drvBelt === "unfastened") || (codPresent && codBelt === "unfastened");
+
+    // 1. 严格仅统计前排双席 (0 / 2, 1 / 2, 2 / 2)
+    const frontCount = Number(drvPresent) + Number(codPresent);
+    el("kpi-occupants").textContent = `${frontCount} / 2`;
+    el("kpi-occupants-sub").textContent = `${drvPresent ? "主驾在位" : "主驾空"} · ${codPresent ? "副驾在位" : "副驾空"}`;
+
+    // 2. 前排安全带稳态
+    if (!drvPresent && !codPresent) {
+      el("kpi-belt").textContent = "空座待机";
+      el("kpi-belt").style.color = "var(--tanwei-color-text-secondary)";
+    } else if (unfastenedWarn) {
+      el("kpi-belt").textContent = "未系安全带";
+      el("kpi-belt").style.color = "var(--tanwei-color-danger)";
+    } else if (waistWarn) {
+      el("kpi-belt").textContent = "仅系腰带异常";
+      el("kpi-belt").style.color = "var(--tanwei-color-aurum-bright)";
+    } else {
+      el("kpi-belt").textContent = "全部规范锁止";
+      el("kpi-belt").style.color = "var(--tanwei-color-success)";
+    }
+
+    // 3. 主驾握盘态势
+    const tiltDeg = Math.abs(twinRenderer.driverFilter.spineDeg || 0).toFixed(2);
+    if (handAlert) {
+      el("kpi-gesture").textContent = "危险抬手告警";
+      el("kpi-gesture").style.color = "var(--tanwei-color-danger)";
+      el("kpi-gesture-sub").textContent = `离盘 >0.25s · 倾角 ${tiltDeg}°`;
+    } else {
+      el("kpi-gesture").textContent = drvPresent ? "正常握盘" : "无人待机";
+      el("kpi-gesture").style.color = "var(--tanwei-color-text-primary)";
+      el("kpi-gesture-sub").textContent = drvPresent ? `脊柱倾角 ${tiltDeg}°` : "静默巡检";
+    }
+
+    el("kpi-fps").textContent = fpsLabel;
+    el("kpi-frame-sub").textContent = `帧 ${idx + 1} / ${totalFrames}`;
+
+    // 视口边框与极简浮标
+    const vp = el("viewport-frame");
+    const tf = el("twin-frame");
+    const banner = el("hud-banner");
+    if (handAlert) {
+      vp.dataset.alert = "danger";
+      tf.dataset.alert = "danger";
+      banner.hidden = false;
+      banner.dataset.level = "danger";
+      banner.textContent = "主驾危险手势告警 · 手部持续脱离方向盘";
+    } else if (unfastenedWarn || waistWarn) {
+      vp.dataset.alert = "none";
+      tf.dataset.alert = "none";
+      banner.hidden = false;
+      banner.dataset.level = "warning";
+      banner.textContent = waistWarn ? "前排安全带异常 · 仅系腰带缺失斜挎肩带" : "前排安全带提醒 · 乘员未系安全带";
+    } else {
+      vp.dataset.alert = "none";
+      tf.dataset.alert = "none";
+      banner.hidden = true;
+    }
+  }
+
+  function renderTimelineHeatmap() {
+    const heat = el("timeline-heat");
+    heat.innerHTML = "";
+    const clip = state.currentClip;
+    if (!clip) return;
+    const dur = Math.max(clip.duration || 1, 0.01);
+
+    const addSeg = (start, end, kind) => {
+      const left = Math.max(0, Math.min(100, (start / dur) * 100));
+      const width = Math.max(0.6, Math.min(100 - left, ((end - start) / dur) * 100));
+      const div = document.createElement("div");
+      div.className = "heat-seg";
+      div.dataset.kind = kind;
+      div.style.left = `${left.toFixed(2)}%`;
+      div.style.width = `${width.toFixed(2)}%`;
+      heat.appendChild(div);
+    };
+
+    (clip.belt_intervals || []).forEach((iv) => addSeg(iv.start_time, iv.end_time, "belt_warn"));
+    (clip.hand_intervals || []).forEach((iv) => addSeg(iv.start_time, iv.end_time, "hand_alert"));
+    (state.gtIntervals || []).forEach((iv) => addSeg(iv.start, iv.end, "gt_hand"));
+  }
+
+  function renderAlertJumpPills() {
+    const box = el("alert-jump-pills");
+    box.innerHTML = "";
+    const events = (state.currentClip && state.currentClip.events) || [];
+    events.slice(0, 4).forEach((ev) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "jump-pill";
+      btn.dataset.level = ev.level;
+      const shortTitle = ev.level === "danger" ? "抬手告警" : "系带提醒";
+      btn.textContent = `${shortTitle} ${formatSec(ev.time)} ↗`;
+      btn.addEventListener("click", () => {
+        exitLiveSnapshotView();
+        seekToFrameIndex(ev.frame_index);
+      });
+      box.appendChild(btn);
+    });
+  }
+
+  function seekToFrameIndex(targetIdx) {
+    const clip = state.currentClip;
+    if (!clip || !clip.frames || !clip.frames.length) return;
+    const clamped = Math.max(0, Math.min(targetIdx, clip.frames.length - 1));
+    state.currentFrameIdx = clamped;
+    video.pause();
+    el("btn-play").textContent = "播放";
+    video.currentTime = clip.frames[clamped].time;
+    renderActiveFrame();
+  }
+
+  async function selectClip(clipId) {
+    exitLiveSnapshotView();
+    const reqToken = ++state.selectToken;
+    const meta = state.clips.find((c) => c.id === clipId);
+
+    document.querySelectorAll(".clip-chip").forEach((c) => {
+      c.dataset.active = String(c.dataset.clipId === clipId);
+    });
+    if (el("eval-clip-select").value !== clipId) {
+      el("eval-clip-select").value = clipId;
+    }
+
+    // 毫秒级并行预热：在等待帧序列 JSON 的同时，立即启动 faststart 视频流首帧加载
+    video.pause();
+    el("btn-play").textContent = "播放";
+    if (meta && meta.video_url && video.dataset.clipId !== clipId) {
+      video.dataset.clipId = clipId;
+      video.src = meta.video_url;
+      video.playbackRate = Number(el("speed-select").value || 1);
+      video.load();
+      el("clip-tag-label").textContent = `${meta.title} · ${meta.tag || "实测片段"}`;
+      el("timeline-readout").textContent = "正在同步高帧率感知序列…";
+    }
+
+    let payload = state.clipCache[clipId];
+    if (!payload) {
+      let resp;
+      try {
+        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}`);
+      } catch (_) {
+        return;
+      }
+      if (reqToken !== state.selectToken) return;
+      if (!resp.ok) {
+        toast("加载视频帧数据失败", "danger");
+        return;
+      }
+      payload = await resp.json();
+      state.clipCache[clipId] = payload;
+    }
+    if (reqToken !== state.selectToken) return;
+
+    state.currentClip = payload;
+    state.currentFrameIdx = 0;
+    state.flipSeats = Boolean(payload.default_flip_seats);
+    el("tog-flip").checked = state.flipSeats;
+    stageRenderer.setOptions({ flip: state.flipSeats });
+    twinRenderer.setFlip(state.flipSeats);
+    twinRenderer.driverFilter.reset();
+    twinRenderer.codriverFilter.reset();
+
+    el("clip-tag-label").textContent = `${payload.title} · ${payload.tag}`;
+
+    if (video.dataset.clipId !== clipId) {
+      video.dataset.clipId = clipId;
+      video.src = payload.video_url;
+      video.playbackRate = Number(el("speed-select").value || 1);
+      video.load();
+    } else {
+      try {
+        video.currentTime = 0;
+      } catch (_) {}
+    }
+
+    state.gtIntervals = (state.evalCache[clipId] && state.evalCache[clipId].gt && state.evalCache[clipId].gt.hand_intervals)
+      ? state.evalCache[clipId].gt.hand_intervals.map((x) => ({ start: Number(x.start), end: Number(x.end) }))
+      : [];
+    renderTimelineHeatmap();
+    renderAlertJumpPills();
+    renderActiveFrame();
+
+    // 评测真值与大模型语音播报走后台非阻塞加载，绝不拖慢视频首帧与数字孪生响应
+    loadEvalForClip(clipId);
+    runCopilotAnalysis();
+  }
+
+  function renderClipSelectors() {
+    const strip = el("clip-strip");
+    const sel = el("eval-clip-select");
+    strip.innerHTML = "";
+    sel.innerHTML = "";
+
+    state.clips.forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "clip-chip";
+      btn.dataset.clipId = c.id;
+      btn.dataset.active = String(state.currentClip && state.currentClip.id === c.id);
+      const dot = c.hand_alert_count > 0 ? '<span class="clip-chip-dot" title="含危险手势告警区间"></span>' : "";
+      btn.innerHTML = `${dot}<span>${c.title}</span><span style="opacity:0.62;font-family:var(--tanwei-font-mono);">${c.duration}s</span>`;
+      btn.addEventListener("click", () => selectClip(c.id));
+      strip.appendChild(btn);
+
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `${c.title} (${c.duration}s · ${c.frame_count}帧)`;
+      sel.appendChild(opt);
+    });
+  }
+
+  el("eval-clip-select").addEventListener("change", (e) => {
+    if (e.target.value) selectClip(e.target.value);
+  });
+  el("btn-jump-demo-clip").addEventListener("click", () => {
+    switchSpace("demo");
+  });
+
+  async function refreshClipList(selectId) {
+    const resp = await apiFetch("/api/clips");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.terminal_mode) {
+      applyTerminalMode(data.terminal_mode);
+    }
+    state.clips = data.clips || [];
+    renderClipSelectors();
+    const target = selectId || (state.clips[0] && state.clips[0].id);
+    if (target) {
+      await selectClip(target);
+    }
+  }
+
+  // 视频播放时钟同步
+  function syncFromVideoClock() {
+    const clip = state.currentClip;
+    if (clip && clip.frames && clip.frames.length && liveImg.hidden) {
+      state.currentFrameIdx = findFrameIndexByTime(clip.frames, video.currentTime);
+      renderActiveFrame();
+    }
+    if (!video.paused && !video.ended) {
+      requestAnimationFrame(syncFromVideoClock);
+    }
+  }
+
+  video.addEventListener("loadedmetadata", () => {
+    if (video.paused && video.currentTime === 0) {
+      try {
+        video.currentTime = 0.02;
+      } catch (_) {}
+    }
+  });
+  video.addEventListener("loadeddata", () => renderActiveFrame());
+  video.addEventListener("timeupdate", () => {
+    if (video.paused) syncFromVideoClock();
+  });
+  video.addEventListener("waiting", () => {
+    if (!video.paused) el("btn-play").textContent = "缓冲中…";
+  });
+  video.addEventListener("playing", () => {
+    el("btn-play").textContent = "暂停";
+    requestAnimationFrame(syncFromVideoClock);
+  });
+  video.addEventListener("play", () => {
+    el("btn-play").textContent = "暂停";
+    requestAnimationFrame(syncFromVideoClock);
+  });
+  video.addEventListener("pause", () => {
+    el("btn-play").textContent = "播放";
+  });
+  video.addEventListener("ended", () => {
+    el("btn-play").textContent = "播放";
+  });
+  window.addEventListener("resize", () => renderActiveFrame());
+
+  el("btn-play").addEventListener("click", () => {
+    exitLiveSnapshotView();
+    if (video.paused) {
+      el("btn-play").textContent = video.readyState >= 2 ? "暂停" : "缓冲中…";
+      const p = video.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } else {
+      video.pause();
+    }
+  });
+  el("btn-prev-frame").addEventListener("click", () => {
+    exitLiveSnapshotView();
+    seekToFrameIndex(state.currentFrameIdx - 1);
+  });
+  el("btn-next-frame").addEventListener("click", () => {
+    exitLiveSnapshotView();
+    seekToFrameIndex(state.currentFrameIdx + 1);
+  });
+  el("speed-select").addEventListener("change", (e) => {
+    video.playbackRate = Number(e.target.value || 1);
+  });
+  el("btn-next-alert").addEventListener("click", () => {
+    const clip = state.currentClip;
+    if (!clip) return;
+    const evs = clip.events || [];
+    if (!evs.length) {
+      toast("当前片段全程平稳无告警区间", "info");
+      return;
+    }
+    const curT = (clip.frames[state.currentFrameIdx] && clip.frames[state.currentFrameIdx].time) || 0;
+    const next = evs.find((e) => e.time > curT + 0.12) || evs[0];
+    exitLiveSnapshotView();
+    seekToFrameIndex(next.frame_index);
+    runCopilotAnalysis();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (state.space !== "demo") return;
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      seekToFrameIndex(state.currentFrameIdx - 1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      seekToFrameIndex(state.currentFrameIdx + 1);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      if (video.paused) video.play();
+      else video.pause();
+    }
+  });
+
+  const track = el("timeline-track");
+  let draggingTimeline = false;
+  function scrubByClientX(clientX) {
+    const clip = state.currentClip;
+    if (!clip || !clip.frames || !clip.frames.length) return;
+    exitLiveSnapshotView();
+    const rect = track.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
+    const targetTime = ratio * (clip.duration || video.duration || 1);
+    const idx = findFrameIndexByTime(clip.frames, targetTime);
+    seekToFrameIndex(idx);
+  }
+  track.addEventListener("pointerdown", (e) => {
+    draggingTimeline = true;
+    track.setPointerCapture(e.pointerId);
+    scrubByClientX(e.clientX);
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (draggingTimeline) scrubByClientX(e.clientX);
+  });
+  track.addEventListener("pointerup", () => {
+    draggingTimeline = false;
+  });
+
+  // 大模型组主动关怀播报
+  async function runCopilotAnalysis() {
+    const frame = (!liveImg.hidden && state.liveFrame)
+      ? state.liveFrame
+      : (state.currentClip && state.currentClip.frames && state.currentClip.frames[state.currentFrameIdx]);
+    if (!frame) return;
+    try {
+      const resp = await apiFetch("/api/copilot/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          frame,
+          flip_seats: state.flipSeats,
+          recent_events: (state.currentClip && state.currentClip.events) || []
+        })
+      });
+      if (!resp.ok) return;
+      const res = await resp.json();
+      el("copilot-label").textContent = res.risk_label || "态势平稳";
+      el("copilot-label").style.color =
+        res.risk_level === "danger"
+          ? "var(--tanwei-color-danger)"
+          : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
+      el("copilot-provider").textContent = res.provider || "规则基线";
+      el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
+    } catch (_) {}
+  }
+  el("btn-run-copilot").addEventListener("click", runCopilotAnalysis);
+
+  // =========================================================================
+  // 极简分板块切换协作面板（每个人点选自己的板块：只看目前进度 · 下一步计划 · 历次更新）
+  // =========================================================================
+  function escHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function postTeamAction(payload, okMsg) {
+    try {
+      const resp = await apiFetch("/api/team/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        toast(data.error || "保存失败", "warning");
+        return false;
+      }
+      state.teamGroups = data.groups || state.teamGroups;
+      renderTeamBoard();
+      if (okMsg) toast(okMsg, "success");
+      return true;
+    } catch (_) {
+      toast("网络异常，请稍后重试", "danger");
+      return false;
+    }
+  }
+
+  async function loadTeamBoard() {
+    try {
+      const resp = await apiFetch("/api/team/board");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.teamGroups = data.groups || [];
+      if (!state.teamGroups.some((x) => x.id === state.activeModuleId) && state.teamGroups[0]) {
+        state.activeModuleId = state.teamGroups[0].id;
+      }
+      renderTeamBoard();
+    } catch (_) {}
+  }
+
+  function renderTeamBoard() {
+    const tabsBox = el("module-tabs");
+    const detailBox = el("team-board-grid");
+    if (!tabsBox || !detailBox) return;
+    tabsBox.innerHTML = "";
+    detailBox.innerHTML = "";
+
+    if (!state.teamGroups.length) return;
+
+    // 1. 顶部四个干净的板块切换键（点哪个只看哪个）
+    state.teamGroups.forEach((g) => {
+      const isAct = g.id === state.activeModuleId;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "module-tab-card";
+      btn.dataset.active = String(isAct);
+      btn.innerHTML = `
+        <span class="module-tab-title">${escHtml(g.title)}</span>
+        <span class="module-tab-metric">${escHtml(g.metric_value)}</span>
+      `;
+      btn.addEventListener("click", () => {
+        state.activeModuleId = g.id;
+        state.editingMetric = false;
+        state.loggingUpdate = false;
+        renderTeamBoard();
+      });
+      tabsBox.appendChild(btn);
+    });
+
+    const g = state.teamGroups.find((x) => x.id === state.activeModuleId) || state.teamGroups[0];
+    const doneItems = Array.isArray(g.done_items) ? g.done_items : [];
+    const plans = Array.isArray(g.custom_plans) ? g.custom_plans : [];
+    const planTexts = new Set(plans.map((p) => p.text));
+    const refDirs = (Array.isArray(g.ref_directions) ? g.ref_directions : []).filter((d) => !planTexts.has(d));
+    const updates = Array.isArray(g.updates) ? g.updates : [];
+
+    const doneHtml = doneItems
+      .map((item) => `<li class="clean-done-li"><span class="zone-check">✓</span><span>${escHtml(item)}</span></li>`)
+      .join("");
+
+    const plansHtml = plans.length
+      ? plans
+          .map(
+            (p) => `
+            <div class="clean-plan-row" data-done="${Boolean(p.done)}">
+              <label class="clean-plan-label">
+                <input type="checkbox" class="plan-chk" data-plan-id="${escHtml(p.id)}" ${p.done ? "checked" : ""} />
+                <span class="plan-text">${escHtml(p.text)}</span>
+              </label>
+              <button type="button" class="plan-del-btn" data-plan-id="${escHtml(p.id)}" title="删除">×</button>
+            </div>`
+          )
+          .join("")
+      : `<div class="clean-empty-hint">暂无待办，可在下方直接输入本板块下一步计划</div>`;
+
+    const refsHtml = refDirs.length
+      ? `<div class="clean-ref-bar">
+          <span class="clean-ref-label">可选参考：</span>
+          ${refDirs
+            .map((d, i) => `<button type="button" class="clean-ref-pill" data-ref-idx="${i}">+ ${escHtml(d)}</button>`)
+            .join("")}
+        </div>`
+      : "";
+
+    const updatesHtml = updates
+      .slice(0, 10)
+      .map((u) => {
+        const gitTag = u.source === "git" && u.ref ? `<code class="clean-git-hash">${escHtml(u.ref.replace(/^git:/, ""))}</code>` : "";
+        const metricTag = u.metric ? `<span class="clean-upd-metric">${escHtml(u.metric)}</span>` : "";
+        return `
+          <div class="clean-upd-item">
+            <div class="clean-upd-meta">
+              <span class="time-readout">${escHtml(u.time || "")}</span>
+              ${gitTag}
+              ${metricTag}
+            </div>
+            <div class="clean-upd-text">${escHtml(u.summary || "")}</div>
+          </div>`;
+      })
+      .join("");
+
+    detailBox.innerHTML = `
+      <div class="focus-top-bar">
+        <div class="focus-top-left">
+          <h2 class="focus-module-name">${escHtml(g.title)}</h2>
+          <span class="team-files">代码目录：${escHtml(g.files)}</span>
+        </div>
+        <div class="focus-top-right">
+          ${
+            state.editingMetric
+              ? `<div style="display:flex; gap:6px; align-items:center;">
+                  <input type="text" class="gt-select inp-metric-val" value="${escHtml(g.metric_value)}" style="width:240px;" maxlength="36" />
+                  <button type="button" class="ctrl-btn btn-save-metric" data-accent="aurum">保存</button>
+                  <button type="button" class="ctrl-btn btn-cancel-metric">取消</button>
+                </div>`
+              : `<span class="focus-metric-readout">${escHtml(g.metric_value)}</span>
+                 <button type="button" class="ctrl-btn btn-edit-metric">改指标</button>`
+          }
+        </div>
+      </div>
+
+      <div class="focus-two-cols">
+        <!-- 左栏：目前已实现 + 下一步计划 -->
+        <div class="focus-col">
+          <div class="focus-block">
+            <div class="focus-sec-title">目前已实现进度</div>
+            <ul class="clean-done-ul">${doneHtml}</ul>
+          </div>
+
+          <div class="focus-block">
+            <div class="focus-sec-title">之后要做的内容</div>
+            <div class="clean-plan-list">${plansHtml}</div>
+            <div class="clean-plan-input-row">
+              <input type="text" class="gt-select inp-plan-text" placeholder="输入下一步要做的事项，回车即可添加…" maxlength="120" />
+              <button type="button" class="ctrl-btn btn-add-plan" data-accent="aurum">添加</button>
+            </div>
+            ${refsHtml}
+          </div>
+        </div>
+
+        <!-- 右栏：每次更新内容 -->
+        <div class="focus-col">
+          <div class="focus-sec-head">
+            <span class="focus-sec-title">每次更新记录</span>
+            <button type="button" class="ctrl-btn btn-toggle-upd" data-accent="aurum">${state.loggingUpdate ? "收起" : "+ 记录更新"}</button>
+          </div>
+          ${
+            state.loggingUpdate
+              ? `<div class="clean-upd-form">
+                  <input type="text" class="gt-select inp-upd-summary" placeholder="一句话写明本次更新了什么…" maxlength="200" />
+                  <input type="text" class="gt-select inp-upd-metric" placeholder="最新指标（选填）" maxlength="36" />
+                  <button type="button" class="ctrl-btn btn-submit-upd" data-accent="aurum">保存</button>
+                </div>`
+              : ""
+          }
+          <div class="clean-upd-list">${updatesHtml}</div>
+        </div>
+      </div>
+    `;
+
+    // 指标修改
+    const editBtn = detailBox.querySelector(".btn-edit-metric");
+    if (editBtn) {
+      editBtn.addEventListener("click", () => {
+        state.editingMetric = true;
+        renderTeamBoard();
+      });
+    }
+    const cancelBtn = detailBox.querySelector(".btn-cancel-metric");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => {
+        state.editingMetric = false;
+        renderTeamBoard();
+      });
+    }
+    const saveMetricBtn = detailBox.querySelector(".btn-save-metric");
+    if (saveMetricBtn) {
+      saveMetricBtn.addEventListener("click", async () => {
+        const val = detailBox.querySelector(".inp-metric-val").value.trim();
+        if (!val) return;
+        state.editingMetric = false;
+        await postTeamAction({ id: g.id, action: "update_meta", metric_value: val }, "指标已更新");
+      });
+    }
+
+    // 计划增删改
+    const inpPlan = detailBox.querySelector(".inp-plan-text");
+    const submitPlan = () => {
+      const text = inpPlan.value.trim();
+      if (!text) return;
+      postTeamAction({ id: g.id, action: "add_plan", text }, "已添加计划");
+    };
+    detailBox.querySelector(".btn-add-plan").addEventListener("click", submitPlan);
+    inpPlan.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitPlan();
+      }
+    });
+
+    detailBox.querySelectorAll(".clean-ref-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const dirText = refDirs[Number(pill.dataset.refIdx)];
+        if (dirText) {
+          postTeamAction({ id: g.id, action: "add_plan", text: dirText }, "已加入计划");
+        }
+      });
+    });
+
+    detailBox.querySelectorAll(".plan-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        postTeamAction({ id: g.id, action: "toggle_plan", plan_id: chk.dataset.planId });
+      });
+    });
+    detailBox.querySelectorAll(".plan-del-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        postTeamAction({ id: g.id, action: "delete_plan", plan_id: btn.dataset.planId });
+      });
+    });
+
+    // 记录更新
+    detailBox.querySelector(".btn-toggle-upd").addEventListener("click", () => {
+      state.loggingUpdate = !state.loggingUpdate;
+      renderTeamBoard();
+    });
+    const subUpdBtn = detailBox.querySelector(".btn-submit-upd");
+    if (subUpdBtn) {
+      const inpSum = detailBox.querySelector(".inp-upd-summary");
+      const doSaveUpd = async () => {
+        const summary = inpSum.value.trim();
+        if (!summary) {
+          toast("请填写更新内容", "warning");
+          return;
+        }
+        const metric = detailBox.querySelector(".inp-upd-metric").value.trim();
+        state.loggingUpdate = false;
+        await postTeamAction({ id: g.id, action: "add_update", summary, metric }, "已记录本次更新");
+      };
+      subUpdBtn.addEventListener("click", doSaveUpd);
+      inpSum.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          doSaveUpd();
+        }
+      });
+    }
+  }
+
+  // =========================================================================
+  // 免硬件 MP4 上传六模型推理
+  // =========================================================================
+  el("upload-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fileInput = el("upload-file");
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    if (file.size > 41 * 1024 * 1024) {
+      toast("视频超过 40 MB 上限，请先截取 30~60 秒测试片段", "danger");
+      return;
+    }
+    const submitBtn = el("upload-submit");
+    const progWrap = el("upload-progress-wrap");
+    const progBar = el("upload-progress-bar");
+    const stText = el("upload-status-text");
+    const pctText = el("upload-pct-text");
+
+    submitBtn.disabled = true;
+    progWrap.hidden = false;
+    progBar.style.width = "8%";
+    stText.textContent = "正在上传视频流至前排六模型推理引擎…";
+    pctText.textContent = "8%";
+
+    const qs = new URLSearchParams({
+      filename: file.name,
+      title: el("upload-title").value.trim() || file.name.replace(/\.mp4$/i, ""),
+      flip: state.flipSeats ? "1" : "0",
+      fps: el("upload-fps").value
+    });
+
+    try {
+      const resp = await apiFetch(`/api/upload?${qs.toString()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file
+      });
+      const job = await resp.json();
+      if (!resp.ok) throw new Error(job.error || "上传失败");
+
+      const poll = async () => {
+        const jr = await apiFetch(`/api/jobs/${job.job_id}`);
+        const jd = await jr.json();
+        if (jd.status === "failed") {
+          stText.textContent = jd.message || "推理异常终止";
+          submitBtn.disabled = false;
+          toast(stText.textContent, "danger");
+          return;
+        }
+        const pct = Math.min(99, Math.max(12, Math.round((jd.done_frames / Math.max(1, jd.total_frames)) * 100)));
+        progBar.style.width = `${jd.status === "completed" ? 100 : pct}%`;
+        pctText.textContent = `${jd.status === "completed" ? 100 : pct}%`;
+        stText.textContent = jd.message || "正在逐帧推理…";
+
+        if (jd.status === "completed") {
+          submitBtn.disabled = false;
+          delete state.clipCache[jd.clip_id];
+          delete state.evalCache[jd.clip_id];
+          toast("前排六模型推理完成，已自动切换至双席孪生演示台", "success");
+          await refreshClipList(jd.clip_id);
+          switchSpace("demo");
+          return;
+        }
+        setTimeout(poll, 700);
+      };
+      setTimeout(poll, 500);
+    } catch (err) {
+      stText.textContent = err.message || "上传出错";
+      submitBtn.disabled = false;
+      toast(stText.textContent, "danger");
+    }
+  });
+
+  // =========================================================================
+  // 树莓派 5 实机探活、流式直采与边缘硬件遥测仪表
+  // =========================================================================
+  function updateHardwareGauges(hw, inferMs, fpsEquiv, seq) {
+    if (inferMs !== undefined && inferMs !== null && el("hw-infer-fps")) {
+      const fpsTxt = fpsEquiv || (1000 / Math.max(inferMs, 1)).toFixed(1);
+      el("hw-infer-fps").textContent = `${inferMs} ms · ${fpsTxt} FPS`;
+      el("kpi-fps").textContent = `${fpsTxt} FPS`;
+      el("kpi-frame-sub").textContent = `单帧 ${inferMs} ms`;
+    }
+    if (hw) {
+      if (el("hw-cpu-temp")) {
+        const t = hw.cpu_temp_c !== null && hw.cpu_temp_c !== undefined ? `${hw.cpu_temp_c} °C` : "-- °C";
+        const f = hw.cpu_freq_ghz !== null && hw.cpu_freq_ghz !== undefined ? `${hw.cpu_freq_ghz} GHz` : "-- GHz";
+        el("hw-cpu-temp").textContent = `${t} · ${f}`;
+      }
+      if (el("hw-rss-mb")) {
+        el("hw-rss-mb").textContent = hw.rss_mb !== null && hw.rss_mb !== undefined ? `${hw.rss_mb} MB` : "-- MB";
+      }
+    }
+    if (seq && el("hw-seq-count")) {
+      el("hw-seq-count").textContent = `实推帧 #${String(seq).padStart(4, "0")}`;
+    }
+  }
+
+  async function releaseCameraBackend() {
+    try {
+      await fetch("/api/device/release", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      });
+    } catch (_) {}
+  }
+
+  async function pollDeviceStatus() {
+    if (document.hidden) return;
+    try {
+      const resp = await apiFetch("/api/device/status");
+      if (!resp.ok) return;
+      const st = await resp.json();
+      if (st.terminal_mode) {
+        applyTerminalMode(st.terminal_mode);
+      }
+      el("device-dot").dataset.online = String(Boolean(st.online));
+      if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
+        el("device-text").textContent = `${st.mode_label} · ${st.hardware.cpu_temp_c}°C`;
+      } else {
+        el("device-text").textContent = st.online
+          ? `${st.mode_label}${st.rtt_ms ? ` (${st.rtt_ms}ms)` : ""}`
+          : "免硬件推理引擎在线";
+      }
+      if (el("live-meta-text")) {
+        el("live-meta-text").textContent = `${st.device} · ${st.camera}`;
+      }
+      if (st.hardware) {
+        updateHardwareGauges(st.hardware);
+      }
+    } catch (_) {}
+  }
+
+  function exitLiveSnapshotView() {
+    if (!liveImg.hidden) {
+      liveImg.hidden = true;
+      video.hidden = false;
+      state.liveFrame = null;
+      renderActiveFrame();
+    }
+  }
+
+  function stopLiveLoop(releaseDevice) {
+    state.liveRunning = false;
+    if (state.liveLoopTimer) {
+      clearTimeout(state.liveLoopTimer);
+      state.liveLoopTimer = null;
+    }
+    if (el("btn-live-loop")) {
+      el("btn-live-loop").textContent = "开启连续实拍巡检";
+    }
+    syncCarModeUI();
+    if (releaseDevice) {
+      releaseCameraBackend();
+    }
+  }
+
+  async function captureLiveOnce(autoJumpDemo) {
+    const btn = el("btn-live-once");
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await apiFetch("/api/device/capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flip_seats: state.flipSeats })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        toast(data.error || "树莓派实拍未就绪", "warning");
+        stopLiveLoop(true);
+        return false;
+      }
+      if (autoJumpDemo) {
+        switchSpace("demo");
+        state.carMode = "camera";
+        syncCarModeUI();
+      }
+      video.pause();
+      video.hidden = true;
+      state.liveFrame = data.frame;
+      state.livePoseSize = data.pose_size;
+      state.liveSeq = data.seq || state.liveSeq + 1;
+
+      await new Promise((resolve) => {
+        liveImg.onload = resolve;
+        liveImg.onerror = resolve;
+        liveImg.src = data.image_data_url;
+        liveImg.hidden = false;
+      });
+
+      renderActiveFrame();
+      updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq);
+      if (el("live-infer-ms")) {
+        el("live-infer-ms").textContent = `${data.source} · 六模型耗时 ${data.infer_ms} ms`;
+      }
+      if (el("car-cam-source-text")) {
+        el("car-cam-source-text").textContent = `${data.source} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
+      }
+
+      // 状态跃迁或每 4 帧刷新一次主动语音关怀，保证低开销与即时告警播报
+      const f = data.frame || {};
+      const sigKey = `${f.driver_present}-${f.codriver_present}-${f.driver_belt_status}-${f.codriver_belt_status}-${f.driver_hand_raised}`;
+      if (sigKey !== state.lastCopilotKey || state.liveSeq % 4 === 1) {
+        state.lastCopilotKey = sigKey;
+        runCopilotAnalysis();
+      }
+      return true;
+    } catch (_) {
+      stopLiveLoop(false);
+      return false;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function startLiveContinuousLoop() {
+    if (state.liveRunning) return;
+    state.liveRunning = true;
+    if (el("btn-live-loop")) el("btn-live-loop").textContent = "停止连续巡检";
+    syncCarModeUI();
+    const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
+    const tick = async () => {
+      if (!state.liveRunning) return;
+      const ok = await captureLiveOnce(false);
+      if (ok && state.liveRunning) {
+        state.liveLoopTimer = setTimeout(tick, paceMs);
+      }
+    };
+    tick();
+  }
+
+  el("btn-live-once").addEventListener("click", () => captureLiveOnce(true));
+  el("btn-live-loop").addEventListener("click", () => {
+    if (state.liveRunning) {
+      stopLiveLoop(true);
+      return;
+    }
+    switchSpace("demo");
+    state.carMode = "camera";
+    syncCarModeUI();
+    startLiveContinuousLoop();
+  });
+  el("btn-live-back").addEventListener("click", () => {
+    switchCarMode("playback");
+    switchSpace("demo");
+  });
+
+  if (el("btn-car-live-pause")) {
+    el("btn-car-live-pause").addEventListener("click", () => {
+      if (state.liveRunning) {
+        stopLiveLoop(true);
+        if (el("hw-seq-count")) el("hw-seq-count").textContent = `已暂停定格 (#${String(state.liveSeq).padStart(4, "0")})`;
+      } else {
+        startLiveContinuousLoop();
+      }
+    });
+  }
+  if (el("btn-car-live-snap")) {
+    el("btn-car-live-snap").addEventListener("click", async () => {
+      stopLiveLoop(false);
+      await captureLiveOnce(false);
+      releaseCameraBackend();
+    });
+  }
+  if (el("btn-car-back-playback")) {
+    el("btn-car-back-playback").addEventListener("click", () => switchCarMode("playback"));
+  }
+
+  // =========================================================================
+  // 测试组 30 秒区间打标与自动指标核算
+  // =========================================================================
+  function fmtMetric(val, suffix) {
+    return val === null || val === undefined ? "--" : `${val}${suffix || ""}`;
+  }
+
+  function renderGtIntervalPills() {
+    const box = el("gt-iv-list");
+    box.innerHTML = "";
+    state.gtIntervals.forEach((iv, i) => {
+      const pill = document.createElement("span");
+      pill.className = "iv-pill";
+      pill.innerHTML = `<span>${iv.start.toFixed(2)}s ~ ${iv.end.toFixed(2)}s</span><button type="button" title="移除">×</button>`;
+      pill.querySelector("button").addEventListener("click", () => {
+        state.gtIntervals.splice(i, 1);
+        renderGtIntervalPills();
+        renderTimelineHeatmap();
+        el("gt-saved-hint").textContent = "区间已变更（点击保存重算）";
+      });
+      box.appendChild(pill);
+    });
+  }
+
+  function applyEvalResultToUI(ev) {
+    el("ev-occ-rate").textContent = fmtMetric(ev.occupant_det_rate_pct, "%");
+    el("ev-empty-fpr").textContent = fmtMetric(ev.empty_seat_fpr_pct, "%");
+    el("ev-belt-acc").textContent = fmtMetric(ev.belt_accuracy_pct, "%");
+    if (el("ev-attr-acc")) {
+      el("ev-attr-acc").textContent = fmtMetric(ev.attr_accuracy_pct, "%");
+    }
+    el("ev-flip-red").textContent = `${ev.belt_flip_reduction_pct ?? 0}% (${ev.belt_raw_flips ?? 0}→${ev.belt_voted_flips ?? 0})`;
+    if (el("ev-pose-red")) {
+      el("ev-pose-red").textContent =
+        ev.pose_jitter_reduction_pct !== null && ev.pose_jitter_reduction_pct !== undefined
+          ? `${ev.pose_jitter_reduction_pct}% (${ev.pose_raw_jitter_px}→${ev.pose_smooth_jitter_px}px)`
+          : "空座静默";
+    }
+    el("ev-hand-rec").textContent = fmtMetric(ev.hand_interval_recall_pct, "%");
+    if (el("ev-tiou")) {
+      el("ev-tiou").textContent = fmtMetric(ev.hand_tiou_pct, "%");
+    }
+    if (el("ev-far")) {
+      const fp = ev.hand_false_triggers ?? 0;
+      el("ev-far").textContent =
+        ev.far_per_min !== null && ev.far_per_min !== undefined ? `${ev.far_per_min} 次/分 (${fp}次)` : "--";
+    }
+    const lat =
+      ev.first_alert_latency_ms !== null && ev.first_alert_latency_ms !== undefined
+        ? `${ev.first_alert_latency_ms} ms`
+        : "--";
+    el("ev-latency").textContent = lat;
+
+    const gt = ev.gt;
+    if (gt) {
+      el("gt-drv-present").value = String(Boolean(gt.driver_present));
+      el("gt-cod-present").value = String(Boolean(gt.codriver_present));
+      el("gt-drv-belt").value = gt.driver_belt || "ignore";
+      el("gt-cod-belt").value = gt.codriver_belt || "ignore";
+      el("gt-drv-age").value = gt.driver_age || "ignore";
+      el("gt-drv-gender").value = gt.driver_gender || "ignore";
+      state.gtIntervals = Array.isArray(gt.hand_intervals)
+        ? gt.hand_intervals.map((x) => ({ start: Number(x.start), end: Number(x.end) }))
+        : [];
+      el("gt-saved-hint").textContent = `已录入片段真值（更新于 ${gt.updated_at || "基准集"}）`;
+    } else {
+      state.gtIntervals = [];
+      el("gt-saved-hint").textContent = "当前片段尚未录入真值（默认仅展示7帧投票跳变抑制率）";
+    }
+    renderGtIntervalPills();
+    renderTimelineHeatmap();
+  }
+
+  async function loadEvalForClip(clipId) {
+    if (state.evalCache[clipId]) {
+      if (state.currentClip && state.currentClip.id === clipId) {
+        applyEvalResultToUI(state.evalCache[clipId]);
+      }
+      return;
+    }
+    try {
+      const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`);
+      if (!resp.ok) return;
+      const ev = await resp.json();
+      state.evalCache[clipId] = ev;
+      if (state.currentClip && state.currentClip.id === clipId) {
+        applyEvalResultToUI(ev);
+      }
+    } catch (_) {}
+  }
+
+  function currentPlayTimeSec() {
+    const clip = state.currentClip;
+    if (!clip || !clip.frames || !clip.frames.length) return 0;
+    return Number((clip.frames[state.currentFrameIdx].time || 0).toFixed(2));
+  }
+
+  el("btn-use-playhead-a").addEventListener("click", () => {
+    el("iv-start-input").value = currentPlayTimeSec();
+  });
+  el("btn-use-playhead-b").addEventListener("click", () => {
+    el("iv-end-input").value = currentPlayTimeSec();
+  });
+  el("btn-add-iv").addEventListener("click", () => {
+    const a = Number(el("iv-start-input").value || 0);
+    const b = Number(el("iv-end-input").value || 0);
+    const s = Math.min(a, b);
+    const e = Math.max(a, b);
+    if (e - s < 0.15) {
+      toast("起止间隔需大于 0.15 秒", "warning");
+      return;
+    }
+    state.gtIntervals.push({ start: Number(s.toFixed(2)), end: Number(e.toFixed(2)) });
+    renderGtIntervalPills();
+    renderTimelineHeatmap();
+    el("gt-saved-hint").textContent = "新区间已添加（点击下方保存重算）";
+  });
+
+  el("btn-save-gt").addEventListener("click", async () => {
+    if (!state.currentClip) return;
+    const body = {
+      driver_present: el("gt-drv-present").value === "true",
+      codriver_present: el("gt-cod-present").value === "true",
+      driver_belt: el("gt-drv-belt").value,
+      codriver_belt: el("gt-cod-belt").value,
+      driver_age: el("gt-drv-age").value,
+      driver_gender: el("gt-drv-gender").value,
+      flip_seats: state.flipSeats,
+      hand_intervals: state.gtIntervals
+    };
+    const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(state.currentClip.id)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (resp.ok) {
+      const ev = await resp.json();
+      state.evalCache[state.currentClip.id] = ev;
+      applyEvalResultToUI(ev);
+      toast("前排真值已保存，各项评测指标已更新", "success");
+    }
+  });
+
+  // 初始化启动：优先将全部带宽留给首帧视频与帧序列，默认打开第 1 段五模块全能综合总览
+  refreshClipList("driver-gesture").then(() => {
+    if (window.location.hash === "#camera") {
+      switchCarMode("camera");
+    }
+  });
+  setTimeout(pollDeviceStatus, 800);
+  setInterval(pollDeviceStatus, 20000);
+})();

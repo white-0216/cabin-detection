@@ -1,0 +1,1296 @@
+/* 智能座舱交互监测平台样式（双空间彻底分屏：座舱感知演示台 / 四组研发协作中心） */
+
+[hidden] {
+  display: none !important;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--tanwei-color-bg, #070a10);
+  color: var(--tanwei-color-text-primary, #f2f4f8);
+  font-family: var(--tanwei-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.cockpit-shell {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: var(--tanwei-space-4) var(--tanwei-space-6) var(--tanwei-space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tanwei-space-4);
+}
+
+/* 星光香槟金渐变发丝分割线 */
+.aurum-rule {
+  height: 1px;
+  border: 0;
+  margin: 0;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent) 15%,
+    var(--tanwei-color-aurum-bright) 50%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent) 85%,
+    transparent 100%
+  );
+}
+
+.aurum-rule-subtle {
+  height: 1px;
+  border: 0;
+  margin: 0;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tanwei-color-aurum) 42%, transparent) 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 16%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+/* 顶部品牌与一级双空间切换栏 */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tanwei-space-4);
+  flex-wrap: wrap;
+}
+
+.brand-cluster {
+  display: flex;
+  align-items: center;
+  gap: var(--tanwei-space-3);
+}
+
+.brand-eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--tanwei-color-aurum);
+  font-weight: 500;
+}
+
+.brand-title {
+  margin: 2px 0 0;
+  font-size: var(--tanwei-text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--tanwei-space-3);
+  flex-wrap: wrap;
+}
+
+.space-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--tanwei-radius-md);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 34%, transparent);
+}
+
+.space-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--tanwei-color-text-secondary);
+  font-family: var(--tanwei-font-sans);
+  font-size: var(--tanwei-text-sm);
+  font-weight: 500;
+  padding: 7px 16px;
+  border-radius: calc(var(--tanwei-radius-md) - 2px);
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.space-btn:hover {
+  color: var(--tanwei-color-text-primary);
+}
+
+.space-btn[data-active="true"] {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 19%, var(--tanwei-color-bg, #070a10));
+  color: var(--tanwei-color-aurum-bright);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tanwei-color-aurum) 52%, transparent);
+}
+
+.device-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 24%, transparent);
+  background: color-mix(in srgb, var(--tanwei-color-bg-elevated, #0d121c) 75%, transparent);
+  cursor: pointer;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tanwei-color-aurum);
+}
+
+.status-dot[data-online="true"] {
+  background: var(--tanwei-color-success);
+  box-shadow: 0 0 8px var(--tanwei-color-success);
+}
+
+/* 空间一：座舱感知演示台 */
+.demo-space {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tanwei-space-4);
+}
+
+/* 前排专属四列核心遥测条 */
+.kpi-band {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: relative;
+}
+
+.kpi-cell {
+  padding: var(--tanwei-space-2) var(--tanwei-space-4);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-cell:first-child {
+  padding-left: 0;
+}
+
+.kpi-cell:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 10%;
+  bottom: 10%;
+  right: 0;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--tanwei-color-aurum) 55%, transparent) 50%,
+    transparent
+  );
+}
+
+.kpi-label {
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-muted);
+  letter-spacing: 0.04em;
+}
+
+.kpi-value {
+  font-family: var(--tanwei-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--tanwei-text-xl);
+  font-weight: 600;
+  color: var(--tanwei-color-text-primary);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kpi-sub {
+  font-family: var(--tanwei-font-sans);
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+}
+
+/* 演示片库与极简开关条 */
+.scenario-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tanwei-space-3);
+  flex-wrap: wrap;
+}
+
+.clip-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.clip-chip {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 80%, transparent);
+  background: transparent;
+  color: var(--tanwei-color-text-secondary);
+  font-family: var(--tanwei-font-sans);
+  font-size: var(--tanwei-text-xs);
+  padding: 5px 11px;
+  border-radius: var(--tanwei-radius-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.14s ease;
+}
+
+.clip-chip:hover {
+  border-color: color-mix(in srgb, var(--tanwei-color-aurum) 55%, transparent);
+  color: var(--tanwei-color-text-primary);
+}
+
+.clip-chip[data-active="true"] {
+  border-color: var(--tanwei-color-aurum);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 15%, transparent);
+  color: var(--tanwei-color-aurum-bright);
+  font-weight: 500;
+}
+
+.clip-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tanwei-color-danger);
+}
+
+.mini-switches {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.layer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.layer-toggle input[type="checkbox"] {
+  accent-color: var(--tanwei-color-aurum);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* 核心双视口展台：左纯净光学原片 + 星光金中轴 + 右前排双席数字孪生座舱 */
+.dual-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1.06fr);
+  gap: var(--tanwei-space-5);
+  align-items: stretch;
+}
+
+.stage-v-divider {
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 62%, transparent) 22%,
+    var(--tanwei-color-aurum-bright) 50%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 62%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+.stage-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pane-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pane-title {
+  font-size: var(--tanwei-text-xs);
+  letter-spacing: 0.08em;
+  color: var(--tanwei-color-aurum);
+  font-weight: 600;
+}
+
+.viewport-frame,
+.twin-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #05080e;
+  border-radius: var(--tanwei-radius-md);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 30%, transparent);
+}
+
+.viewport-frame[data-alert="danger"],
+.twin-frame[data-alert="danger"] {
+  border-color: color-mix(in srgb, var(--tanwei-color-danger) 85%, transparent);
+  box-shadow: 0 0 22px color-mix(in srgb, var(--tanwei-color-danger) 20%, transparent);
+}
+
+.viewport-video,
+.viewport-live-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.viewport-canvas,
+.twin-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.hud-banner {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: var(--tanwei-radius-sm);
+  font-size: var(--tanwei-text-xs);
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.hud-banner[data-level="danger"] {
+  background: color-mix(in srgb, var(--tanwei-color-danger) 24%, rgba(8, 10, 15, 0.86));
+  color: #ffd7dc;
+  border: 1px solid var(--tanwei-color-danger);
+}
+
+.hud-banner[data-level="warning"] {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 22%, rgba(8, 10, 15, 0.86));
+  color: var(--tanwei-color-aurum-bright);
+  border: 1px solid var(--tanwei-color-aurum);
+}
+
+/* 全宽逐帧告警热力时间轴 */
+.timeline-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.timeline-track-wrap {
+  position: relative;
+  height: 26px;
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  border-radius: var(--tanwei-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 26%, transparent);
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+}
+
+.timeline-heat-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.heat-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.heat-seg[data-kind="hand_alert"] {
+  background: color-mix(in srgb, var(--tanwei-color-danger) 46%, transparent);
+  border-top: 2px solid var(--tanwei-color-danger);
+}
+
+.heat-seg[data-kind="belt_warn"] {
+  top: 66%;
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 55%, transparent);
+}
+
+.heat-seg[data-kind="gt_hand"] {
+  top: 0;
+  height: 4px;
+  background: var(--tanwei-color-success);
+}
+
+.timeline-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--tanwei-color-aurum-bright);
+  box-shadow: 0 0 8px var(--tanwei-color-aurum-bright);
+  pointer-events: none;
+}
+
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tanwei-space-3);
+  flex-wrap: wrap;
+}
+
+.transport-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ctrl-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 28%, transparent);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  color: var(--tanwei-color-text-primary);
+  font-family: var(--tanwei-font-sans);
+  font-size: var(--tanwei-text-xs);
+  padding: 5px 11px;
+  border-radius: var(--tanwei-radius-sm);
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.ctrl-btn:hover {
+  border-color: var(--tanwei-color-aurum-bright);
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.ctrl-btn[data-accent="aurum"] {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 16%, var(--tanwei-color-bg-elevated, #0d121c));
+  color: var(--tanwei-color-aurum-bright);
+  border-color: color-mix(in srgb, var(--tanwei-color-aurum) 55%, transparent);
+}
+
+.alert-jump-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jump-pill {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--tanwei-color-danger) 12%, transparent);
+  color: #ffc2c8;
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.jump-pill[data-level="warning"] {
+  border-color: color-mix(in srgb, var(--tanwei-color-aurum) 45%, transparent);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 12%, transparent);
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.time-readout {
+  font-family: var(--tanwei-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+}
+
+/* 底部简洁车机语音关怀横栏 */
+.voice-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tanwei-space-4);
+  padding: 10px 14px;
+  border-radius: var(--tanwei-radius-sm);
+  background: color-mix(in srgb, var(--tanwei-color-bg-elevated, #0d121c) 72%, transparent);
+  border-left: 2px solid var(--tanwei-color-aurum);
+  flex-wrap: wrap;
+}
+
+.voice-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--tanwei-text-sm);
+}
+
+/* =====================================================================
+   空间二：四组研发协作与评测中心（2x2 星光香槟金十字分割看板 + 专属工程舱）
+   ===================================================================== */
+.collab-space {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tanwei-space-5);
+}
+
+.board-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 2x2 星光金十字分割矩阵（与用户认可的额度号池黄金十字线同源） */
+.team-matrix-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+}
+
+.team-matrix-2x2::before {
+  content: "";
+  position: absolute;
+  top: 2%;
+  bottom: 2%;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 48%, transparent) 18%,
+    var(--tanwei-color-aurum-bright) 50%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 48%, transparent) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.team-matrix-2x2::after {
+  content: "";
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 50%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 48%, transparent) 18%,
+    var(--tanwei-color-aurum-bright) 50%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 48%, transparent) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.team-cell {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-cell:nth-child(odd) {
+  padding-left: 4px;
+}
+
+.team-cell:nth-child(even) {
+  padding-right: 4px;
+}
+
+.team-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.team-cell-title {
+  font-size: var(--tanwei-text-base);
+  font-weight: 600;
+  color: var(--tanwei-color-text-primary);
+}
+
+.team-files {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11.5px;
+  color: var(--tanwei-color-aurum);
+}
+
+.progress-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--tanwei-color-aurum), var(--tanwei-color-aurum-bright));
+  transition: width 0.25s ease;
+}
+
+.team-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+}
+
+.team-note {
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+  line-height: 1.55;
+  margin: 0;
+}
+
+.team-edit-box {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: var(--tanwei-radius-sm);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 35%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 工程研发子工具页签 */
+.tw-tabs[data-variant="underline"] .tw-tab-list {
+  overflow: visible;
+  flex-wrap: wrap;
+  border-bottom-color: color-mix(in srgb, var(--tanwei-color-aurum) 26%, transparent);
+}
+
+.tool-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.upload-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 0.7fr auto;
+  gap: var(--tanwei-space-3);
+  align-items: end;
+}
+
+.eval-layout {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: var(--tanwei-space-6);
+  align-items: start;
+}
+
+.eval-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 34%, transparent);
+  border-radius: var(--tanwei-radius-sm);
+  overflow: hidden;
+}
+
+.eval-grid-10 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 顶部四板块选择切换器 + 单板块清爽两栏专注视图 */
+.module-selector-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.module-tab-card {
+  appearance: none;
+  text-align: left;
+  padding: 14px 18px;
+  border-radius: var(--tanwei-radius-md);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 80%, transparent);
+  color: var(--tanwei-color-text-secondary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.16s ease;
+}
+
+.module-tab-card:hover {
+  border-color: color-mix(in srgb, var(--tanwei-color-aurum) 55%, transparent);
+  color: var(--tanwei-color-text-primary);
+}
+
+.module-tab-card[data-active="true"] {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 13%, var(--tanwei-color-bg-elevated, #0d121c));
+  border-color: var(--tanwei-color-aurum);
+  box-shadow: inset 0 2px 0 0 var(--tanwei-color-aurum-bright);
+}
+
+.module-tab-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--tanwei-color-text-primary);
+}
+
+.module-tab-card[data-active="true"] .module-tab-title {
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.module-tab-metric {
+  font-family: var(--tanwei-font-mono);
+  font-size: 12px;
+  color: var(--tanwei-color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.module-focus-card {
+  padding: 22px 26px;
+  border-radius: var(--tanwei-radius-md);
+  background: color-mix(in srgb, var(--tanwei-color-bg-elevated, #0d121c) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 28%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.focus-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 70%, transparent);
+  flex-wrap: wrap;
+}
+
+.focus-top-left {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.focus-module-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--tanwei-color-text-primary);
+}
+
+.focus-top-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.focus-metric-readout {
+  font-family: var(--tanwei-font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.focus-two-cols {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 36px;
+  align-items: start;
+}
+
+.focus-col {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.focus-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.focus-sec-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--tanwei-color-aurum);
+}
+
+.clean-done-ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clean-done-li {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--tanwei-color-text-primary);
+}
+
+.zone-check {
+  color: var(--tanwei-color-success);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.plan-del-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--tanwei-color-text-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+
+.plan-del-btn:hover {
+  color: var(--tanwei-color-danger);
+}
+
+.clean-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clean-empty-hint {
+  font-size: 13px;
+  color: var(--tanwei-color-text-muted);
+  padding: 4px 0;
+}
+
+.clean-plan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.clean-plan-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.clean-plan-label input[type="checkbox"] {
+  accent-color: var(--tanwei-color-aurum);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.clean-plan-row[data-done="true"] .plan-text {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
+.clean-plan-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.clean-ref-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.clean-ref-label {
+  font-size: 12px;
+  color: var(--tanwei-color-text-muted);
+}
+
+.clean-ref-pill {
+  appearance: none;
+  border: 1px dashed color-mix(in srgb, var(--tanwei-color-border-default) 90%, transparent);
+  background: transparent;
+  color: var(--tanwei-color-text-secondary);
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.clean-ref-pill:hover {
+  border-color: var(--tanwei-color-aurum);
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.clean-upd-form {
+  display: grid;
+  grid-template-columns: 1fr 145px auto;
+  gap: 8px;
+}
+
+.clean-upd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.clean-upd-item {
+  padding-left: 12px;
+  border-left: 2px solid color-mix(in srgb, var(--tanwei-color-aurum) 45%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clean-upd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clean-git-hash {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(78, 227, 212, 0.12);
+  color: #4ee3d4;
+}
+
+.clean-upd-metric {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11.5px;
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.clean-upd-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--tanwei-color-text-primary);
+}
+
+/* 六维评价指标体系对照表 */
+.spec-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--tanwei-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 32%, transparent);
+}
+
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.spec-table th,
+.spec-table td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 70%, transparent);
+  vertical-align: middle;
+}
+
+.spec-table th {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 12%, var(--tanwei-color-bg-elevated, #0d121c));
+  color: var(--tanwei-color-aurum-bright);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.spec-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.spec-tag[data-ready="true"] {
+  background: color-mix(in srgb, var(--tanwei-color-success) 16%, transparent);
+  color: var(--tanwei-color-success);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-success) 40%, transparent);
+}
+
+.spec-tag[data-ready="false"] {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 14%, transparent);
+  color: var(--tanwei-color-aurum-bright);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent);
+}
+
+.eval-stat {
+  background: var(--tanwei-color-bg, #070a10);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.eval-stat-num {
+  font-family: var(--tanwei-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--tanwei-text-base);
+  font-weight: 600;
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.gt-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gt-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--tanwei-radius-sm);
+  border: 1px solid var(--tanwei-color-border-default);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  color: var(--tanwei-color-text-primary);
+  font-family: var(--tanwei-font-sans);
+  font-size: var(--tanwei-text-xs);
+}
+
+.iv-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.iv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  background: color-mix(in srgb, var(--tanwei-color-success) 16%, transparent);
+  color: var(--tanwei-color-success);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-success) 40%, transparent);
+}
+
+.iv-pill button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+@media (max-width: 1080px) {
+  .module-selector-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .focus-two-cols,
+  .clean-upd-form {
+    grid-template-columns: 1fr;
+  }
+  .dual-stage-grid {
+    grid-template-columns: 1fr;
+  }
+  .stage-v-divider {
+    height: 1px;
+    width: 100%;
+  }
+  .team-matrix-2x2 {
+    grid-template-columns: 1fr;
+  }
+  .team-matrix-2x2::before,
+  .team-matrix-2x2::after {
+    display: none;
+  }
+  .eval-layout,
+  .upload-row {
+    grid-template-columns: 1fr;
+  }
+  .kpi-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--tanwei-space-3);
+  }
+}
+
+/* =====================================================================
+   树莓派车载触控大屏纯净终端模式 (body[data-terminal="car_screen"]) 与边缘硬件遥测条
+   ===================================================================== */
+body[data-terminal="car_screen"] #space-collab {
+  display: none !important;
+}
+
+.car-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.cam-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tanwei-color-danger);
+  opacity: 0.7;
+}
+
+.car-mode-btn[data-active="true"] .cam-rec-dot {
+  opacity: 1;
+  box-shadow: 0 0 8px var(--tanwei-color-danger);
+}
+
+.car-cam-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--tanwei-text-xs);
+  color: var(--tanwei-color-text-secondary);
+}
+
+.cam-live-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--tanwei-color-success);
+  background: color-mix(in srgb, var(--tanwei-color-success) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-success) 42%, transparent);
+}
+
+.live-hw-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 14px;
+  border-radius: var(--tanwei-radius-sm);
+  background: var(--tanwei-color-bg-elevated, #0d121c);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 36%, transparent);
+  flex-wrap: wrap;
+}
+
+.hw-metrics-cluster {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 24px;
+  align-items: center;
+}
+
+.hw-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hw-val {
+  font-family: var(--tanwei-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  color: var(--tanwei-color-aurum-bright);
+}
+
+.hw-ctrl-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 车载大屏手指触控放大热区（保持一屏零滚动） */
+body[data-terminal="car_screen"] .space-btn {
+  padding: 8px 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+body[data-terminal="car_screen"] .clip-chip {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+body[data-terminal="car_screen"] .ctrl-btn {
+  padding: 7px 14px;
+  font-size: 12.5px;
+}
+
+body[data-terminal="car_screen"] .layer-toggle {
+  font-size: 12.5px;
+  padding: 4px 2px;
+}
+
+/* 树莓派 1280×800 车载触控屏一屏紧凑自适应（零纵向截断、完整露出底部主动关怀栏） */
+@media (max-height: 920px) and (min-width: 1081px) {
+  .cockpit-shell {
+    padding: 10px 18px 14px;
+    gap: 9px;
+  }
+  .demo-space {
+    gap: 9px;
+  }
+  .kpi-cell {
+    padding: 3px 12px;
+    gap: 2px;
+  }
+  .kpi-value {
+    font-size: var(--tanwei-text-lg);
+  }
+  .dual-stage-grid {
+    gap: 14px;
+  }
+  .stage-pane {
+    gap: 5px;
+  }
+  .timeline-box {
+    gap: 6px;
+  }
+  .timeline-track-wrap {
+    height: 22px;
+  }
+  .voice-strip {
+    padding: 7px 12px;
+  }
+}

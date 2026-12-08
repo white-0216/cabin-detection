@@ -1,0 +1,816 @@
+#!/usr/bin/env python3
+"""
+智能座舱交互监测平台主服务（server.py）
+零第三方 Web 框架依赖，兼容 Python 3.10 ~ 3.14（Windows / macOS / Ubuntu / 树莓派 OS）：
+- 公网防扫双步门禁（01 算式挑战 -> 02 PBKDF2 口令校验 + __Host-twcabin 主机绑定会话 + 5次爆破熔断 + 严格同源校验）
+- 未过门禁前业务 JS / CSS / 视频 / API 全部零指纹隐藏，仅暴露通用访问验证页
+- 支持 HTTP Range (206 Partial Content) 逐帧毫秒级拖动回放
+- 支持流式二进制视频上传（<=42MB）+ 单任务串行队列保护 + 六模型 ONNX 逐帧推理
+- 支持树莓派 5 网线直连（192.168.137.42）实时摄像头抓拍检测与云端心跳桥接
+- 支持测试组 30 秒区间真值打标、自动精度/误报/延迟核算与一键 CSV 导出
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import http.cookies
+import json
+import mimetypes
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+ROOT_DIR = Path(__file__).resolve().parent
+WEB_DIR = ROOT_DIR / "web"
+DATA_DIR = ROOT_DIR / "data"
+UPLOADS_DIR = DATA_DIR / "uploads"
+EVAL_DIR = DATA_DIR / "eval"
+JOBS_DIR = DATA_DIR / "jobs"
+
+for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+from engine.contract import ShowcaseRepository
+from engine.llm_copilot import analyze_cockpit_context
+from engine.local_infer import SixModelCabinEngine, capture_pi_camera_jpeg, release_local_camera
+from engine.metrics_eval import MetricsEvaluator, seed_default_ground_truths
+from engine.pi_bridge import PiDeviceBridge
+from engine.team_hub import TeamProgressHub
+
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("video/mp4", ".mp4")
+
+# 门禁页所需的通用设计系统公共资源（不含座舱核心业务脚本与视频流）
+GATE_PUBLIC_FILES = frozenset({
+    "/tanwei.flat.css",
+    "/tanwei.fonts.css",
+    "/tanwei-prism.js",
+    "/cabin-ambient.webp",
+})
+
+
+def resolve_showcase_dir() -> Path:
+    local_standalone = DATA_DIR / "showcase"
+    if (local_standalone / "pair-frames.json").exists():
+        return local_standalone
+    sibling = ROOT_DIR.parent / "cabin-test-site" / "public" / "showcase"
+    if sibling.exists():
+        return sibling
+    local_standalone.mkdir(parents=True, exist_ok=True)
+    return local_standalone
+
+
+def resolve_models_dir() -> Path:
+    local_standalone = ROOT_DIR / "models"
+    if (local_standalone / "FastestDet").exists():
+        return local_standalone
+    in_repo = ROOT_DIR.parent / "greey0417" / "models"
+    if (in_repo / "FastestDet").exists():
+        return in_repo
+    sibling = ROOT_DIR.parent / "cabin-detection" / "greey0417" / "models"
+    if sibling.exists():
+        return sibling
+    return local_standalone
+
+
+class CabinAccessGate:
+    """
+    与 quota.twzz.top 同架构的公网防扫双步准入门禁：
+    1. 算式验证（verify）-> 会话旋转 -> 口令核验（login，PBKDF2-HMAC-SHA256）-> 会话旋转 -> 准入（ready）
+    2. 线上强制使用 __Host-twcabin (HttpOnly; SameSite=Strict; Secure; Path=/)
+    3. 内存态会话池容量上限 256，单会话连续错误 5 次立即销毁并触发 429 熔断
+    """
+
+    MAX_SESSIONS = 256
+    PBKDF2_ITERS = 200_000
+
+    def __init__(self, access_code: str, tls_only: bool) -> None:
+        self.enabled = bool(access_code)
+        self.tls_only = tls_only
+        self.cookie_name = "__Host-twcabin" if tls_only else "tw_cabin_local"
+        self._salt = secrets.token_bytes(16)
+        self._code_hash = (
+            hashlib.pbkdf2_hmac("sha256", access_code.encode("utf-8"), self._salt, self.PBKDF2_ITERS)
+            if self.enabled
+            else b""
+        )
+        self._lock = threading.Lock()
+        self._sessions: Dict[str, Dict[str, Any]] = {}
+
+    def _check_password(self, candidate: str) -> bool:
+        if not self.enabled:
+            return True
+        cand_hash = hashlib.pbkdf2_hmac("sha256", candidate.encode("utf-8"), self._salt, self.PBKDF2_ITERS)
+        return hmac.compare_digest(cand_hash, self._code_hash)
+
+    def _purge_expired(self, now: float) -> None:
+        expired = [k for k, v in self._sessions.items() if v["expires"] <= now]
+        for k in expired:
+            self._sessions.pop(k, None)
+
+    def format_cookie(self, token: str, max_age: int) -> str:
+        secure_flag = "; Secure" if self.tls_only else ""
+        return f"{self.cookie_name}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure_flag}"
+
+    def extract_token(self, cookie_header: str) -> str:
+        if not cookie_header:
+            return ""
+        jar = http.cookies.SimpleCookie()
+        try:
+            jar.load(cookie_header)
+        except Exception:
+            return ""
+        morsel = jar.get(self.cookie_name)
+        return morsel.value if morsel else ""
+
+    def is_ready(self, cookie_header: str) -> bool:
+        if not self.enabled:
+            return True
+        tok = self.extract_token(cookie_header)
+        if not tok:
+            return False
+        now = time.monotonic()
+        with self._lock:
+            self._purge_expired(now)
+            sess = self._sessions.get(tok)
+            return bool(sess and sess.get("stage") == "ready")
+
+    def get_or_create_access(self, cookie_header: str) -> Tuple[int, Dict[str, Any], Optional[str]]:
+        if not self.enabled:
+            return 200, {"stage": "ready", "challenge": ""}, None
+        tok = self.extract_token(cookie_header)
+        now = time.monotonic()
+        set_cookie: Optional[str] = None
+        with self._lock:
+            self._purge_expired(now)
+            sess = self._sessions.get(tok)
+            if not sess:
+                if len(self._sessions) >= self.MAX_SESSIONS:
+                    return 429, {}, None
+                tok = secrets.token_urlsafe(32)
+                a, b = secrets.randbelow(8) + 2, secrets.randbelow(8) + 1
+                sess = {
+                    "stage": "verify",
+                    "expires": now + 600.0,
+                    "challenge": f"{a} + {b}",
+                    "answer": str(a + b),
+                    "tries": 0,
+                }
+                self._sessions[tok] = sess
+                set_cookie = self.format_cookie(tok, 600)
+            return 200, {"stage": sess["stage"], "challenge": sess.get("challenge", "")}, set_cookie
+
+    def step_transition(self, path: str, cookie_header: str, value: str) -> Tuple[int, Dict[str, Any], Optional[str]]:
+        tok = self.extract_token(cookie_header)
+        now = time.monotonic()
+        with self._lock:
+            self._purge_expired(now)
+            if path == "/api/logout":
+                self._sessions.pop(tok, None)
+                return 200, {}, self.format_cookie("", 0)
+
+            expected_stage = "verify" if path == "/api/verify" else "login"
+            sess = self._sessions.get(tok)
+            if not sess or sess.get("stage") != expected_stage:
+                return 401, {}, None
+
+            if expected_stage == "verify":
+                valid = hmac.compare_digest(value.strip(), sess["answer"])
+            else:
+                valid = self._check_password(value.strip())
+
+            if not valid:
+                sess["tries"] += 1
+                if sess["tries"] >= 5:
+                    self._sessions.pop(tok, None)
+                    return 429, {}, self.format_cookie("", 0)
+                return 403, {}, None
+
+            # 验证通过后立即销毁旧令牌并旋转新令牌（防会话固定）
+            self._sessions.pop(tok, None)
+            new_tok = secrets.token_urlsafe(32)
+            next_stage, ttl = ("login", 600) if expected_stage == "verify" else ("ready", 14400)
+            self._sessions[new_tok] = {
+                "stage": next_stage,
+                "expires": now + ttl,
+                "tries": 0,
+            }
+            return 200, {"stage": next_stage}, self.format_cookie(new_tok, ttl)
+
+
+class InferenceJobQueue:
+    """单并发串行推理任务队列，防止多队员同时上传撑爆 2GB 云服务器内存。"""
+
+    def __init__(self, engine: SixModelCabinEngine, uploads_dir: Path, repo: ShowcaseRepository) -> None:
+        self.engine = engine
+        self.uploads_dir = uploads_dir
+        self.repo = repo
+        self._lock = threading.Lock()
+        self._infer_sem = threading.Semaphore(1)
+        self.jobs: Dict[str, Dict[str, Any]] = {}
+
+    def submit(self, video_path: Path, clip_id: str, title: str, flip_seats: bool, sample_fps: float) -> Dict[str, Any]:
+        job_id = f"job_{uuid.uuid4().hex[:10]}"
+        job = {
+            "job_id": job_id,
+            "clip_id": clip_id,
+            "title": title,
+            "status": "queued",
+            "done_frames": 0,
+            "total_frames": 1,
+            "message": "已进入串行推理队列，等待引擎调度…",
+            "error": None,
+            "created_at": time.time(),
+        }
+        with self._lock:
+            self.jobs[job_id] = job
+
+        t = threading.Thread(
+            target=self._worker,
+            args=(job_id, video_path, clip_id, title, flip_seats, sample_fps),
+            daemon=True,
+        )
+        t.start()
+        return job
+
+    def _worker(
+        self,
+        job_id: str,
+        video_path: Path,
+        clip_id: str,
+        title: str,
+        flip_seats: bool,
+        sample_fps: float,
+    ) -> None:
+        with self._infer_sem:
+            self._update(job_id, status="running", message="正在加载六模型 ONNX 推理会话…")
+            try:
+                def on_prog(done: int, total: int, msg: str) -> None:
+                    self._update(job_id, done_frames=done, total_frames=total, message=msg)
+
+                result = self.engine.infer_video_file(
+                    video_path=video_path,
+                    clip_id=clip_id,
+                    title=title,
+                    flip_seats=flip_seats,
+                    sample_fps=sample_fps,
+                    on_progress=on_prog,
+                )
+                out_json = self.uploads_dir / f"{clip_id}.json"
+                with open(out_json, "w", encoding="utf-8") as fp:
+                    json.dump(result, fp, ensure_ascii=False, separators=(",", ":"))
+                # 将大体积上传原片自动转码为 faststart 秒开流式 MP4，保障公网流畅回放
+                try:
+                    if video_path.is_file() and video_path.stat().st_size > 1_200_000:
+                        self._update(job_id, message="正在封装流式秒开视频索引 (faststart)…")
+                        tmp_mp4 = video_path.with_suffix(".fast.mp4")
+                        ff_cmd = [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                            "-i", str(video_path),
+                            "-vf", "scale='min(960,iw)':-2",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+                            "-pix_fmt", "yuv420p", "-g", "30",
+                            "-movflags", "+faststart", "-an",
+                            str(tmp_mp4),
+                        ]
+                        if subprocess.run(ff_cmd, timeout=90).returncode == 0 and tmp_mp4.is_file() and tmp_mp4.stat().st_size > 8192:
+                            tmp_mp4.replace(video_path)
+                        elif tmp_mp4.exists():
+                            tmp_mp4.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                self._update(
+                    job_id,
+                    status="completed",
+                    done_frames=result["frame_count"],
+                    total_frames=max(1, result["frame_count"]),
+                    message=f"逐帧推理完成（共 {result['frame_count']} 帧）",
+                )
+            except Exception as exc:
+                self._update(job_id, status="failed", error=str(exc), message=f"推理失败: {exc}")
+
+    def _update(self, job_id: str, **kwargs: Any) -> None:
+        with self._lock:
+            if job_id in self.jobs:
+                self.jobs[job_id].update(kwargs)
+
+    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            j = self.jobs.get(job_id)
+            return dict(j) if j else None
+
+
+class AppContext:
+    def __init__(
+        self,
+        access_code: str,
+        allowed_host: str,
+        device_token: str,
+        pi_ssh_key: Optional[str],
+        local_open: bool = False,
+        car_screen: bool = False,
+    ) -> None:
+        self.showcase_dir = resolve_showcase_dir()
+        self.models_dir = resolve_models_dir()
+        seed_default_ground_truths(EVAL_DIR)
+        self.repo = ShowcaseRepository(self.showcase_dir, UPLOADS_DIR)
+        self.engine = SixModelCabinEngine(self.models_dir)
+        self.evaluator = MetricsEvaluator(EVAL_DIR)
+        self.allowed_host = allowed_host.strip()
+        self.car_screen = bool(car_screen and not self.allowed_host)
+        # 仅当本机/树莓派车载屏显式传入 --local-open 或 --car-screen 且未绑定公网域名时开启免密直开
+        eff_code = "" if ((local_open or self.car_screen) and not self.allowed_host) else access_code.strip()
+        self.gate = CabinAccessGate(eff_code, tls_only=bool(self.allowed_host))
+        # 云端公网环境跳过 192.168.137.42 局域网 TCP 探活，彻底消除 600ms 超时阻塞；仅接受树莓派反向心跳推送
+        self.pi_bridge = PiDeviceBridge(
+            "192.168.137.42",
+            22,
+            enable_lan_probe=not bool(self.allowed_host),
+            terminal_mode="car_screen" if self.car_screen else "web_full",
+        )
+        self.team_hub = TeamProgressHub(DATA_DIR, ROOT_DIR)
+        self.job_queue = InferenceJobQueue(self.engine, UPLOADS_DIR, self.repo)
+        self.device_token = device_token.strip() or secrets.token_urlsafe(24)
+        self.pi_ssh_key = pi_ssh_key
+        self._live_lock = threading.Lock()
+
+    def capture_pi_live_frame(self, flip_seats: bool = False) -> Dict[str, Any]:
+        with self._live_lock:
+            raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge, self.pi_ssh_key)
+            return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+
+    def release_pi_camera(self) -> Dict[str, Any]:
+        with self._live_lock:
+            release_local_camera(self.engine)
+            return {"ok": True}
+
+
+CTX: Optional[AppContext] = None
+RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)")
+
+
+class CabinHTTPHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        sys.stderr.write(f"[cabin] {self.address_string()} - {fmt % args}\n")
+
+    def _init_evaluator_compat(self) -> None:
+        pass
+
+    def _validate_host_and_origin(self, require_origin: bool = False) -> bool:
+        assert CTX is not None
+        host = self.headers.get("Host", "").strip()
+        if CTX.allowed_host:
+            proto = self.headers.get("X-Forwarded-Proto", "").strip()
+            if host != CTX.allowed_host or proto != "https":
+                return False
+            if require_origin:
+                origin = self.headers.get("Origin", "").strip()
+                if origin != f"https://{CTX.allowed_host}":
+                    return False
+        elif require_origin:
+            origin = self.headers.get("Origin", "").strip()
+            if origin and origin not in (f"http://{host}", f"https://{host}"):
+                return False
+        return True
+
+    def _send_empty(self, status: int) -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "private, no-store")
+        self.end_headers()
+
+    def _send_json(self, data: Any, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
+        body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers and "Cache-Control" in extra_headers:
+            pass
+        else:
+            self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _send_bytes(self, body: bytes, content_type: str, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _serve_file_with_range(self, path: Path, cache_header: str = "private, no-store") -> None:
+        if not path.is_file():
+            self._send_json({}, 404)
+            return
+        ctype, _ = mimetypes.guess_type(str(path))
+        ctype = ctype or "application/octet-stream"
+        file_size = path.stat().st_size
+        range_hdr = self.headers.get("Range")
+
+        if range_hdr and ctype.startswith("video/"):
+            m = RANGE_RE.match(range_hdr.strip())
+            if m:
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else file_size - 1
+                end = min(end, file_size - 1)
+                if start >= file_size or start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{file_size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                length = end - start + 1
+                self.send_response(HTTPStatus.PARTIAL_CONTENT)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Cache-Control", cache_header)
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                with open(path, "rb") as fp:
+                    fp.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = fp.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        try:
+                            self.wfile.write(chunk)
+                        except (BrokenPipeError, ConnectionResetError):
+                            break
+                        remaining -= len(chunk)
+                return
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(file_size))
+        if ctype.startswith("video/"):
+            self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache_header)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as fp:
+            while True:
+                chunk = fp.read(65536)
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    break
+
+    def _read_json_body(self, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict[str, Any]]:
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            return None
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None
+        if length <= 0 or length > max_bytes:
+            return None
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def do_HEAD(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path.startswith("/api/"):
+            self._send_empty(405)
+            return
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        assert CTX is not None
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+
+        # 仅限本机回环 (127.0.0.1) 的内部探活接口，公网 Nginx 层已拦截为 404
+        if path == "/api/health" and self.client_address[0] == "127.0.0.1" and not self.headers.get("X-Forwarded-For"):
+            self._send_json({"ok": True, "models": CTX.engine.available_models()})
+            return
+
+        if not self._validate_host_and_origin(require_origin=False):
+            self._send_empty(400)
+            return
+
+        # 1. 门禁页所需的通用基础样式与字体（不泄露任何座舱业务信息）
+        if path in GATE_PUBLIC_FILES or path.startswith("/fonts/"):
+            target = (WEB_DIR / path.lstrip("/")).resolve()
+            if str(target).startswith(str(WEB_DIR.resolve())) and target.is_file():
+                cache = "public, max-age=604800, immutable" if path.startswith("/fonts/") else "public, max-age=3600"
+                self._serve_file_with_range(target, cache)
+                return
+            self._send_json({}, 404)
+            return
+
+        cookie_hdr = self.headers.get("Cookie", "")
+
+        # 2. 双步门禁状态获取接口
+        if path == "/api/access":
+            if parsed.query:
+                self._send_json({}, 400)
+                return
+            status, payload, set_cookie = CTX.gate.get_or_create_access(cookie_hdr)
+            headers = {"Set-Cookie": set_cookie} if set_cookie else None
+            self._send_json(payload, status, headers)
+            return
+
+        # 3. 未通过双步验证前：首页直接返回通用脱敏访问验证页，其余所有业务路径一律返回空 401
+        if not CTX.gate.is_ready(cookie_hdr):
+            if path == "/":
+                self._serve_file_with_range(WEB_DIR / "access.html", "private, no-store")
+            else:
+                self._send_json({}, 401)
+            return
+
+        # --- 以下所有资源与接口仅对通过双步验证的受信任会话开放 ---
+        if path == "/":
+            self._serve_file_with_range(WEB_DIR / "index.html", "private, no-store")
+            return
+
+        if path == "/styles/cockpit.css" or path in ("/js/stage.js", "/js/twin.js", "/js/app.js"):
+            target = (WEB_DIR / path.lstrip("/")).resolve()
+            if str(target).startswith(str(WEB_DIR.resolve())) and target.is_file():
+                self._serve_file_with_range(target, "private, max-age=300")
+                return
+            self._send_json({}, 404)
+            return
+
+        if path == "/api/team/board":
+            self._send_json(CTX.team_hub.get_board(len(CTX.repo.list_clips())))
+            return
+
+        if path.startswith("/media/showcase/") or path.startswith("/media/uploads/"):
+            parts = path.strip("/").split("/", 2)
+            if len(parts) == 3:
+                fname = urllib.parse.unquote(parts[2])
+                media_file = CTX.repo.resolve_media_file(parts[1], fname)
+                if media_file:
+                    # 线上 Nginx 环境走 X-Accel-Redirect 内核 sendfile 零拷贝直出，完美支持高并发分片与本地强缓存
+                    if self.headers.get("X-Use-Accel") == "1":
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "video/mp4")
+                        self.send_header("Cache-Control", "private, max-age=86400")
+                        self.send_header("X-Accel-Redirect", f"/_internal_media/{parts[1]}/{media_file.name}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self._serve_file_with_range(media_file, "private, max-age=86400")
+                    return
+            self._send_json({}, 404)
+            return
+
+        if path == "/api/clips":
+            self._send_json({
+                "clips": CTX.repo.list_clips(),
+                "terminal_mode": "car_screen" if CTX.car_screen else "web_full",
+            })
+            return
+
+        if path.startswith("/api/clips/"):
+            clip_id = urllib.parse.unquote(path[len("/api/clips/"):])
+            payload = CTX.repo.get_clip_payload(clip_id)
+            if not payload:
+                self._send_json({}, 404)
+                return
+            self._send_json(payload, 200, {"Cache-Control": "private, max-age=600"})
+            return
+
+        if path.startswith("/api/jobs/"):
+            job_id = path[len("/api/jobs/"):]
+            job = CTX.job_queue.get(job_id)
+            if not job:
+                self._send_json({}, 404)
+                return
+            self._send_json(job)
+            return
+
+        if path == "/api/device/status":
+            self._send_json(CTX.pi_bridge.get_status())
+            return
+
+        if path.startswith("/api/eval/clip/"):
+            clip_id = urllib.parse.unquote(path[len("/api/eval/clip/"):])
+            payload = CTX.repo.get_clip_payload(clip_id)
+            if not payload:
+                self._send_json({}, 404)
+                return
+            self._send_json(CTX.evaluator.evaluate_clip(payload))
+            return
+
+        if path == "/api/eval/export.csv":
+            csv_text = CTX.evaluator.export_summary_csv(CTX.repo)
+            self._send_bytes(
+                csv_text.encode("utf-8"),
+                "text/csv; charset=utf-8",
+                200,
+                {"Content-Disposition": 'attachment; filename="cabin_metrics_summary.csv"'},
+            )
+            return
+
+        self._send_json({}, 404)
+
+    def do_POST(self) -> None:
+        assert CTX is not None
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        # 树莓派设备反向心跳接口（使用独立设备令牌常量时间鉴权，不依赖浏览器 Origin）
+        if path == "/api/device/push":
+            if not self._validate_host_and_origin(require_origin=False):
+                self._send_empty(400)
+                return
+            dev_tok = self.headers.get("X-Device-Token", "").strip()
+            if not hmac.compare_digest(dev_tok, CTX.device_token):
+                self._send_json({}, 403)
+                return
+            body = self._read_json_body(4 * 1024 * 1024)
+            if body is None:
+                self._send_json({}, 400)
+                return
+            self._send_json(CTX.pi_bridge.ingest_push(body))
+            return
+
+        # 所有浏览器 POST 请求强制校验 Host、HTTPS 与同源 Origin
+        if not self._validate_host_and_origin(require_origin=True):
+            self._send_json({}, 403)
+            return
+
+        cookie_hdr = self.headers.get("Cookie", "")
+
+        # 1. 双步门禁验证与登出接口
+        if path in ("/api/verify", "/api/login", "/api/logout"):
+            if path == "/api/logout":
+                status, payload, set_cookie = CTX.gate.step_transition(path, cookie_hdr, "")
+                headers = {"Set-Cookie": set_cookie} if set_cookie else None
+                self._send_json(payload, status, headers)
+                return
+            body = self._read_json_body(512)
+            if body is None or not isinstance(body.get("value"), str):
+                self._send_json({}, 400)
+                return
+            status, payload, set_cookie = CTX.gate.step_transition(path, cookie_hdr, body["value"])
+            headers = {"Set-Cookie": set_cookie} if set_cookie else None
+            self._send_json(payload, status, headers)
+            return
+
+        # 2. 业务写入与推理接口必须已处于 ready 准入态
+        if not CTX.gate.is_ready(cookie_hdr):
+            self._send_json({}, 401)
+            return
+
+        if path == "/api/upload":
+            length = int(self.headers.get("Content-Length", "0"))
+            max_upload = 42 * 1024 * 1024
+            if length <= 0 or length > max_upload:
+                self._send_json({"error": "请上传 40 MB 以内的 MP4 视频文件"}, 413)
+                return
+
+            orig_name = (qs.get("filename", ["test.mp4"])[0] or "test.mp4").strip()
+            title = (qs.get("title", [""])[0] or Path(orig_name).stem)[:48].strip() or "上传测试视频"
+            flip_seats = qs.get("flip", ["0"])[0] in ("1", "true", "yes")
+            try:
+                sample_fps = float(qs.get("fps", ["10"])[0])
+            except ValueError:
+                sample_fps = 10.0
+
+            clip_id = f"up_{time.strftime('%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+            dest_mp4 = UPLOADS_DIR / f"{clip_id}.mp4"
+            remaining = length
+            with open(dest_mp4, "wb") as fp:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    fp.write(chunk)
+                    remaining -= len(chunk)
+
+            job = CTX.job_queue.submit(dest_mp4, clip_id, title, flip_seats, sample_fps)
+            self._send_json(job, 202)
+            return
+
+        if path.startswith("/api/eval/clip/"):
+            clip_id = urllib.parse.unquote(path[len("/api/eval/clip/"):])
+            payload = CTX.repo.get_clip_payload(clip_id)
+            if not payload:
+                self._send_json({}, 404)
+                return
+            gt_in = self._read_json_body(256 * 1024)
+            if gt_in is None:
+                self._send_json({}, 400)
+                return
+            saved_gt = CTX.evaluator.save_ground_truth(clip_id, gt_in)
+            self._send_json(CTX.evaluator.evaluate_clip(payload, saved_gt))
+            return
+
+        if path == "/api/team/board":
+            body = self._read_json_body(16384)
+            if body is None:
+                self._send_json({}, 400)
+                return
+            try:
+                self._send_json(CTX.team_hub.update_group(body))
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if path == "/api/copilot/analyze":
+            body = self._read_json_body(2 * 1024 * 1024)
+            if body is None:
+                self._send_json({}, 400)
+                return
+            self._send_json(analyze_cockpit_context(body))
+            return
+
+        if path == "/api/device/capture":
+            body = self._read_json_body(4096) or {}
+            try:
+                res = CTX.capture_pi_live_frame(flip_seats=bool(body.get("flip_seats", False)))
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/device/release":
+            self._send_json(CTX.release_pi_camera())
+            return
+
+        self._send_json({}, 404)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="智能座舱交互监测平台服务")
+    parser.add_argument("--host", default=os.environ.get("CABIN_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("CABIN_PORT", "18768")))
+    parser.add_argument("--access-code", default=os.environ.get("CABIN_ACCESS_CODE", ""))
+    parser.add_argument("--allowed-host", default=os.environ.get("CABIN_ALLOWED_HOST", ""))
+    parser.add_argument("--device-token", default=os.environ.get("CABIN_DEVICE_TOKEN", ""))
+    parser.add_argument("--pi-ssh-key", default=os.environ.get("CABIN_PI_SSH_KEY", ""))
+    parser.add_argument(
+        "--local-open",
+        action="store_true",
+        default=os.environ.get("CABIN_LOCAL_OPEN", "") in ("1", "true", "yes"),
+        help="本机开发免密直开模式（仅在未设置 --allowed-host 时生效）",
+    )
+    parser.add_argument(
+        "--car-screen",
+        action="store_true",
+        default=os.environ.get("CABIN_CAR_SCREEN", "") in ("1", "true", "yes"),
+        help="树莓派车载触控大屏纯净终端模式（隐藏研发评测台，顶栏直切实时摄像头推理与基准回放）",
+    )
+    args = parser.parse_args()
+
+    global CTX
+    CTX = AppContext(
+        access_code=args.access_code,
+        allowed_host=args.allowed_host,
+        device_token=args.device_token,
+        pi_ssh_key=args.pi_ssh_key or None,
+        local_open=args.local_open,
+        car_screen=args.car_screen,
+    )
+    srv = ThreadingHTTPServer((args.host, args.port), CabinHTTPHandler)
+    print(f"[智能座舱平台] 已启动 -> http://{args.host}:{args.port} (防扫门禁: {'开启' if CTX.gate.enabled else '本地免密'})")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

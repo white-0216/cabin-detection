@@ -1,0 +1,13 @@
+{
+  "clip_id": "empty",
+  "updated_at": "2026-12-08 16:00:00",
+  "driver_present": false,
+  "codriver_present": false,
+  "driver_belt": "ignore",
+  "codriver_belt": "ignore",
+  "driver_age": "ignore",
+  "driver_gender": "ignore",
+  "flip_seats": false,
+  "hand_intervals": [],
+  "tester_note": "前排双真皮空座+后排坐人抗干扰零误报负样本基线"
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=Intelligent Cabin Interaction Monitoring Platform
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/cabin-platform
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=1
+Environment=CABIN_HOST=127.0.0.1
+Environment=CABIN_PORT=18768
+# 线上部署时请通过 systemd override 或环境变量注入真实域名与准入口令
+Environment=CABIN_ALLOWED_HOST=your-domain.example.com
+Environment=CABIN_ACCESS_CODE=CHANGE_ME_BEFORE_DEPLOY
+Environment=CABIN_DEVICE_TOKEN=CHANGE_ME_DEVICE_TOKEN
+ExecStart=/opt/cabin-platform/.venv/bin/python /opt/cabin-platform/server.py
+Restart=always
+RestartSec=3
+MemoryMax=550M
+CPUQuota=95%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+{
+  "clip_id": "lap",
+  "updated_at": "2026-12-08 16:00:00",
+  "driver_present": true,
+  "codriver_present": true,
+  "driver_belt": "fastened",
+  "codriver_belt": "waist_only",
+  "driver_age": "18-100",
+  "driver_gender": "male",
+  "flip_seats": false,
+  "hand_intervals": [],
+  "tester_note": "安全带三态细分难点：主驾规范斜挎 vs 副驾仅系腰带违规"
+}

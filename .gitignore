@@ -21,3 +21,8 @@ outputs/
 artifacts/
 data/local/
 *.pid
+
+# cabin-platform runtime directories
+cabin-platform/data/uploads/
+cabin-platform/data/jobs/
+cabin-platform/data/team_progress.json
