@@ -7,6 +7,7 @@
     terminalMode: new URLSearchParams(window.location.search).get("mode") === "car" ? "car_screen" : "web_full",
     carMode: "playback",
     liveRunning: false,
+    liveRunEpoch: 0,
     liveSeq: 0,
     lastCopilotKey: "",
     clips: [],
@@ -1011,6 +1012,7 @@
 
   function stopLiveLoop(releaseDevice) {
     state.liveRunning = false;
+    state.liveRunEpoch += 1;
     if (state.liveLoopTimer) {
       clearTimeout(state.liveLoopTimer);
       state.liveLoopTimer = null;
@@ -1024,16 +1026,23 @@
     }
   }
 
-  async function captureLiveOnce(autoJumpDemo) {
+  async function captureLiveOnce(autoJumpDemo, isLoop = false, expectedEpoch = null) {
+    const callEpoch = expectedEpoch !== null ? expectedEpoch : ++state.liveRunEpoch;
     const btn = el("btn-live-once");
-    if (btn) btn.disabled = true;
+    const snapBtn = el("btn-car-live-snap");
+    if (!isLoop) {
+      if (btn) btn.disabled = true;
+      if (snapBtn) snapBtn.disabled = true;
+    }
     try {
       const resp = await apiFetch("/api/device/capture", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ flip_seats: state.flipSeats })
       });
+      if (state.liveRunEpoch !== callEpoch) return false;
       const data = await resp.json();
+      if (state.liveRunEpoch !== callEpoch) return false;
       if (!resp.ok || !data.ok) {
         const banner = el("hud-banner");
         if (banner) {
@@ -1062,6 +1071,7 @@
         liveImg.src = data.image_data_url;
         liveImg.hidden = false;
       });
+      if (state.liveRunEpoch !== callEpoch) return false;
 
       renderActiveFrame();
       updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq);
@@ -1081,29 +1091,62 @@
       }
       return true;
     } catch (_) {
-      // 网络断线时保留最后已渲染画面与数字孪生骨架，明确区分“连接中断”与服务端“异常中断”
+      if (state.liveRunEpoch !== callEpoch) return false;
+      const hasFrame = !liveImg.hidden;
       const banner = el("hud-banner");
-      if (banner) {
-        banner.hidden = false;
-        banner.dataset.level = "warning";
-        banner.textContent = !liveImg.hidden ? "连接中断 · 保留最后画面" : "连接中断 · 正在等待重连";
-      }
-      if (el("car-cam-source-text")) {
-        el("car-cam-source-text").textContent = !liveImg.hidden ? "连接中断 · 保留最后画面（正在自动重连…）" : "连接中断 · 正在等待服务恢复";
-      }
-      if (el("hw-seq-count") && !liveImg.hidden) {
-        el("hw-seq-count").textContent = `连接中断 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`;
+      if (isLoop) {
+        // 连续巡检模式：保留最后画面并提示正在自动重连
+        if (banner) {
+          banner.hidden = false;
+          banner.dataset.level = "warning";
+          banner.textContent = hasFrame ? "连接中断 · 保留最后画面" : "连接中断 · 正在自动重连…";
+        }
+        if (el("car-cam-source-text")) {
+          el("car-cam-source-text").textContent = hasFrame
+            ? "连接中断 · 保留最后画面（正在自动重连…）"
+            : "连接中断 · 正在自动重连…";
+        }
+        if (el("hw-seq-count")) {
+          el("hw-seq-count").textContent = hasFrame
+            ? `连接中断 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
+            : "连接中断 · 正在自动重连";
+        }
+      } else {
+        // 单帧抓拍模式：无自动重试，明确提示“抓拍失败，请重试”
+        if (banner) {
+          banner.hidden = false;
+          banner.dataset.level = "warning";
+          banner.textContent = hasFrame ? "抓拍失败，请重试 · 保留最后画面" : "抓拍失败，请重试";
+        }
+        if (el("car-cam-source-text")) {
+          el("car-cam-source-text").textContent = hasFrame
+            ? "单帧抓拍失败，请重试（已保留最后画面）"
+            : "抓拍失败，请重试";
+        }
+        if (el("hw-seq-count")) {
+          el("hw-seq-count").textContent = hasFrame
+            ? `抓拍失败，请重试 (#${String(state.liveSeq).padStart(4, "0")})`
+            : "抓拍失败，请重试";
+        }
+        if (el("live-infer-ms")) {
+          el("live-infer-ms").textContent = "抓拍失败，请重试";
+        }
+        toast("抓拍失败，请重试", "warning");
       }
       el("device-dot").dataset.online = "false";
       return false;
     } finally {
-      if (btn) btn.disabled = false;
+      if (!isLoop) {
+        if (btn) btn.disabled = false;
+        if (snapBtn) snapBtn.disabled = false;
+      }
     }
   }
 
   function startLiveContinuousLoop() {
     if (state.liveRunning) return;
     state.liveRunning = true;
+    const runEpoch = ++state.liveRunEpoch;
     if (el("btn-live-loop")) el("btn-live-loop").textContent = "停止连续巡检";
     if (liveImg.hidden) {
       const banner = el("hud-banner");
@@ -1117,16 +1160,18 @@
     syncCarModeUI();
     const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
     const tick = async () => {
-      if (!state.liveRunning) return;
-      const ok = await captureLiveOnce(false);
-      if (state.liveRunning) {
-        state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
-      }
+      if (!state.liveRunning || state.liveRunEpoch !== runEpoch) return;
+      const ok = await captureLiveOnce(false, true, runEpoch);
+      if (!state.liveRunning || state.liveRunEpoch !== runEpoch) return;
+      state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
     };
     tick();
   }
 
-  el("btn-live-once").addEventListener("click", () => captureLiveOnce(true));
+  el("btn-live-once").addEventListener("click", () => {
+    stopLiveLoop(false);
+    captureLiveOnce(true, false);
+  });
   el("btn-live-loop").addEventListener("click", () => {
     if (state.liveRunning) {
       stopLiveLoop(true);
@@ -1155,8 +1200,8 @@
   if (el("btn-car-live-snap")) {
     el("btn-car-live-snap").addEventListener("click", async () => {
       stopLiveLoop(false);
-      await captureLiveOnce(false);
-      releaseCameraBackend();
+      const ok = await captureLiveOnce(false, false);
+      if (ok) releaseCameraBackend();
     });
   }
   if (el("btn-car-back-playback")) {
