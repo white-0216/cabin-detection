@@ -243,12 +243,15 @@ function resetEventDisplay() {
 
 function updateEventDisplay(events) {
     if (!Array.isArray(events)) return;
+    let added = false;
     for (const event of events) {
         const key = eventKey(event);
         if (eventKeys.has(key)) continue;
         eventKeys.add(key);
         eventHistory.push(event);
+        added = true;
     }
+    if (!added) return;
     eventHistory = eventHistory.slice(-30);
     eventKeys = new Set(eventHistory.map(eventKey));
     const list = document.getElementById("event-list");
@@ -292,7 +295,7 @@ function showWaitingReadings(profile) {
     for (const seat of ["driver", "codriver"]) {
         setBadge(document.getElementById(`${seat}-status-badge`), "vacant", "等待检测");
         setText(document.getElementById(`${seat}-belt-text`), "等待检测");
-        for (const suffix of ["gender", "age", "height", "bodytype", "bodytype-card", "bodytype-summary"])
+        for (const suffix of ["gender", "age", "height", "confidence-value", "bodytype", "bodytype-card", "bodytype-summary"])
             setText(document.getElementById(`${seat}-${suffix}`), profile === "pose" ? "未启用" : "等待检测");
         setText(document.getElementById(`${seat}-bodytype-badge`), profile === "pose" ? "体型未启用" : "体型等待检测");
     }

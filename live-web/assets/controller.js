@@ -10,7 +10,7 @@ let displayTimes = [];
 function markDisabledMetrics(profile) {
     if (profile !== 'pose') return;
     for (const seat of ['driver', 'codriver']) {
-        for (const suffix of ['age', 'gender', 'height', 'bodytype', 'bodytype-card', 'bodytype-summary']) {
+        for (const suffix of ['age', 'gender', 'height', 'confidence-value', 'bodytype', 'bodytype-card', 'bodytype-summary']) {
             setText(el(`${seat}-${suffix}`), '未启用');
         }
         setText(el(`${seat}-bodytype-badge`), '体型未启用');
@@ -29,28 +29,37 @@ function updateSystemStatus() {
 
 function updateFreshness(data) {
     const badge = el('live-freshness');
-    updateResultContext({status:data.status, online:connected, stalled:data.status==='running' && data.frame_age_s>=5,
+    const waiting = el('live-image').hidden;
+    // Five seconds is a UI freshness threshold, not a model failure decision.
+    const stalled = connected && data.status === 'running' && Number.isFinite(data.frame_age_s) && data.frame_age_s >= 5;
+    updateResultContext({status:data.status, online:connected, stalled,
         pending:!!displayedFrameMeta && !!data.frame_key && data.frame_key!==frameKey});
-    badge.hidden = el('live-image').hidden;
+    if (waiting) {
+        const placeholder = !connected ? '连接中断，正在等待服务恢复'
+            : ['starting', 'running'].includes(data.status) ? '正在等待首帧'
+            : data.status === 'occupied' ? '设备正在被占用，暂时无法获取画面'
+            : data.status === 'error' ? '检测异常，尚未收到画面'
+            : '暂无本次结果，选择输入后点击开始';
+        setText(el('live-placeholder'), placeholder);
+    }
+    const waitingFirstFrame = waiting && connected && ['starting', 'running'].includes(data.status);
+    badge.hidden = waiting && !waitingFirstFrame;
     const labels = {
         starting:'正在等待首帧', running:data.mode === 'mock' ? '模拟画面 · 持续更新' : '实时推理 · 持续更新',
         paused:'已暂停 · 结果定格', stopped:'已停止 · 最后一帧', completed:'检测完成 · 最后一帧',
         error:'异常中断 · 最后一帧', occupied:'设备占用中'
     };
-    // Five seconds is a UI freshness threshold, not a model failure decision.
-    const stalled = data.status === 'running' && Number.isFinite(data.frame_age_s) && data.frame_age_s >= 5;
-    const waiting = el('live-image').hidden;
-    const label = waiting && ['starting', 'running'].includes(data.status) ? '等待首帧 · 尚无检测结果'
+    const label = !connected ? '连接中断 · 保留最后画面'
+        : waitingFirstFrame ? '等待首帧 · 尚无检测结果'
         : stalled ? '结果更新延迟 · 保留最后一帧' : labels[data.status] || data.status;
     setText(badge, label);
-    badge.className = `live-freshness ${data.status === 'running' && !stalled ? 'live' : 'stale'}`;
+    badge.className = `live-freshness ${connected && data.status === 'running' && !stalled && !waiting ? 'live' : 'stale'}`;
     el('live-info-warning').hidden = !stalled;
     setText(el('live-info-warning'), stalled ? `最近 ${data.frame_age_s.toFixed(1)} 秒无新结果，请检查输入或服务；当前数据是最后一帧。` : '');
     if (stalled) {
         displayTimes = [];
         setText(el('display-rate'), '网页更新：停滞，保留最后一帧');
     }
-
 }
 
 function resetDisplay(profile) {
@@ -209,7 +218,7 @@ async function pollLive() {
             setText(el('live-status'), '连接中断：' + error.message);
             setText(el('system-status-text'), '已断开');
             updateSystemStatus();
-            updateFreshness({status:'error', mode:snapshot?.mode || 'mock'});
+            updateFreshness({status:snapshot?.status || 'stopped', mode:snapshot?.mode || 'mock'});
             updateControls();
         }
     } finally {

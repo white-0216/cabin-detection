@@ -156,8 +156,16 @@ let browser;
         await screenshot(`04-${name}.png`);
     }
     await scenario('error', '模拟异常');
+    assert.ok((await page.locator('#live-freshness').textContent()).includes('异常中断'));
     await scenario('completed', '检测完成');
     await page.locator('#live-image').waitFor({state:'visible'});
+    // Disconnecting with an already-rendered frame must retain the frame and report connection loss, not backend error.
+    await page.route('**/api/live*', route => route.abort('failed'));
+    await page.waitForFunction(() => document.querySelector('#live-status').textContent.includes('连接中断'));
+    assert.equal(await page.locator('#live-image').isVisible(), true);
+    assert.equal(await page.locator('#live-freshness').textContent(), '连接中断 · 保留最后画面');
+    await page.unrouteAll({behavior:'wait'});
+    await page.waitForFunction(() => document.querySelector('#live-status').textContent.includes('检测完成'));
     await page.click('#delete-result');
     await page.waitForFunction(() => document.querySelector('#action-message').textContent.includes('已删除'));
     assert.equal(await page.locator('#live-image').getAttribute('src'), null);
@@ -217,8 +225,34 @@ let browser;
     assert.equal(await page.locator('#live-info-warning').isHidden(), true);
     await page.evaluate(() => updateFreshness({status:'running', mode:'pi', frame_age_s:0.1}));
     assert.ok((await page.locator('#live-freshness').textContent()).includes('持续更新'));
+    // Waiting for first frame must be visible in the main viewport placeholder and freshness badge.
+    const waitingCheck = await page.evaluate(() => {
+        const img = document.querySelector('#live-image');
+        const ph = document.querySelector('#live-placeholder');
+        img.hidden = true;
+        ph.hidden = false;
+        connected = true;
+        updateFreshness({status:'starting', mode:'pi', frame_age_s:null});
+        const text = ph.textContent;
+        const badgeVisible = !document.querySelector('#live-freshness').hidden;
+        img.hidden = false;
+        ph.hidden = true;
+        updateFreshness({status:'running', mode:'pi', frame_age_s:0.1});
+        return {text, badgeVisible};
+    });
+    assert.equal(waitingCheck.text, '正在等待首帧');
+    assert.equal(waitingCheck.badgeVisible, true);
+    // Calling updateEventDisplay([]) without new events must not replace existing DOM nodes.
+    const sameEventNode = await page.evaluate(() => {
+        const firstBefore = document.querySelector('#event-list li');
+        updateEventDisplay([]);
+        return firstBefore !== null && document.querySelector('#event-list li') === firstBefore;
+    });
+    assert.equal(sameEventNode, true);
     await page.locator('#more-attributes > summary').click();
     assert.equal(await page.locator('#driver-age').isVisible(), true);
+    assert.equal(await page.locator('#driver-confidence-value').isVisible(), true);
+    assert.equal(await page.locator('#codriver-confidence-value').isVisible(), true);
     await screenshot('08-expanded-attributes.png');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth+2), false);
     const focusCases = await page.evaluate(() => {
