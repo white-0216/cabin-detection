@@ -11,6 +11,28 @@
 <body>
 <div class="app">
 
+    <header class="topbar hud-panel">
+        <div class="title-wrap">
+            <div class="title-logo">
+                <svg viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="26" cy="26" r="24" stroke="rgba(180,132,69,0.22)" stroke-width="1"/>
+                    <circle cx="26" cy="26" r="24" stroke="rgba(180,132,69,0.62)" stroke-width="1.5" stroke-dasharray="28 122" stroke-dashoffset="0"/>
+                    <circle cx="26" cy="26" r="24" stroke="rgba(180,132,69,0.30)" stroke-width="1" stroke-dasharray="8 136" stroke-dashoffset="-38"/>
+                </svg>
+                <span class="title-logo-inner">IMS</span>
+            </div>
+            <div class="title-text"><h1>智能座舱监测系统</h1><p>INTERIOR MONITORING SYSTEM · DMS/OMS</p></div>
+        </div>
+        <div class="topbar-right">
+            <div class="sys-metric"><span class="sm-label">当前帧</span><span class="sm-value" id="sys-frame">--</span></div>
+            <div class="sys-divider"></div>
+            <div class="sys-metric"><span class="sm-label">检测目标</span><span class="sm-value" id="sys-targets">0</span></div>
+            <div class="sys-divider"></div>
+            <div class="sys-metric"><span class="sm-label">后排乘员</span><span class="sm-value" id="sys-rear">0</span></div>
+            <div class="sys-divider"></div>
+            <div class="system-status"><div class="status-dot-wrap" id="status-dot-wrap"><div class="status-dot" id="status-dot"></div></div><span class="status-label" id="system-status-text">等待</span></div>
+        </div>
+    </header>
 
     <section class="preview-bar" aria-label="推理控制">
       <div><h2>树莓派实时推理</h2><p class="preview-note" id="execution-label">摄像头实时输入 · 骨架与状态同步更新</p></div>
@@ -27,7 +49,7 @@
     <section class="development-panel" aria-label="运行模式">
       <strong id="mode-badge">正在连接本地服务…</strong>
       <p id="occupancy" role="status">正在读取状态</p>
-      <div id="mock-controls" hidden>
+      <details id="mock-controls" hidden><summary>模拟测试工具</summary>
         <p>模拟数据仅用于界面开发，不调用模型、不打开摄像头。完成和删除仅操作本机内存中的模拟结果。</p>
         <div class="preview-controls">
           <label for="mock-scenario">测试场景</label>
@@ -41,76 +63,67 @@
           <button id="delete-result" type="button" disabled>删除模拟结果</button>
         </div>
         <p id="mock-result" role="status">尚无模拟结果</p>
-      </div>
+      </details>
       <p id="action-message" role="status" aria-live="polite"></p>
     </section>
+    <section class="demo-selector" aria-label="演示重点选择">
+      <div class="demo-selector-heading"><h2>演示重点</h2><span>只切换展示，不改变推理模式或画面叠加</span></div>
+      <div class="demo-buttons" role="group" aria-label="选择展示功能"><button type="button" data-demo-focus="overview" aria-pressed="true">全部概览</button><button type="button" data-demo-focus="occupants" aria-pressed="false">乘员检测</button><button type="button" data-demo-focus="pose" aria-pressed="false">人体姿态</button><button type="button" data-demo-focus="belt" aria-pressed="false">安全带检测</button><button type="button" data-demo-focus="babyseat" aria-pressed="false">儿童座椅</button><button type="button" data-demo-focus="face" aria-pressed="false">人脸与属性</button><button type="button" data-demo-focus="danger" aria-pressed="false">危险姿态</button><button type="button" data-demo-focus="seats" aria-pressed="false">座位判断</button></div>
+    </section>
     <div class="live-stage">
-      <div class="live-picture"><img id="live-image" alt="等待树莓派输出骨架画面" hidden><div id="live-placeholder">选择输入来源，点击“开始推理”</div></div>
-      <section class="live-info" aria-label="当前处理状态">
+      <div class="live-picture">
+        <img id="live-image" alt="等待当前帧检测画面" hidden>
+        <div id="live-placeholder">选择输入来源，点击“开始推理”</div>
+        <div id="live-freshness" class="live-freshness" hidden></div>
+      </div>
+      <section class="live-info" aria-label="当前座位摘要与处理状态">
         <div class="live-status" id="live-status" role="status">尚未开始</div>
         <h3 id="input-title">USB 摄像头 · 640 × 480</h3>
         <p class="live-caption" id="input-description">实时采集最新画面，丢弃积压帧</p>
-        <div class="live-rate"><strong id="live-fps">—</strong><span>帧 / 秒 · 后端输出</span></div>
-        <p class="live-caption" id="display-rate">网页更新：等待画面</p>
-        <dl><div><dt>单帧处理</dt><dd id="live-ms">—</dd></div>
-        <div><dt>当前帧</dt><dd id="live-position">—</dd></div>
-        <div><dt>循环次数</dt><dd id="live-cycle">—</dd></div>
-        <div><dt>检测目标</dt><dd id="live-targets">—</dd></div>
-        <div><dt id="live-belt-label">左侧对象安全带</dt><dd id="live-belt">—</dd></div></dl>
+        <p id="live-info-warning" class="freshness-warning" role="status" hidden></p>
+        <section class="attention-panel" aria-labelledby="attention-title">
+          <div class="attention-heading"><h2 id="attention-title">当前关注项</h2><span id="result-frame-context">尚无检测结果</span></div>
+          <p class="attention-note">对应当前显示画面；切换演示重点不会隐藏关注项。</p>
+          <ul id="attention-list"><li>等待本次检测结果</li></ul>
+        </section>
+        <section id="demo-focus-panel" class="demo-focus-panel" aria-labelledby="demo-focus-title" hidden>
+          <div class="focus-title-row"><h2 id="demo-focus-title"></h2><span id="demo-focus-status" class="focus-status"></span></div>
+          <p id="demo-focus-description" class="focus-description"></p>
+          <dl id="demo-focus-readings" class="focus-readings"></dl>
+          <p id="demo-focus-limit" class="focus-limit"></p>
+          <div class="shooting-guide"><h3>拍摄提示</h3><p id="demo-focus-shooting"></p></div>
+        </section>
+        <details id="overview-readings" open><summary>其他座位与检测项目</summary>
+        <div class="current-summary" aria-label="当前检测摘要">
+          <div class="summary-row vacant" id="summary-driver"><span class="summary-seat">主驾</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-driver" aria-label="主驾逐项检测"></dl></div>
+          <div class="summary-row vacant" id="summary-codriver"><span class="summary-seat">副驾</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-codriver" aria-label="副驾逐项检测"></dl></div>
+          <div class="summary-row vacant" id="summary-rear"><span class="summary-seat">后排</span><strong class="summary-state">等待检测</strong><span class="summary-detail">等待首帧</span><dl class="detection-list" id="checks-rear" aria-label="后排逐项检测"></dl></div>
+        </div>
+        </details>
+        <details class="performance-details">
+          <summary>查看性能与帧信息</summary>
+          <div class="live-rate"><strong id="live-fps">—</strong><span id="live-rate-label">帧 / 秒 · 后端输出</span></div>
+          <p class="live-caption" id="display-rate">网页更新：等待画面</p>
+          <dl><div><dt>单帧处理</dt><dd id="live-ms">—</dd></div>
+          <div><dt>当前帧</dt><dd id="live-position">—</dd></div>
+          <div><dt>循环次数</dt><dd id="live-cycle">—</dd></div>
+          <div><dt>检测目标</dt><dd id="live-targets">—</dd></div>
+          <div><dt id="live-belt-label">主驾安全带</dt><dd id="live-belt">—</dd></div></dl>
+        </details>
         <progress id="live-progress" max="225" value="0" aria-label="视频处理进度"></progress>
         <p class="live-caption" id="input-note">摄像头尚未进行车内标定。座位名称只作界面分区，距离和体型估计尚未校准。</p>
         <p class="live-caption" id="live-age">等待首帧</p>
       </section>
     </div>
-    <p class="preview-note live-footnote">下方显示同帧输出的平滑状态。位姿模式未启用年龄、性别、深度和体型估计。</p>
-    <!-- ── Topbar ─────────────────────────────────── -->
-    <header class="topbar hud-panel">
-        <div class="title-wrap">
-            <div class="title-logo">
-                <svg viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="26" cy="26" r="24" stroke="rgba(180,132,69,0.22)" stroke-width="1"/>
-                    <circle cx="26" cy="26" r="24"
-                        stroke="rgba(180,132,69,0.62)" stroke-width="1.5"
-                        stroke-dasharray="28 122"
-                        stroke-dashoffset="0"/>
-                    <circle cx="26" cy="26" r="24"
-                        stroke="rgba(180,132,69,0.30)" stroke-width="1"
-                        stroke-dasharray="8 136"
-                        stroke-dashoffset="-38"/>
-                </svg>
-                <span class="title-logo-inner">IMS</span>
-            </div>
-            <div class="title-text">
-                <h1>智能座舱监测系统</h1>
-                <p>INTERIOR MONITORING SYSTEM · DMS/OMS</p>
-            </div>
-        </div>
-        <div class="topbar-right">
-            <div class="sys-metric">
-                <span class="sm-label">FRAME</span>
-                <span class="sm-value" id="sys-frame">--</span>
-            </div>
-            <div class="sys-divider"></div>
-            <div class="sys-metric">
-                <span class="sm-label">TARGETS</span>
-                <span class="sm-value" id="sys-targets">0</span>
-            </div>
-            <div class="sys-divider"></div>
-            <div class="sys-metric">
-                <span class="sm-label">REAR PAX</span>
-                <span class="sm-value" id="sys-rear">0</span>
-            </div>
-            <div class="sys-divider"></div>
-            <div class="system-status">
-                <div class="status-dot-wrap" id="status-dot-wrap">
-                    <div class="status-dot" id="status-dot"></div>
-                </div>
-                <span class="status-label" id="system-status-text">WAIT</span>
-            </div>
-        </div>
-    </header>
-
-    <section class="bodytype-strip hud-panel">
+    <section class="event-panel" aria-labelledby="event-title">
+      <div class="event-heading"><h2 id="event-title">状态变化</h2><span>仅显示本页面已收到的变化，不是完整历史记录</span></div>
+      <p id="event-empty" class="event-empty">等待检测数据</p>
+      <ol id="event-list" class="event-list"></ol>
+    </section>
+    <p class="preview-note live-footnote">状态卡显示同帧输出的平滑结果；“待复核”表示依据不足，不代表安全或无人。位姿模式未启用年龄、性别、深度和体型估计。</p>
+    <details class="advanced-attributes" id="more-attributes">
+        <summary>更多属性与逐项数据（年龄、性别、身体估计）</summary>
+        <section class="bodytype-strip hud-panel">
         <div class="bodytype-summary">
             <div>
                 <div class="bt-label">主驾体型分类</div>
@@ -125,7 +138,7 @@
             </div>
             <div class="bt-value" id="codriver-bodytype-summary">--</div>
         </div>
-    </section>
+        </section>
 
     <!-- ── Main panels ────────────────────────────── -->
     <main class="panel-grid">
@@ -136,7 +149,7 @@
                 <div>
                     <div class="card-title-row">
                         <h2>主驾驶</h2>
-                        <span id="driver-status-badge" class="status-badge vacant">VACANT</span>
+                        <span id="driver-status-badge" class="status-badge vacant">无人</span>
                         <span id="driver-bodytype-badge" class="bodytype-badge off">体型 --</span>
                     </div>
                     <div class="card-sub">DRIVER SEAT · FRONT-LEFT</div>
@@ -147,7 +160,7 @@
                         <path id="driver-arc-path" d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(141,146,113,0.24)" stroke-width="4" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="94.2"/>
                     </svg>
                     <span class="height-arc-value" id="driver-confidence-value">--</span>
-                    <span class="height-arc-label">HT CONF</span>
+                    <span class="height-arc-label">身高估计置信值（非准确率）</span>
                 </div>
             </div>
 
@@ -167,15 +180,15 @@
                 </div>
                 <div class="metric-list">
                     <div class="metric-row">
-                        <span class="ml">GENDER</span>
+                        <span class="ml">性别</span>
                         <span class="mr" id="driver-gender">--</span>
                     </div>
                     <div class="metric-row">
-                        <span class="ml">AGE</span>
+                        <span class="ml">年龄段</span>
                         <span class="mr" id="driver-age">--</span>
                     </div>
                     <div class="metric-row">
-                        <span class="ml">HEIGHT</span>
+                        <span class="ml">身高估计</span>
                         <span class="mr" id="driver-height">--</span>
                     </div>
                     <div class="metric-row">
@@ -187,14 +200,14 @@
 
             <div class="metric-grid">
                 <div class="metric-card">
-                    <span class="mc-label">SEATBELT</span>
+                    <span class="mc-label">安全带</span>
                     <span id="driver-belt-text" class="mc-value text-muted">N/A</span>
                 </div>
                 <div class="metric-card">
-                    <span class="mc-label">PRESENCE</span>
+                    <span class="mc-label">在位状态</span>
                     <span id="driver-present-text" class="mc-value text-muted">NO</span>
                 </div>
-                <div class="metric-card">
+                <div class="metric-card secondary-metric" hidden>
                     <span class="mc-label">体型分位</span>
                     <span id="driver-bodytype-card" class="mc-value text-muted">--</span>
                 </div>
@@ -207,9 +220,9 @@
                 <div>
                     <div class="card-title-row">
                         <h2>副驾驶</h2>
-                        <span id="codriver-status-badge" class="status-badge vacant">VACANT</span>
+                        <span id="codriver-status-badge" class="status-badge vacant">无人</span>
                         <span id="codriver-bodytype-badge" class="bodytype-badge off">体型 --</span>
-                        <span id="codriver-alert" class="alert-pill-inline">ALERT</span>
+                        <span id="codriver-alert" class="alert-pill-inline">异常</span>
                     </div>
                     <div class="card-sub">PASSENGER SEAT · FRONT-RIGHT</div>
                 </div>
@@ -219,7 +232,7 @@
                         <path id="codriver-arc-path" d="M 5 38 A 30 30 0 0 1 65 38" fill="none" stroke="rgba(180,132,69,0.24)" stroke-width="4" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="94.2"/>
                     </svg>
                     <span class="height-arc-value text-purple" id="codriver-confidence-value">--</span>
-                    <span class="height-arc-label">HT CONF</span>
+                    <span class="height-arc-label">身高估计置信值（非准确率）</span>
                 </div>
             </div>
 
@@ -239,15 +252,15 @@
                 </div>
                 <div class="metric-list">
                     <div class="metric-row">
-                        <span class="ml">GENDER</span>
+                        <span class="ml">性别</span>
                         <span class="mr" id="codriver-gender">--</span>
                     </div>
                     <div class="metric-row">
-                        <span class="ml">AGE</span>
+                        <span class="ml">年龄段</span>
                         <span class="mr" id="codriver-age">--</span>
                     </div>
                     <div class="metric-row">
-                        <span class="ml">HEIGHT</span>
+                        <span class="ml">身高估计</span>
                         <span class="mr" id="codriver-height">--</span>
                     </div>
                     <div class="metric-row">
@@ -259,14 +272,14 @@
 
             <div class="metric-grid">
                 <div class="metric-card">
-                    <span class="mc-label">SEATBELT</span>
+                    <span class="mc-label">安全带</span>
                     <span id="codriver-belt-text" class="mc-value text-muted">N/A</span>
                 </div>
                 <div class="metric-card">
-                    <span class="mc-label">CHILD SEAT</span>
+                    <span class="mc-label">儿童座椅</span>
                     <span id="babyseat-text" class="mc-value text-muted">NONE</span>
                 </div>
-                <div class="metric-card">
+                <div class="metric-card secondary-metric" hidden>
                     <span class="mc-label">体型分位</span>
                     <span id="codriver-bodytype-card" class="mc-value text-muted">--</span>
                 </div>
@@ -274,30 +287,32 @@
 
             <div id="abnormal-bar" class="alert-bar">
                 <span class="alert-bar-icon">⚠</span>
-                <span id="abnormal-text">Abnormal Behavior Detected</span>
+                <span id="abnormal-text">等待姿态判断</span>
             </div>
         </section>
     </main>
 
     <!-- ── Rear row ───────────────────────────────── -->
     <div class="rear-bar hud-panel">
-        <span class="rear-label">REAR CABIN</span>
+        <span class="rear-label">后排区域</span>
         <div class="rear-metrics">
             <div class="rear-metric">
-                <span class="rm-label">PASSENGERS</span>
+                <span class="rm-label">后排乘员</span>
                 <span class="rm-value text-cyan" id="rear-passengers">0</span>
             </div>
             <div class="rear-metric">
-                <span class="rm-label">CHILD SEATS</span>
+                <span class="rm-label">儿童座椅</span>
                 <span class="rm-value" id="rear-babyseats" style="color:var(--amber)">0</span>
             </div>
         </div>
     </div>
 
+    </details>
+
     <!-- ── Debug telemetry ────────────────────────── -->
     <div class="debug-card">
         <details>
-            <summary>RAW TELEMETRY · JSON STATE</summary>
+            <summary>原始数据 · ui_state 与 observations</summary>
             <pre id="raw-data">{}</pre>
         </details>
     </div>

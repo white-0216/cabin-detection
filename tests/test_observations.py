@@ -24,13 +24,21 @@ class ObservationTests(unittest.TestCase):
     def test_mock_scenarios_reset_and_keep_their_meaning(self):
         session = Session(MockBackend())
         self.addCleanup(session.close)
+        session.control("start", profile="full", source="video")
         for name, count in [("danger", 1), ("empty", 0), ("multiple", 3), ("occluded", 1)]:
             session.scenario(name)
             frame = session.snapshot()["frame"]
             self.assertEqual(frame["observations"]["target_count"]["value"], count)
+            self.assertTrue(frame["events"], "fixed scenario must preserve its initial events")
             self.assertTrue(all(e["kind"] == "initial" and e["synthetic"] for e in frame["events"]))
-            self.assertEqual(frame["ui_state"]["driver_age"], "unknown")
+            expected_driver_age = "reported" if name == "multiple" else "no_target"
+            self.assertEqual(frame["observations"]["driver.age"]["state"], expected_driver_age)
         self.assertEqual(frame["observations"]["codriver.danger"]["reason"], "simulated_occlusion")
+        for name in ("belt_status", "age", "gender", "height_mm", "bodytype_label"):
+            reading = frame["observations"][f"codriver.{name}"]
+            self.assertEqual(reading["state"], "unknown")
+            self.assertEqual(reading["reason"], "simulated_occlusion")
+            self.assertIsNone(reading["value"])
         self.assertEqual(frame["ui_state"]["codriver_belt_status"], "unknown")
         session.scenario("idle")
         self.assertNotIn("frame", session.snapshot())
