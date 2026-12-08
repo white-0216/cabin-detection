@@ -2,11 +2,17 @@
 (function () {
   "use strict";
 
+  const CLIENT_ID = (window.crypto && typeof window.crypto.randomUUID === "function")
+    ? window.crypto.randomUUID()
+    : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
   const state = {
     space: "demo",
     terminalMode: new URLSearchParams(window.location.search).get("mode") === "car" ? "car_screen" : "web_full",
     carMode: "playback",
+    captureCapabilityKnown: false,
     captureEnabled: false,
+    hasCaptureLease: false,
     liveRunning: false,
     liveRunEpoch: 0,
     liveInFlightPromise: null,
@@ -105,6 +111,14 @@
   }
 
   function switchCarMode(mode) {
+    if (mode === "camera" && !state.captureEnabled) {
+      state.carMode = "playback";
+      syncCarModeUI();
+      if (state.captureCapabilityKnown) {
+        toast("仅本地连接树莓派的终端开放实时摄像头抓拍", "warning");
+      }
+      return;
+    }
     state.carMode = mode === "camera" ? "camera" : "playback";
     syncCarModeUI();
     if (state.carMode === "camera") {
@@ -120,16 +134,42 @@
     }
   }
 
+  function applyCaptureCapability(enabled) {
+    state.captureCapabilityKnown = true;
+    state.captureEnabled = Boolean(enabled);
+    const piTabBtn = document.querySelector('[data-tool-tab="pi"]');
+    if (piTabBtn) {
+      piTabBtn.hidden = !state.captureEnabled;
+      if (!state.captureEnabled && piTabBtn.getAttribute("aria-selected") === "true") {
+        switchToolTab("upload");
+      }
+    }
+    const carCamBtn = document.querySelector('#car-mode-nav [data-car-mode="camera"]');
+    if (carCamBtn) {
+      carCamBtn.hidden = !state.captureEnabled;
+    }
+    const badge = el("device-badge");
+    if (badge) {
+      badge.style.cursor = state.captureEnabled ? "pointer" : "default";
+      badge.title = state.captureEnabled
+        ? "点击切换树莓派实时推理"
+        : "当前未接入本地树莓派（仅开放基准回放与视频上传推理）";
+    }
+    if (!state.captureEnabled && state.carMode === "camera") {
+      switchCarMode("playback");
+    }
+  }
+
   document.querySelectorAll("#car-mode-nav [data-car-mode]").forEach((btn) => {
     btn.addEventListener("click", () => switchCarMode(btn.dataset.carMode));
   });
 
   el("device-badge").addEventListener("click", () => {
-    if (state.terminalMode === "car_screen") {
-      switchCarMode(state.carMode === "camera" ? "playback" : "camera");
+    if (!state.captureEnabled) {
       return;
     }
-    if (!state.captureEnabled) {
+    if (state.terminalMode === "car_screen") {
+      switchCarMode(state.carMode === "camera" ? "playback" : "camera");
       return;
     }
     switchSpace("collab");
@@ -442,6 +482,9 @@
     const data = await resp.json();
     if (data.terminal_mode) {
       applyTerminalMode(data.terminal_mode);
+    }
+    if (typeof data.capture_enabled === "boolean") {
+      applyCaptureCapability(data.capture_enabled);
     }
     state.clips = data.clips || [];
     renderClipSelectors();
@@ -971,17 +1014,22 @@
   }
 
   async function releaseCameraBackend() {
+    if (!state.captureEnabled) {
+      state.hasCaptureLease = false;
+      return;
+    }
+    state.hasCaptureLease = false;
     try {
       await fetch("/api/device/release", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}"
+        body: JSON.stringify({ client_id: CLIENT_ID })
       });
     } catch (_) {}
   }
 
-  async function pollDeviceStatus() {
-    if (document.hidden) return;
+  async function pollDeviceStatus(force = false) {
+    if (!force && document.hidden) return;
     try {
       const resp = await apiFetch("/api/device/status");
       if (!resp.ok) return;
@@ -989,18 +1037,7 @@
       if (st.terminal_mode) {
         applyTerminalMode(st.terminal_mode);
       }
-      state.captureEnabled = Boolean(st.capture_enabled);
-      const piTabBtn = document.querySelector('[data-tool-tab="pi"]');
-      if (piTabBtn) {
-        piTabBtn.hidden = !state.captureEnabled;
-        if (!state.captureEnabled && piTabBtn.getAttribute("aria-selected") === "true") {
-          switchToolTab("upload");
-        }
-      }
-      el("device-badge").style.cursor = (state.terminalMode === "car_screen" || state.captureEnabled) ? "pointer" : "default";
-      el("device-badge").title = (state.terminalMode === "car_screen" || state.captureEnabled)
-        ? "点击切换树莓派实时推理"
-        : "当前为免硬件推理环境（仅在本地直连树莓派时开放摄像头实拍）";
+      applyCaptureCapability(Boolean(st.capture_enabled));
       el("device-dot").dataset.online = String(Boolean(st.online));
       if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
         el("device-text").textContent = `${st.mode_label} · ${st.hardware.cpu_temp_c}°C`;
@@ -1061,12 +1098,15 @@
       }
     }
     syncCarModeUI();
-    if (releaseDevice) {
+    if (releaseDevice && state.captureEnabled && (state.hasCaptureLease || state.liveInFlightPromise)) {
       releaseCameraBackend();
     }
   }
 
   async function captureLiveOnce(autoJumpDemo, isLoop = false, expectedEpoch = null) {
+    if (!state.captureEnabled) {
+      return false;
+    }
     const callEpoch = expectedEpoch !== null ? expectedEpoch : ++state.liveRunEpoch;
     const btn = el("btn-live-once");
     const snapBtn = el("btn-car-live-snap");
@@ -1081,7 +1121,7 @@
           await state.liveInFlightPromise;
         } catch (_) {}
       }
-      if (state.liveRunEpoch !== callEpoch) return false;
+      if (state.liveRunEpoch !== callEpoch || !state.captureEnabled) return false;
 
       let resp;
       let data;
@@ -1105,7 +1145,7 @@
               resp = await apiFetch("/api/device/capture", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ flip_seats: state.flipSeats }),
+                body: JSON.stringify({ flip_seats: state.flipSeats, client_id: CLIENT_ID }),
                 signal: ctrl.signal
               });
               data = await resp.json();
@@ -1126,9 +1166,15 @@
       }
 
       if (state.liveRunEpoch !== callEpoch) return false;
+      if (resp.status === 403 || (data && data.capture_disabled)) {
+        state.hasCaptureLease = false;
+        applyCaptureCapability(false);
+        stopLiveLoop(false, false);
+        return false;
+      }
       if (resp.status === 409 || (data && data.busy)) {
         // 服务端正在执行另一页面或上一未决抓拍，直接返回忙碌且不积压请求，亦不覆盖已有画面与耗时
-        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
+        state.hasCaptureLease = false;
         const banner = el("hud-banner");
         if (banner) {
           banner.hidden = false;
@@ -1209,6 +1255,7 @@
       video.hidden = true;
       liveImg.src = decoded.src;
       liveImg.hidden = false;
+      state.hasCaptureLease = true;
       state.liveFrame = data.frame;
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
@@ -1284,7 +1331,7 @@
   }
 
   function startLiveContinuousLoop() {
-    if (state.liveRunning) return;
+    if (!state.captureEnabled || state.liveRunning) return;
     state.liveRunning = true;
     const runEpoch = ++state.liveRunEpoch;
     if (el("btn-live-loop")) el("btn-live-loop").textContent = "停止连续巡检";
@@ -1301,19 +1348,21 @@
     syncCarModeUI();
     const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
     const tick = async () => {
-      if (!state.liveRunning || state.liveRunEpoch !== runEpoch) return;
+      if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
       const ok = await captureLiveOnce(false, true, runEpoch);
-      if (!state.liveRunning || state.liveRunEpoch !== runEpoch) return;
+      if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
       state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
     };
     tick();
   }
 
   el("btn-live-once").addEventListener("click", () => {
+    if (!state.captureEnabled) return;
     stopLiveLoop(false, false);
     captureLiveOnce(true, false);
   });
   el("btn-live-loop").addEventListener("click", () => {
+    if (!state.captureEnabled) return;
     if (state.liveRunning) {
       stopLiveLoop(true, true);
       return;
@@ -1330,6 +1379,7 @@
 
   if (el("btn-car-live-pause")) {
     el("btn-car-live-pause").addEventListener("click", () => {
+      if (!state.captureEnabled) return;
       if (state.liveRunning) {
         stopLiveLoop(true, true);
       } else {
@@ -1339,6 +1389,7 @@
   }
   if (el("btn-car-live-snap")) {
     el("btn-car-live-snap").addEventListener("click", async () => {
+      if (!state.captureEnabled) return;
       stopLiveLoop(false, false);
       const ok = await captureLiveOnce(false, false);
       if (ok) releaseCameraBackend();
@@ -1491,12 +1542,14 @@
     }
   });
 
-  // 初始化启动：优先将全部带宽留给首帧视频与帧序列，默认打开第 1 段五模块全能综合总览
-  refreshClipList("driver-gesture").then(() => {
-    if (window.location.hash === "#camera") {
+  // 初始化启动：优先将全部带宽留给首帧视频与帧序列，并等待能力检测完成再按需响应 #camera 深链接
+  Promise.all([
+    refreshClipList("driver-gesture"),
+    pollDeviceStatus(true)
+  ]).then(() => {
+    if (window.location.hash === "#camera" && state.captureEnabled) {
       switchCarMode("camera");
     }
   });
-  setTimeout(pollDeviceStatus, 800);
-  setInterval(pollDeviceStatus, 20000);
+  setInterval(() => pollDeviceStatus(false), 20000);
 })();

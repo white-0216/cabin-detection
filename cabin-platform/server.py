@@ -320,6 +320,8 @@ class DeviceBusyError(RuntimeError):
 
 
 class AppContext:
+    LIVE_OWNER_LEASE_SEC = 10.0
+
     def __init__(
         self,
         access_code: str,
@@ -352,20 +354,74 @@ class AppContext:
         self.device_token = device_token.strip() or secrets.token_urlsafe(24)
         self.pi_ssh_key = pi_ssh_key
         self._live_lock = threading.Lock()
+        self._live_meta_lock = threading.Lock()
+        self._live_owner_id: Optional[str] = None
+        self._live_owner_seen: float = 0.0
+        self._live_capturing: bool = False
 
-    def capture_pi_live_frame(self, flip_seats: bool = False) -> Dict[str, Any]:
+    def is_capture_enabled(self) -> bool:
+        if self.allowed_host:
+            return False
+        return bool(self.pi_bridge.is_capture_enabled())
+
+    def get_device_status(self) -> Dict[str, Any]:
+        status = self.pi_bridge.get_status()
+        if self.allowed_host:
+            status["capture_enabled"] = False
+        return status
+
+    def capture_pi_live_frame(self, flip_seats: bool = False, client_id: str = "") -> Dict[str, Any]:
         if not self._live_lock.acquire(blocking=False):
             raise DeviceBusyError("树莓派摄像头正在采集中，请稍后重试")
+        norm_cid = (client_id or "").strip()[:64]
+        with self._live_meta_lock:
+            self._live_capturing = True
+            self._live_owner_id = norm_cid
+            self._live_owner_seen = time.monotonic()
         try:
             raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge, self.pi_ssh_key)
             return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
         finally:
+            with self._live_meta_lock:
+                self._live_capturing = False
+                if self._live_owner_id == norm_cid:
+                    self._live_owner_seen = time.monotonic()
             self._live_lock.release()
 
-    def release_pi_camera(self) -> Dict[str, Any]:
-        with self._live_lock:
+    def release_pi_camera(self, client_id: str = "") -> Dict[str, Any]:
+        norm_cid = (client_id or "").strip()[:64]
+        req_at = time.monotonic()
+        with self._live_meta_lock:
+            owner = self._live_owner_id
+            capturing = self._live_capturing
+            lease_active = (req_at - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC
+            # 非当前采集归属方（或未提供身份标识且另一会话正忙/仍在租期内）绝不阻塞也不重置摄像头与帧号
+            if not norm_cid and capturing:
+                return {"ok": True, "released": False, "busy": True}
+            if owner is not None and (not norm_cid or owner != norm_cid) and (capturing or lease_active):
+                return {"ok": True, "released": False, "reason": "held_by_other"}
+            if owner is None and capturing:
+                return {"ok": True, "released": False, "busy": True}
+
+        if norm_cid:
+            # 确认归属权为当前页面自身：等待本页面在途帧结束后有序释放
+            self._live_lock.acquire()
+        elif not self._live_lock.acquire(blocking=False):
+            return {"ok": True, "released": False, "busy": True}
+
+        try:
+            with self._live_meta_lock:
+                # 二次核验：防止等待锁期间已有更晚的抓拍接管设备
+                if self._live_owner_seen > req_at:
+                    return {"ok": True, "released": False, "reason": "superseded"}
+                if self._live_owner_id is not None and self._live_owner_id != norm_cid and (req_at - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC:
+                    return {"ok": True, "released": False, "reason": "held_by_other"}
+                self._live_owner_id = None
+                self._live_owner_seen = 0.0
             release_local_camera(self.engine)
-            return {"ok": True}
+            return {"ok": True, "released": True}
+        finally:
+            self._live_lock.release()
 
 
 CTX: Optional[AppContext] = None
@@ -645,6 +701,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "clips": CTX.repo.list_clips(),
                 "terminal_mode": "car_screen" if CTX.car_screen else "web_full",
+                "capture_enabled": CTX.is_capture_enabled(),
             })
             return
 
@@ -667,7 +724,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/device/status":
-            self._send_json(CTX.pi_bridge.get_status())
+            self._send_json(CTX.get_device_status())
             return
 
         if path.startswith("/api/eval/clip/"):
@@ -743,7 +800,11 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/upload":
-            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json({"error": "无效的上传长度请求头"}, 400)
+                return
             max_upload = 42 * 1024 * 1024
             if length <= 0 or length > max_upload:
                 self._send_json({"error": "请上传 40 MB 以内的 MP4 视频文件"}, 413)
@@ -760,16 +821,29 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             clip_id = f"up_{time.strftime('%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
             dest_mp4 = UPLOADS_DIR / f"{clip_id}.mp4"
             remaining = length
-            with open(dest_mp4, "wb") as fp:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(65536, remaining))
-                    if not chunk:
-                        break
-                    fp.write(chunk)
-                    remaining -= len(chunk)
-            if remaining == 0:
-                self._post_stream_clean = True
+            upload_error = False
+            try:
+                with open(dest_mp4, "wb") as fp:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        remaining -= len(chunk)
+            except OSError:
+                upload_error = True
 
+            if upload_error or remaining != 0:
+                self._post_stream_clean = True
+                self.close_connection = True
+                dest_mp4.unlink(missing_ok=True)
+                try:
+                    self._send_json({"error": "视频上传中途断开，文件未完整接收"}, 400)
+                except OSError:
+                    pass
+                return
+
+            self._post_stream_clean = True
             job = CTX.job_queue.submit(dest_mp4, clip_id, title, flip_seats, sample_fps)
             self._send_json(job, 202)
             return
@@ -808,12 +882,22 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/device/capture":
-            if CTX.allowed_host:
-                self._send_json({"ok": False, "error": "公网环境不开放树莓派实时抓拍，仅限本地直连树莓派终端使用"}, 403)
+            if not CTX.is_capture_enabled():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "capture_disabled": True,
+                        "error": "仅本地接入树莓派的终端开放实时摄像头抓拍",
+                    },
+                    403,
+                )
                 return
             body = self._read_json_body(4096) or {}
             try:
-                res = CTX.capture_pi_live_frame(flip_seats=bool(body.get("flip_seats", False)))
+                res = CTX.capture_pi_live_frame(
+                    flip_seats=bool(body.get("flip_seats", False)),
+                    client_id=str(body.get("client_id", "")),
+                )
                 self._send_json(res)
             except DeviceBusyError as exc:
                 self._send_json({"ok": False, "busy": True, "error": str(exc)}, 409)
@@ -822,8 +906,18 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/device/release":
-            self._read_json_body(1024)
-            self._send_json(CTX.release_pi_camera())
+            if not CTX.is_capture_enabled():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "capture_disabled": True,
+                        "error": "仅本地接入树莓派的终端开放实时摄像头控制",
+                    },
+                    403,
+                )
+                return
+            body = self._read_json_body(1024) or {}
+            self._send_json(CTX.release_pi_camera(client_id=str(body.get("client_id", ""))))
             return
 
         self._send_json({}, 404)

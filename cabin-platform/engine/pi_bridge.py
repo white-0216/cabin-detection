@@ -100,6 +100,16 @@ class PiDeviceBridge:
             self._pushed_telemetry = frame_info
         return {"ok": True, "received_at": self._pushed_at}
 
+    def is_capture_enabled(self) -> bool:
+        """仅当树莓派本机接有摄像头或本机网线直连树莓派时开放实时摄像头抓拍。"""
+        if self.has_local_v4l2_camera():
+            return True
+        if not self.enable_lan_probe:
+            return False
+        self._probe_lan()
+        with self._lock:
+            return bool(self._lan_online)
+
     def get_status(self) -> Dict[str, Any]:
         if self.has_local_v4l2_camera():
             return {
@@ -120,11 +130,12 @@ class PiDeviceBridge:
         self._probe_lan()
         now = time.time()
         with self._lock:
+            lan_ok = bool(self._lan_online)
             push_fresh = (now - self._pushed_at) < 15.0 and self._pushed_telemetry is not None
             if push_fresh:
                 return {
                     "online": True,
-                    "capture_enabled": self.terminal_mode == "car_screen",
+                    "capture_enabled": lan_ok,
                     "mode": "cloud_push",
                     "terminal_mode": self.terminal_mode,
                     "mode_label": "树莓派 5 实时推流在线",
@@ -137,7 +148,7 @@ class PiDeviceBridge:
                     "has_snapshot": bool(self._pushed_jpeg_b64),
                     "hardware": self._pushed_telemetry.get("hardware"),
                 }
-            if self._lan_online:
+            if lan_ok:
                 return {
                     "online": True,
                     "capture_enabled": True,
@@ -155,7 +166,7 @@ class PiDeviceBridge:
                 }
             return {
                 "online": False,
-                "capture_enabled": self.terminal_mode == "car_screen",
+                "capture_enabled": False,
                 "mode": "standin_ready",
                 "terminal_mode": self.terminal_mode,
                 "mode_label": "云端替身推理引擎就绪（树莓派未接入）",
