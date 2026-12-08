@@ -32,7 +32,7 @@ from PIL import Image
 import onnxruntime as ort
 
 from .contract import extract_events_and_intervals, normalize_frame
-from .pi_bridge import read_local_hardware_metrics
+from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics
 
 ort.set_default_logger_severity(3)
 
@@ -912,9 +912,9 @@ def release_local_camera(engine: Optional[SixModelCabinEngine] = None) -> None:
         engine.reset_live_state()
 
 
-def capture_pi_camera_jpeg(pi_bridge: Any, pi_ssh_key: Optional[str] = None) -> Tuple[bytes, str]:
-    """统一采集树莓派画面：树莓派本机优先走零拷贝常驻 MJPEG 流，云端用推送快照，局域网走 SSH 管道。"""
-    if getattr(pi_bridge, "has_local_v4l2_camera", lambda: False)():
+def capture_pi_camera_jpeg(pi_bridge: PiDeviceBridge) -> Tuple[bytes, str]:
+    """从本机树莓派或已验证的直连树莓派采集新帧。"""
+    if pi_bridge.has_local_v4l2_camera():
         jpg = _LOCAL_STREAM.grab_jpeg(wait_sec=2.0)
         if jpg and len(jpg) > 1500:
             return jpg, "树莓派 5 本机摄像头实时流 (/dev/video0)"
@@ -927,23 +927,13 @@ def capture_pi_camera_jpeg(pi_bridge: Any, pi_ssh_key: Optional[str] = None) -> 
         if res.returncode == 0 and len(res.stdout) > 1000:
             return res.stdout, "树莓派 5 本机摄像头直采 (/dev/video0)"
 
-    status = pi_bridge.get_status()
-    if status.get("mode") == "cloud_push" and status.get("has_snapshot"):
-        snap = pi_bridge.get_latest_snapshot()
-        if snap:
-            return snap, "树莓派 5 云端推送快照"
-
-    if status.get("mode") == "lan_connected":
-        ssh_key = pi_ssh_key or str(Path.home() / ".ssh" / "pi-recovery-2026-11-09" / "id_ed25519")
-        if Path(ssh_key).is_file():
-            ssh_cmd = [
-                "ssh", "-n", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-                "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=3",
-                "-i", ssh_key, f"piadmin@{pi_bridge.lan_ip}",
-                "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i /dev/video0 -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 4 -",
-            ]
-            res = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-            if res.returncode == 0 and len(res.stdout) > 1000:
-                return res.stdout, "树莓派 5 局域网实拍 (/dev/video0)"
+    elif pi_bridge.is_capture_enabled():
+        ssh_cmd = pi_bridge.ssh_command(
+            "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i /dev/video0 "
+            "-frames:v 1 -f image2pipe -vcodec mjpeg -q:v 4 -"
+        )
+        res = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        if res.returncode == 0 and len(res.stdout) > 1000:
+            return res.stdout, "树莓派 5 局域网实拍 (/dev/video0)"
 
     raise RuntimeError("当前未检测到树莓派摄像头实时画面（可切换至视频上传推理或实测回放模式）")

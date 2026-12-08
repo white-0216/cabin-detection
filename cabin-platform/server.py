@@ -353,7 +353,6 @@ class AppContext:
         self.team_hub = TeamProgressHub(DATA_DIR, ROOT_DIR)
         self.job_queue = InferenceJobQueue(self.engine, UPLOADS_DIR, self.repo)
         self.device_token = device_token.strip() or secrets.token_urlsafe(24)
-        self.pi_ssh_key = pi_ssh_key
         self._live_lock = threading.Lock()
         self._live_meta_lock = threading.Lock()
         self._live_owner_id: Optional[str] = None
@@ -383,12 +382,15 @@ class AppContext:
             if lease_active and self._live_owner_id != norm_cid:
                 self._live_lock.release()
                 raise DeviceBusyError("树莓派摄像头正在被另一会话占用中，请稍后重试")
+            expired = self._live_owner_id is not None and not lease_active
             self._live_capturing = True
             self._live_owner_id = norm_cid
             self._live_owner_seen = now
             self._live_capture_gen += 1
         try:
-            raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge, self.pi_ssh_key)
+            if expired:
+                self.engine.reset_live_state()
+            raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
             return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
         finally:
             with self._live_meta_lock:
@@ -407,7 +409,7 @@ class AppContext:
             # 非当前采集归属方（或未提供身份标识且另一会话正忙/仍在租期内）绝不阻塞也不重置摄像头与帧号
             if not norm_cid and capturing:
                 return {"ok": True, "released": False, "busy": True}
-            if owner is not None and (not norm_cid or owner != norm_cid) and (capturing or lease_active):
+            if owner is not None and owner != norm_cid and (capturing or lease_active):
                 return {"ok": True, "released": False, "reason": "held_by_other"}
             if owner is None and capturing:
                 return {"ok": True, "released": False, "busy": True}
