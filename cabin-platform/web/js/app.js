@@ -8,6 +8,7 @@
     carMode: "playback",
     liveRunning: false,
     liveRunEpoch: 0,
+    liveInFlightPromise: null,
     liveSeq: 0,
     lastCopilotKey: "",
     clips: [],
@@ -1010,7 +1011,7 @@
     }
   }
 
-  function stopLiveLoop(releaseDevice) {
+  function stopLiveLoop(releaseDevice, showPausedPrompt = false) {
     state.liveRunning = false;
     state.liveRunEpoch += 1;
     if (state.liveLoopTimer) {
@@ -1019,6 +1020,29 @@
     }
     if (el("btn-live-loop")) {
       el("btn-live-loop").textContent = "开启连续实拍巡检";
+    }
+    if (showPausedPrompt) {
+      const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
+      if (el("hw-seq-count")) {
+        el("hw-seq-count").textContent = hasFrame
+          ? `已暂停定格 (#${String(state.liveSeq).padStart(4, "0")})`
+          : "已暂停实时采集";
+      }
+      if (el("car-cam-source-text")) {
+        el("car-cam-source-text").textContent = hasFrame
+          ? `实时推理已暂停 · 当前定格第 #${String(state.liveSeq).padStart(4, "0")} 帧`
+          : "实时推理已暂停 · 点击“继续实时推理”重新采集";
+      }
+      const banner = el("hud-banner");
+      if (banner) {
+        if (hasFrame) {
+          renderActiveFrame();
+        } else {
+          banner.hidden = false;
+          banner.dataset.level = "warning";
+          banner.textContent = "已暂停实时采集";
+        }
+      }
     }
     syncCarModeUI();
     if (releaseDevice) {
@@ -1035,13 +1059,33 @@
       if (snapBtn) snapBtn.disabled = true;
     }
     try {
-      const resp = await apiFetch("/api/device/capture", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flip_seats: state.flipSeats })
-      });
+      // 若上一轮抓拍请求尚未结束，必须串行等待其返回后再核对运行编号，严格保证服务端最多 1 个抓拍请求在途
+      while (state.liveInFlightPromise) {
+        try {
+          await state.liveInFlightPromise;
+        } catch (_) {}
+      }
       if (state.liveRunEpoch !== callEpoch) return false;
-      const data = await resp.json();
+
+      let resp;
+      let data;
+      const inflightTask = (async () => {
+        resp = await apiFetch("/api/device/capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ flip_seats: state.flipSeats })
+        });
+        data = await resp.json();
+      })();
+      state.liveInFlightPromise = inflightTask;
+      try {
+        await inflightTask;
+      } finally {
+        if (state.liveInFlightPromise === inflightTask) {
+          state.liveInFlightPromise = null;
+        }
+      }
+
       if (state.liveRunEpoch !== callEpoch) return false;
       if (!resp.ok || !data.ok) {
         const banner = el("hud-banner");
@@ -1051,9 +1095,49 @@
           banner.textContent = !liveImg.hidden ? "异常中断 · 最后一帧" : (data.error || "检测异常 · 未收到画面");
         }
         toast(data.error || "树莓派实拍未就绪", "warning");
-        stopLiveLoop(true);
+        stopLiveLoop(true, false);
         return false;
       }
+
+      // 先在离屏 Image 完成完整解码与尺寸校验 (naturalWidth > 0)，解码失败绝不覆盖上一帧画面、帧号、耗时与骨架
+      const decoded = new Image();
+      decoded.src = typeof data.image_data_url === "string" ? data.image_data_url : "";
+      try {
+        await decoded.decode();
+        if (!decoded.naturalWidth || !decoded.naturalHeight) {
+          throw new Error("empty decoded image");
+        }
+      } catch (_) {
+        if (state.liveRunEpoch !== callEpoch) return false;
+        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
+        const banner = el("hud-banner");
+        if (banner) {
+          banner.hidden = false;
+          banner.dataset.level = "warning";
+          banner.textContent = hasFrame
+            ? (isLoop ? "画面解码失败 · 保留最后画面" : "画面解码失败，请重试 · 保留最后画面")
+            : (isLoop ? "画面解码失败 · 等待下一帧" : "画面解码失败，请重试");
+        }
+        if (el("car-cam-source-text")) {
+          el("car-cam-source-text").textContent = hasFrame
+            ? (isLoop ? "画面解码失败 · 保留最后画面（等待下一帧…）" : "单帧画面解码失败，请重试（已保留最后画面）")
+            : (isLoop ? "画面解码失败 · 正在等待下一有效帧…" : "画面解码失败，请重试");
+        }
+        if (el("hw-seq-count")) {
+          el("hw-seq-count").textContent = hasFrame
+            ? `解码失败 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
+            : "画面解码失败";
+        }
+        if (!isLoop && el("live-infer-ms")) {
+          el("live-infer-ms").textContent = "画面解码失败，请重试";
+        }
+        if (!isLoop) {
+          toast("画面解码失败，请重试", "warning");
+        }
+        return false;
+      }
+      if (state.liveRunEpoch !== callEpoch) return false;
+
       if (autoJumpDemo) {
         switchSpace("demo");
         state.carMode = "camera";
@@ -1061,17 +1145,11 @@
       }
       video.pause();
       video.hidden = true;
+      liveImg.src = decoded.src;
+      liveImg.hidden = false;
       state.liveFrame = data.frame;
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
-
-      await new Promise((resolve) => {
-        liveImg.onload = resolve;
-        liveImg.onerror = resolve;
-        liveImg.src = data.image_data_url;
-        liveImg.hidden = false;
-      });
-      if (state.liveRunEpoch !== callEpoch) return false;
 
       renderActiveFrame();
       updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq);
@@ -1156,6 +1234,7 @@
         banner.textContent = "正在等待首帧…";
       }
       if (el("hw-seq-count")) el("hw-seq-count").textContent = "正在等待首帧";
+      if (el("car-cam-source-text")) el("car-cam-source-text").textContent = "正在连接摄像头并等待首帧画面…";
     }
     syncCarModeUI();
     const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
@@ -1169,12 +1248,12 @@
   }
 
   el("btn-live-once").addEventListener("click", () => {
-    stopLiveLoop(false);
+    stopLiveLoop(false, false);
     captureLiveOnce(true, false);
   });
   el("btn-live-loop").addEventListener("click", () => {
     if (state.liveRunning) {
-      stopLiveLoop(true);
+      stopLiveLoop(true, true);
       return;
     }
     switchSpace("demo");
@@ -1190,8 +1269,7 @@
   if (el("btn-car-live-pause")) {
     el("btn-car-live-pause").addEventListener("click", () => {
       if (state.liveRunning) {
-        stopLiveLoop(true);
-        if (el("hw-seq-count")) el("hw-seq-count").textContent = `已暂停定格 (#${String(state.liveSeq).padStart(4, "0")})`;
+        stopLiveLoop(true, true);
       } else {
         startLiveContinuousLoop();
       }
@@ -1199,7 +1277,7 @@
   }
   if (el("btn-car-live-snap")) {
     el("btn-car-live-snap").addEventListener("click", async () => {
-      stopLiveLoop(false);
+      stopLiveLoop(false, false);
       const ok = await captureLiveOnce(false, false);
       if (ok) releaseCameraBackend();
     });

@@ -375,6 +375,11 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
 
     def _validate_host_and_origin(self, require_origin: bool = False) -> bool:
         assert CTX is not None
+        # 当未开启门禁（本机 --local-open 或树莓派 --car-screen）且监听全网卡时，仅放行本机回环与电脑网线直连网段 (192.168.137.0/24)，拒绝热点/外部网段未授权访问
+        if not CTX.gate.enabled and not CTX.allowed_host:
+            client_ip = self.client_address[0]
+            if client_ip != "127.0.0.1" and not client_ip.startswith("192.168.137."):
+                return False
         host = self.headers.get("Host", "").strip()
         if CTX.allowed_host:
             proto = self.headers.get("X-Forwarded-Proto", "").strip()
