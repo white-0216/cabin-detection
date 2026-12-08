@@ -1035,6 +1035,12 @@
       });
       const data = await resp.json();
       if (!resp.ok || !data.ok) {
+        const banner = el("hud-banner");
+        if (banner) {
+          banner.hidden = false;
+          banner.dataset.level = "danger";
+          banner.textContent = !liveImg.hidden ? "异常中断 · 最后一帧" : (data.error || "检测异常 · 未收到画面");
+        }
         toast(data.error || "树莓派实拍未就绪", "warning");
         stopLiveLoop(true);
         return false;
@@ -1075,7 +1081,20 @@
       }
       return true;
     } catch (_) {
-      stopLiveLoop(false);
+      // 网络断线时保留最后已渲染画面与数字孪生骨架，明确区分“连接中断”与服务端“异常中断”
+      const banner = el("hud-banner");
+      if (banner) {
+        banner.hidden = false;
+        banner.dataset.level = "warning";
+        banner.textContent = !liveImg.hidden ? "连接中断 · 保留最后画面" : "连接中断 · 正在等待重连";
+      }
+      if (el("car-cam-source-text")) {
+        el("car-cam-source-text").textContent = !liveImg.hidden ? "连接中断 · 保留最后画面（正在自动重连…）" : "连接中断 · 正在等待服务恢复";
+      }
+      if (el("hw-seq-count") && !liveImg.hidden) {
+        el("hw-seq-count").textContent = `连接中断 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`;
+      }
+      el("device-dot").dataset.online = "false";
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -1086,13 +1105,22 @@
     if (state.liveRunning) return;
     state.liveRunning = true;
     if (el("btn-live-loop")) el("btn-live-loop").textContent = "停止连续巡检";
+    if (liveImg.hidden) {
+      const banner = el("hud-banner");
+      if (banner) {
+        banner.hidden = false;
+        banner.dataset.level = "warning";
+        banner.textContent = "正在等待首帧…";
+      }
+      if (el("hw-seq-count")) el("hw-seq-count").textContent = "正在等待首帧";
+    }
     syncCarModeUI();
     const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
     const tick = async () => {
       if (!state.liveRunning) return;
       const ok = await captureLiveOnce(false);
-      if (ok && state.liveRunning) {
-        state.liveLoopTimer = setTimeout(tick, paceMs);
+      if (state.liveRunning) {
+        state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
       }
     };
     tick();
