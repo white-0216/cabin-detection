@@ -19,7 +19,7 @@ from pathlib import Path
 def grab_pi_jpeg(pi_ip: str, ssh_key: str) -> bytes | None:
     cmd = [
         "ssh", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-        "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=3",
+        "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
         "-i", ssh_key, f"piadmin@{pi_ip}",
         "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i /dev/video0 -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 5 -",
     ]

@@ -12,7 +12,8 @@
     carMode: "playback",
     captureCapabilityKnown: false,
     captureEnabled: false,
-    hasCaptureLease: false,
+    mayHoldCaptureLease: false,
+    liveReleasePromise: null,
     liveRunning: false,
     liveRunEpoch: 0,
     liveInFlightPromise: null,
@@ -1013,19 +1014,27 @@
     }
   }
 
-  async function releaseCameraBackend() {
-    if (!state.captureEnabled) {
-      state.hasCaptureLease = false;
-      return;
+  function releaseCameraBackend(leaving = false) {
+    if (!state.mayHoldCaptureLease) return;
+    state.mayHoldCaptureLease = false;
+    const body = JSON.stringify({ client_id: CLIENT_ID });
+    if (leaving && navigator.sendBeacon) {
+      try {
+        if (navigator.sendBeacon("/api/device/release", new Blob([body], { type: "application/json" }))) return;
+      } catch (_) {}
     }
-    state.hasCaptureLease = false;
-    try {
-      await fetch("/api/device/release", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client_id: CLIENT_ID })
-      });
-    } catch (_) {}
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 8000);
+    state.liveReleasePromise = fetch("/api/device/release", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true,
+      signal: ctrl.signal
+    }).catch(() => {}).finally(() => {
+      clearTimeout(timeout);
+      state.liveReleasePromise = null;
+    });
   }
 
   async function pollDeviceStatus(force = false) {
@@ -1098,9 +1107,7 @@
       }
     }
     syncCarModeUI();
-    if (releaseDevice && state.captureEnabled && (state.hasCaptureLease || state.liveInFlightPromise)) {
-      releaseCameraBackend();
-    }
+    if (releaseDevice) releaseCameraBackend();
   }
 
   async function captureLiveOnce(autoJumpDemo, isLoop = false, expectedEpoch = null) {
@@ -1116,13 +1123,15 @@
     }
     try {
       // 若上一轮抓拍请求尚未结束，必须串行等待其返回后再核对运行编号，严格保证服务端最多 1 个抓拍请求在途
-      while (state.liveInFlightPromise) {
+      while (state.liveInFlightPromise || state.liveReleasePromise) {
         try {
-          await state.liveInFlightPromise;
+          await (state.liveInFlightPromise || state.liveReleasePromise);
         } catch (_) {}
       }
       if (state.liveRunEpoch !== callEpoch || !state.captureEnabled) return false;
 
+      // 服务端在采集首帧前取得租约，超时或解码失败时仍可能需要释放。
+      state.mayHoldCaptureLease = true;
       let resp;
       let data;
       const timeoutMs = Number(window.__CABIN_CAPTURE_TIMEOUT_MS) > 0
@@ -1167,14 +1176,14 @@
 
       if (state.liveRunEpoch !== callEpoch) return false;
       if (resp.status === 403 || (data && data.capture_disabled)) {
-        state.hasCaptureLease = false;
+        state.mayHoldCaptureLease = false;
         applyCaptureCapability(false);
         stopLiveLoop(false, false);
         return false;
       }
       if (resp.status === 409 || (data && data.busy)) {
         // 服务端正在执行另一页面或上一未决抓拍，直接返回忙碌且不积压请求，亦不覆盖已有画面与耗时
-        state.hasCaptureLease = false;
+        state.mayHoldCaptureLease = false;
         const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
         const banner = el("hud-banner");
         if (banner) {
@@ -1256,7 +1265,6 @@
       video.hidden = true;
       liveImg.src = decoded.src;
       liveImg.hidden = false;
-      state.hasCaptureLease = true;
       state.liveFrame = data.frame;
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
@@ -1325,6 +1333,7 @@
       return false;
     } finally {
       if (!isLoop) {
+        if (state.liveRunEpoch === callEpoch) releaseCameraBackend();
         if (btn) btn.disabled = false;
         if (snapBtn) snapBtn.disabled = false;
       }
@@ -1392,8 +1401,7 @@
     el("btn-car-live-snap").addEventListener("click", async () => {
       if (!state.captureEnabled) return;
       stopLiveLoop(false, false);
-      const ok = await captureLiveOnce(false, false);
-      if (ok) releaseCameraBackend();
+      await captureLiveOnce(false, false);
     });
   }
   if (el("btn-car-back-playback")) {
@@ -1553,12 +1561,8 @@
     }
   });
   window.addEventListener("pagehide", () => {
-    if (state.captureEnabled && state.hasCaptureLease && typeof navigator.sendBeacon === "function") {
-      try {
-        const blob = new Blob([JSON.stringify({ client_id: CLIENT_ID })], { type: "application/json" });
-        navigator.sendBeacon("/api/device/release", blob);
-      } catch (_) {}
-    }
+    stopLiveLoop(false, state.liveRunning);
+    releaseCameraBackend(true);
   });
   setInterval(() => pollDeviceStatus(false), 20000);
 })();

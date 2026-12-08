@@ -1,6 +1,7 @@
 import http.client
 import json
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -94,6 +95,68 @@ class CabinPlatformRegressionTests(unittest.TestCase):
                 self.assertEqual(bridge_lan.get_status()["mode"], "standin_ready")
         finally:
             dummy_srv.close()
+
+    def test_verified_ssh_peer_is_required_for_both_probe_and_fresh_capture(self) -> None:
+        bridge = pi_bridge_mod.PiDeviceBridge(lan_port=2222, pi_ssh_key=__file__)
+        model = "Raspberry Pi 5 Model B\nVIDEO0_OK\n"
+        jpeg = b"j" * 1501
+        bridge.ingest_push({"jpeg_base64": "Y2FjaGVk"})
+        with patch.object(bridge, "has_local_v4l2_camera", return_value=False), \
+             patch.object(pi_bridge_mod.socket, "create_connection"), \
+             patch.object(subprocess, "run") as run:
+            for result in (subprocess.CompletedProcess([], 255, model),
+                           subprocess.CompletedProcess([], 0, "Laptop\nVIDEO0_OK\n")):
+                bridge._last_lan_check = 0
+                run.reset_mock()
+                run.return_value = result
+                self.assertFalse(bridge.is_capture_enabled())
+                with self.assertRaises(RuntimeError):
+                    server.capture_pi_camera_jpeg(bridge)
+                run.assert_called_once()
+            bridge._last_lan_check = 0
+            run.side_effect = [
+                subprocess.CompletedProcess([], 0, model),
+                subprocess.CompletedProcess([], 0, jpeg),
+                subprocess.CompletedProcess([], 255, b""),
+            ]
+            self.assertTrue(bridge.is_capture_enabled())
+            self.assertEqual(server.capture_pi_camera_jpeg(bridge)[0], jpeg)
+            with self.assertRaises(RuntimeError):
+                server.capture_pi_camera_jpeg(bridge)
+            probe, capture, rejected_capture = [c.args[0] for c in run.call_args_list[-3:]]
+            self.assertEqual(probe[:-1], capture[:-1])
+            self.assertEqual(capture, rejected_capture)
+            self.assertIn("StrictHostKeyChecking=yes", capture)
+            self.assertEqual(capture[capture.index("-p") + 1], "2222")
+
+    def test_expired_lease_resets_all_inference_history_before_handoff(self) -> None:
+        engine = self.ctx.engine
+
+        def infer(*args, **kwargs):
+            engine._live_seq += 1
+            return {"seq": engine._live_seq}
+
+        with patch.object(server, "capture_pi_camera_jpeg", return_value=(b"jpg", "mock")), \
+             patch.object(engine, "infer_single_jpeg", side_effect=infer):
+            self.ctx.capture_pi_live_frame(client_id="a")
+            engine._live_attr_cache["driver"] = ("previous", "previous")
+            belt = engine._live_belt_voters["driver"]
+            hands = engine._live_hand_tracker
+            with self.assertRaises(server.DeviceBusyError):
+                self.ctx.capture_pi_live_frame(client_id="b")
+            self.ctx._live_owner_seen -= self.ctx.LIVE_OWNER_LEASE_SEC + 1
+            self.assertEqual(self.ctx.capture_pi_live_frame(client_id="b")["seq"], 1)
+            self.assertEqual(engine._live_attr_cache["driver"], ("unknown", "unknown"))
+            self.assertIsNot(engine._live_belt_voters["driver"], belt)
+            self.assertIsNot(engine._live_hand_tracker, hands)
+            self.assertFalse(self.ctx.release_pi_camera("a")["released"])
+            self.assertEqual(self.ctx.capture_pi_live_frame(client_id="b")["seq"], 2)
+
+    def test_public_mode_disables_capture_even_on_pi_hardware(self) -> None:
+        self.ctx.allowed_host = "cabin.example.test"
+        with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
+            self.assertFalse(self.ctx.is_capture_enabled())
+            self.assertFalse(self.ctx.get_device_status()["capture_enabled"])
 
     def test_p2_lease_ownership_and_mid_capture_owner_release(self) -> None:
         """[P2] 验证：1) 租期内两帧空隙 B 无法接管；2) B 暂停不阻塞不重置 A；3) A 在途暂停能释放；4) 同连接 release->capture 无 501。"""

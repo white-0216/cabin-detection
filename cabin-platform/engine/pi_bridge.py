@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -62,6 +63,7 @@ class PiDeviceBridge:
         self.terminal_mode = terminal_mode
         self.pi_ssh_key = pi_ssh_key
         self._lock = threading.Lock()
+        self._probe_lock = threading.Lock()
         self._last_lan_check = 0.0
         self._lan_online = False
         self._lan_rtt_ms: Optional[float] = None
@@ -88,44 +90,46 @@ class PiDeviceBridge:
         return cls.is_raspberry_pi_host() and Path("/dev/video0").exists()
 
     def _resolve_ssh_key(self) -> Optional[Path]:
-        candidates = []
         if self.pi_ssh_key:
-            candidates.append(Path(self.pi_ssh_key))
-        candidates.append(Path.home() / ".ssh" / "pi-recovery-2026-11-09" / "id_ed25519")
-        for cand in candidates:
-            if cand.is_file():
-                return cand
-        return None
+            key = Path(self.pi_ssh_key).expanduser()
+        else:
+            key = Path.home() / ".ssh" / "pi-recovery-2026-11-09" / "id_ed25519"
+        return key if key.is_file() else None
+
+    def ssh_command(self, remote_command: str) -> list[str]:
+        key = self._resolve_ssh_key()
+        if key is None:
+            raise FileNotFoundError("未找到树莓派 SSH 登录密钥")
+        return [
+            "ssh", "-n", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+            "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=2",
+            "-p", str(self.lan_port), "-i", str(key), f"piadmin@{self.lan_ip}", remote_command,
+        ]
 
     def _probe_lan(self) -> None:
         if not self.enable_lan_probe:
             return
-        now = time.time()
-        ttl = 20.0 if self._lan_online else 6.0
-        if now - self._last_lan_check < ttl:
-            return
-        self._last_lan_check = now
-        ssh_key = self._resolve_ssh_key()
-        if not ssh_key:
+        # /api/clips 与 /api/device/status 并行启动时共享同一次探测结果。
+        with self._probe_lock:
+            ttl = 20.0 if self._lan_online else 6.0
+            if self._last_lan_check and time.monotonic() - self._last_lan_check < ttl:
+                return
+            rtt = self._verify_lan_camera()
             with self._lock:
-                self._lan_online = False
-                self._lan_rtt_ms = None
-            return
+                self._lan_online = rtt is not None
+                self._lan_rtt_ms = rtt
+                self._last_lan_check = time.monotonic()
+
+    def _verify_lan_camera(self) -> Optional[float]:
         t0 = time.perf_counter()
-        ok = False
-        rtt = None
         try:
+            command = self.ssh_command(
+                "tr -d '\\0' < /proc/device-tree/model && echo && test -e /dev/video0 && echo VIDEO0_OK"
+            )
             with socket.create_connection((self.lan_ip, self.lan_port), timeout=0.6):
                 rtt = round((time.perf_counter() - t0) * 1000.0, 1)
-            # 端口可达后进一步校验对端身份与硬件型号/摄像头存在性，防止非树莓派设备占用了同网段 IP
-            import subprocess
             verify = subprocess.run(
-                [
-                    "ssh", "-n", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-                    "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=2",
-                    "-i", str(ssh_key), f"piadmin@{self.lan_ip}",
-                    "tr -d '\\0' < /proc/device-tree/model 2>/dev/null; echo ''; test -e /dev/video0 && echo VIDEO0_OK",
-                ],
+                command,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -133,13 +137,12 @@ class PiDeviceBridge:
                 errors="replace",
                 timeout=3.5,
             )
-            out_l = (verify.stdout or "").lower()
-            ok = verify.returncode == 0 and ("raspberry pi" in out_l) and ("video0_ok" in out_l)
-        except Exception:
-            ok = False
-        with self._lock:
-            self._lan_online = ok
-            self._lan_rtt_ms = rtt if ok else None
+            lines = verify.stdout.strip().splitlines()
+            if verify.returncode == 0 and len(lines) == 2 and lines[0].lower().startswith("raspberry pi") and lines[1] == "VIDEO0_OK":
+                return rtt
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
 
     def ingest_push(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:

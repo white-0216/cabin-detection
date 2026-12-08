@@ -1,6 +1,5 @@
 const { chromium } = require("playwright");
 const { spawn } = require("node:child_process");
-const http = require("node:http");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -34,7 +33,7 @@ function makeValidPayload(seq, inferMs) {
 
 function startHarnessServer(captureEnabled) {
   const pyScript = `
-import sys, time
+import sys, threading, time
 from http.server import ThreadingHTTPServer
 sys.path.insert(0, r'${CABIN_PLATFORM_DIR}')
 import server
@@ -42,16 +41,64 @@ server.CTX = server.AppContext("", "", "", None, local_open=True, car_screen=Fal
 server.CTX.pi_bridge.enable_lan_probe = False
 enabled = ${captureEnabled ? "True" : "False"}
 server.CTX.pi_bridge.has_local_v4l2_camera = lambda: enabled
+hold_seq = 0
+entered = threading.Event()
+resume = threading.Event()
+released = threading.Event()
+release_requested = threading.Event()
+stall = threading.Event()
+
+class HarnessHandler(server.CabinHTTPHandler):
+    def do_POST(self):
+        global hold_seq
+        if self.path.startswith("/test/hold/"):
+            hold_seq = int(self.path.rsplit("/", 1)[1])
+            entered.clear()
+            resume.clear()
+            released.clear()
+            release_requested.clear()
+        elif self.path == "/test/entered":
+            assert entered.wait(5), "frame did not enter inference"
+        elif self.path == "/test/resume":
+            resume.set()
+        elif self.path == "/test/released":
+            assert released.wait(5), "camera was not released"
+        elif self.path == "/test/watch-release":
+            released.clear()
+        elif self.path == "/test/release-requested":
+            assert release_requested.wait(5), "release request did not reach server"
+        elif self.path == "/test/stall":
+            stall.set()
+        elif self.path == "/api/device/capture" and stall.is_set():
+            stall.clear()
+            self._read_json_body()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "200")
+            self.end_headers()
+            self.wfile.write(b'{"ok":true,')
+            self.wfile.flush()
+            self.connection.settimeout(5)
+            try:
+                self.connection.recv(1)
+            finally:
+                self.close_connection = True
+            return
+        else:
+            if self.path == "/api/device/release":
+                release_requested.set()
+            return super().do_POST()
+        self._send_json({"ok": True})
+
 def mock_capture_cam(pi_bridge, pi_ssh_key=None):
     return b"MOCK_JPEG", "mock-v4l2"
 def mock_infer(raw_jpg, source_desc, flip_seats=False):
     server.CTX.engine._live_seq += 1
     seq = server.CTX.engine._live_seq
-    # 第 3 帧停留 650ms，稳定覆盖并发 409 与在途暂停验证窗口，其余帧保持适当节拍确保无竞态
-    if seq == 3:
-        time.sleep(0.65)
-    else:
-        time.sleep(0.08)
+    if seq == hold_seq and not resume.is_set():
+        entered.set()
+        assert resume.wait(6), "test did not release held frame"
+    time.sleep(0.08)
     return {
         "ok": True,
         "seq": seq,
@@ -65,7 +112,12 @@ def mock_infer(raw_jpg, source_desc, flip_seats=False):
     }
 server.capture_pi_camera_jpeg = mock_capture_cam
 server.CTX.engine.infer_single_jpeg = mock_infer
-srv = ThreadingHTTPServer(("127.0.0.1", 0), server.CabinHTTPHandler)
+release_camera = server.release_local_camera
+def record_release(engine):
+    release_camera(engine)
+    released.set()
+server.release_local_camera = record_release
+srv = ThreadingHTTPServer(("127.0.0.1", 0), HarnessHandler)
 print(f"READY http://127.0.0.1:{srv.server_address[1]}", flush=True)
 srv.serve_forever()
 `;
@@ -96,23 +148,6 @@ srv.serve_forever()
 (async () => {
   const srvEnabled = startHarnessServer(true);
   const srvDisabled = startHarnessServer(false);
-  const stalledSockets = new Set();
-  const stallServer = http.createServer((req, res) => {
-    res.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "Content-Type"
-    });
-    if (req.method === "OPTIONS") {
-      res.end();
-      return;
-    }
-    res.write('{"ok":true,"seq":99,');
-  });
-  stallServer.on("connection", (sock) => stalledSockets.add(sock));
-  const stallPort = await new Promise((resolve) => {
-    stallServer.listen(0, "127.0.0.1", () => resolve(stallServer.address().port));
-  });
 
   let browser;
   try {
@@ -122,6 +157,11 @@ srv.serve_forever()
     else launchOpts.channel = "msedge";
     browser = await chromium.launch(launchOpts);
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    ctx.setDefaultTimeout(8000);
+    async function control(action) {
+      const resp = await ctx.request.post(`${basePiUrl}/test/${action}`);
+      assert.equal(resp.status(), 200, action);
+    }
 
     // =========================================================================
     // 1. [P2-2] Pi-less environment: ?mode=car and /#camera never trigger capture or retry
@@ -149,6 +189,23 @@ srv.serve_forever()
     console.log("[PASS P2-2] ?mode=car and /#camera stay disabled with 0 capture requests when no Pi is attached");
     await pageCarNoPi.close();
     await pageHashNoPi.close();
+
+    // 导航发生在服务端已取得租约、首帧仍未返回的窗口。
+    await control("hold/1");
+    const firstTab = await ctx.newPage();
+    await firstTab.goto(`${basePiUrl}/?mode=car#camera`);
+    await control("entered");
+    await firstTab.goto("about:blank");
+    await control("release-requested");
+    await control("resume");
+    await control("released");
+    const next = await ctx.request.post(basePiUrl + "/api/device/capture", { data: { client_id: "handoff" } });
+    assert.equal(next.status(), 200);
+    assert.equal((await next.json()).seq, 1);
+    const release = await ctx.request.post(basePiUrl + "/api/device/release", { data: { client_id: "handoff" } });
+    assert.equal((await release.json()).released, true);
+    await firstTab.close();
+    console.log("[PASS] First-frame navigation releases the lease and the next client starts at #0001");
 
     // =========================================================================
     // 2. [P2-1 & P3] A runs continuously -> B hits explicit 409 & shows 忙碌文案 (not 断网!) -> B pause/exit never resets A
@@ -212,16 +269,16 @@ srv.serve_forever()
     // 2b. [P2-OWNER-PAUSE] A 在自身第 3 帧慢抓取在途时点击暂停 -> 真实释放摄像头并归零帧号
     // =========================================================================
     // 先把 A 切回 playback 归零，然后重新开启 camera 并在第 3 帧慢请求发出后立刻暂停
+    await control("watch-release");
     await pageA.click('[data-car-mode="playback"]');
-    await pageA.waitForTimeout(250);
+    await control("released");
+    await control("hold/3");
     await pageA.click('[data-car-mode="camera"]');
-    await pageA.waitForFunction(() => {
-      const m = (document.querySelector("#hw-seq-count")?.textContent || "").match(/#0*(\d+)/);
-      return m && Number(m[1]) >= 2;
-    }, null, { timeout: 6000 });
-    // 第 3 帧在服务端睡眠 650ms，此时点击暂停，必在 #3 在途期间发出 release
+    await control("entered");
     await pageA.click("#btn-car-live-pause");
-    await pageA.waitForTimeout(850); // 等待 #3 返回及释放完成
+    await control("release-requested");
+    await control("resume");
+    await control("released");
     // 再发起一次真实单帧抓拍，若已释放归零，服务端必返回 #0001
     await pageA.click("#btn-car-live-snap");
     await pageA.waitForFunction(() => (document.querySelector("#hw-seq-count")?.textContent || "").includes("#0001"), null, { timeout: 3000 });
@@ -239,10 +296,7 @@ srv.serve_forever()
         bad.image_data_url = "data:image/jpeg;base64,INVALID_DATA";
         await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(bad) });
       } else if (routeMode === "stall") {
-        try {
-          const r = await route.fetch({ url: `http://127.0.0.1:${stallPort}/capture` });
-          await route.fulfill({ response: r });
-        } catch (_) {}
+        await route.continue();
       } else if (routeMode === "recover10") {
         await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(makeValidPayload(10, 76)) });
       }
@@ -267,8 +321,12 @@ srv.serve_forever()
       window.__CABIN_CAPTURE_TIMEOUT_MS = 350;
     });
     routeMode = "stall";
+    await control("stall");
+    const partialResponse = pageA.waitForResponse(r => r.url().endsWith("/api/device/capture") && r.status() === 200);
     const t0 = Date.now();
     await pageA.click("#btn-car-live-snap");
+    const partial = await partialResponse;
+    assert.equal(partial.headers()["content-length"], "200");
     await pageA.waitForFunction(() => (document.querySelector("#hud-banner")?.textContent || "").includes("抓拍失败，请重试"), null, { timeout: 2500 });
     const elapsed = Date.now() - t0;
     assert.ok(elapsed < 1500, `Half-open stall timeout should trigger promptly (got ${elapsed}ms)`);
@@ -282,10 +340,6 @@ srv.serve_forever()
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");
   } finally {
     if (browser) await browser.close();
-    for (const sock of stalledSockets) {
-      try { sock.destroy(); } catch (_) {}
-    }
-    stallServer.close();
     srvEnabled.child.kill();
     srvDisabled.child.kill();
   }
