@@ -315,6 +315,10 @@ class InferenceJobQueue:
             return dict(j) if j else None
 
 
+class DeviceBusyError(RuntimeError):
+    """当树莓派摄像头正在被另一页面或上一未决请求占用抓拍时抛出，避免跨页面积压请求。"""
+
+
 class AppContext:
     def __init__(
         self,
@@ -350,9 +354,13 @@ class AppContext:
         self._live_lock = threading.Lock()
 
     def capture_pi_live_frame(self, flip_seats: bool = False) -> Dict[str, Any]:
-        with self._live_lock:
+        if not self._live_lock.acquire(blocking=False):
+            raise DeviceBusyError("树莓派摄像头正在采集中，请稍后重试")
+        try:
             raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge, self.pi_ssh_key)
             return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+        finally:
+            self._live_lock.release()
 
     def release_pi_camera(self) -> Dict[str, Any]:
         with self._live_lock:
@@ -395,13 +403,43 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 return False
         return True
 
+    def _ensure_post_stream_clean(self) -> None:
+        if getattr(self, "command", "") != "POST" or getattr(self, "_post_stream_clean", False):
+            return
+        self._post_stream_clean = True
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            self.close_connection = True
+            return
+        if length <= 0:
+            return
+        if length <= 8192:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(remaining)
+                if not chunk:
+                    self.close_connection = True
+                    break
+                remaining -= len(chunk)
+        else:
+            # 未消费的大请求体（如 401/403/413 拒绝上传）直接断开持久连接，防止 HTTP/1.1 粘包错位
+            self.close_connection = True
+
     def _send_empty(self, status: int) -> None:
+        self._ensure_post_stream_clean()
         self.send_response(status)
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "private, no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
 
     def _send_json(self, data: Any, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
+        self._ensure_post_stream_clean()
         body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -414,6 +452,8 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -504,9 +544,13 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
         if length <= 0 or length > max_bytes:
             return None
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw = self.rfile.read(length)
+            if len(raw) == length:
+                self._post_stream_clean = True
+            data = json.loads(raw.decode("utf-8"))
             return data if isinstance(data, dict) else None
         except Exception:
+            self.close_connection = True
             return None
 
     def do_HEAD(self) -> None:
@@ -649,6 +693,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         assert CTX is not None
+        self._post_stream_clean = False
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -722,6 +767,8 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                         break
                     fp.write(chunk)
                     remaining -= len(chunk)
+            if remaining == 0:
+                self._post_stream_clean = True
 
             job = CTX.job_queue.submit(dest_mp4, clip_id, title, flip_seats, sample_fps)
             self._send_json(job, 202)
@@ -761,15 +808,21 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/device/capture":
+            if CTX.allowed_host:
+                self._send_json({"ok": False, "error": "公网环境不开放树莓派实时抓拍，仅限本地直连树莓派终端使用"}, 403)
+                return
             body = self._read_json_body(4096) or {}
             try:
                 res = CTX.capture_pi_live_frame(flip_seats=bool(body.get("flip_seats", False)))
                 self._send_json(res)
+            except DeviceBusyError as exc:
+                self._send_json({"ok": False, "busy": True, "error": str(exc)}, 409)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         if path == "/api/device/release":
+            self._read_json_body(1024)
             self._send_json(CTX.release_pi_camera())
             return
 

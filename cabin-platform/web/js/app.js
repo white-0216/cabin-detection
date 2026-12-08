@@ -6,6 +6,7 @@
     space: "demo",
     terminalMode: new URLSearchParams(window.location.search).get("mode") === "car" ? "car_screen" : "web_full",
     carMode: "playback",
+    captureEnabled: false,
     liveRunning: false,
     liveRunEpoch: 0,
     liveInFlightPromise: null,
@@ -126,6 +127,9 @@
   el("device-badge").addEventListener("click", () => {
     if (state.terminalMode === "car_screen") {
       switchCarMode(state.carMode === "camera" ? "playback" : "camera");
+      return;
+    }
+    if (!state.captureEnabled) {
       return;
     }
     switchSpace("collab");
@@ -985,6 +989,18 @@
       if (st.terminal_mode) {
         applyTerminalMode(st.terminal_mode);
       }
+      state.captureEnabled = Boolean(st.capture_enabled);
+      const piTabBtn = document.querySelector('[data-tool-tab="pi"]');
+      if (piTabBtn) {
+        piTabBtn.hidden = !state.captureEnabled;
+        if (!state.captureEnabled && piTabBtn.getAttribute("aria-selected") === "true") {
+          switchToolTab("upload");
+        }
+      }
+      el("device-badge").style.cursor = (state.terminalMode === "car_screen" || state.captureEnabled) ? "pointer" : "default";
+      el("device-badge").title = (state.terminalMode === "car_screen" || state.captureEnabled)
+        ? "点击切换树莓派实时推理"
+        : "当前为免硬件推理环境（仅在本地直连树莓派时开放摄像头实拍）";
       el("device-dot").dataset.online = String(Boolean(st.online));
       if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
         el("device-text").textContent = `${st.mode_label} · ${st.hardware.cpu_temp_c}°C`;
@@ -1069,13 +1085,36 @@
 
       let resp;
       let data;
+      const timeoutMs = Number(window.__CABIN_CAPTURE_TIMEOUT_MS) > 0
+        ? Number(window.__CABIN_CAPTURE_TIMEOUT_MS)
+        : 8000;
       const inflightTask = (async () => {
-        resp = await apiFetch("/api/device/capture", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ flip_seats: state.flipSeats })
-        });
-        data = await resp.json();
+        const ctrl = new AbortController();
+        let timerId = null;
+        try {
+          const timeoutPromise = new Promise((_, reject) => {
+            timerId = setTimeout(() => {
+              ctrl.abort();
+              const err = new Error("抓拍请求超时");
+              err.isTimeout = true;
+              reject(err);
+            }, timeoutMs);
+          });
+          await Promise.race([
+            (async () => {
+              resp = await apiFetch("/api/device/capture", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ flip_seats: state.flipSeats }),
+                signal: ctrl.signal
+              });
+              data = await resp.json();
+            })(),
+            timeoutPromise
+          ]);
+        } finally {
+          if (timerId !== null) clearTimeout(timerId);
+        }
       })();
       state.liveInFlightPromise = inflightTask;
       try {
@@ -1087,6 +1126,32 @@
       }
 
       if (state.liveRunEpoch !== callEpoch) return false;
+      if (resp.status === 409 || (data && data.busy)) {
+        // 服务端正在执行另一页面或上一未决抓拍，直接返回忙碌且不积压请求，亦不覆盖已有画面与耗时
+        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
+        const banner = el("hud-banner");
+        if (banner) {
+          banner.hidden = false;
+          banner.dataset.level = "warning";
+          banner.textContent = isLoop
+            ? (hasFrame ? "摄像头正忙 · 保留最后画面（稍后自动重试）" : "摄像头正忙 · 稍后自动重试")
+            : (hasFrame ? "摄像头正忙，请稍后重试 · 保留最后画面" : "摄像头正忙，请稍后重试");
+        }
+        if (el("car-cam-source-text")) {
+          el("car-cam-source-text").textContent = isLoop
+            ? "摄像头正在被另一会话采集中 · 稍后自动重试"
+            : "摄像头正忙，请稍后重试";
+        }
+        if (el("hw-seq-count")) {
+          el("hw-seq-count").textContent = hasFrame
+            ? `设备正忙 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
+            : "设备正忙";
+        }
+        if (!isLoop) {
+          toast(data.error || "摄像头正忙，请稍后重试", "warning");
+        }
+        return false;
+      }
       if (!resp.ok || !data.ok) {
         const banner = el("hud-banner");
         if (banner) {
@@ -1127,9 +1192,6 @@
           el("hw-seq-count").textContent = hasFrame
             ? `解码失败 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
             : "画面解码失败";
-        }
-        if (!isLoop && el("live-infer-ms")) {
-          el("live-infer-ms").textContent = "画面解码失败，请重试";
         }
         if (!isLoop) {
           toast("画面解码失败，请重试", "warning");
@@ -1206,7 +1268,7 @@
             ? `抓拍失败，请重试 (#${String(state.liveSeq).padStart(4, "0")})`
             : "抓拍失败，请重试";
         }
-        if (el("live-infer-ms")) {
+        if (el("live-infer-ms") && !hasFrame) {
           el("live-infer-ms").textContent = "抓拍失败，请重试";
         }
         toast("抓拍失败，请重试", "warning");

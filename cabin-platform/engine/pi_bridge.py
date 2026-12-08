@@ -104,6 +104,7 @@ class PiDeviceBridge:
         if self.has_local_v4l2_camera():
             return {
                 "online": True,
+                "capture_enabled": True,
                 "mode": "local_v4l2",
                 "terminal_mode": self.terminal_mode,
                 "mode_label": "树莓派 5 本机摄像头就绪",
@@ -123,6 +124,7 @@ class PiDeviceBridge:
             if push_fresh:
                 return {
                     "online": True,
+                    "capture_enabled": self.terminal_mode == "car_screen",
                     "mode": "cloud_push",
                     "terminal_mode": self.terminal_mode,
                     "mode_label": "树莓派 5 实时推流在线",
@@ -138,6 +140,7 @@ class PiDeviceBridge:
             if self._lan_online:
                 return {
                     "online": True,
+                    "capture_enabled": True,
                     "mode": "lan_connected",
                     "terminal_mode": self.terminal_mode,
                     "mode_label": "树莓派 5 网线直连在线",
@@ -152,6 +155,7 @@ class PiDeviceBridge:
                 }
             return {
                 "online": False,
+                "capture_enabled": self.terminal_mode == "car_screen",
                 "mode": "standin_ready",
                 "terminal_mode": self.terminal_mode,
                 "mode_label": "云端替身推理引擎就绪（树莓派未接入）",
