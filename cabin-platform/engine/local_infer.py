@@ -914,7 +914,7 @@ def release_local_camera(engine: Optional[SixModelCabinEngine] = None) -> None:
 
 def capture_pi_camera_jpeg(pi_bridge: Any, pi_ssh_key: Optional[str] = None) -> Tuple[bytes, str]:
     """统一采集树莓派画面：树莓派本机优先走零拷贝常驻 MJPEG 流，云端用推送快照，局域网走 SSH 管道。"""
-    if os.name != "nt" and Path("/dev/video0").exists():
+    if getattr(pi_bridge, "has_local_v4l2_camera", lambda: False)():
         jpg = _LOCAL_STREAM.grab_jpeg(wait_sec=2.0)
         if jpg and len(jpg) > 1500:
             return jpg, "树莓派 5 本机摄像头实时流 (/dev/video0)"

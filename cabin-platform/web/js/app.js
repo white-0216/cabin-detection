@@ -1175,6 +1175,7 @@
       if (resp.status === 409 || (data && data.busy)) {
         // 服务端正在执行另一页面或上一未决抓拍，直接返回忙碌且不积压请求，亦不覆盖已有画面与耗时
         state.hasCaptureLease = false;
+        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
         const banner = el("hud-banner");
         if (banner) {
           banner.hidden = false;
@@ -1549,6 +1550,14 @@
   ]).then(() => {
     if (window.location.hash === "#camera" && state.captureEnabled) {
       switchCarMode("camera");
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (state.captureEnabled && state.hasCaptureLease && typeof navigator.sendBeacon === "function") {
+      try {
+        const blob = new Blob([JSON.stringify({ client_id: CLIENT_ID })], { type: "application/json" });
+        navigator.sendBeacon("/api/device/release", blob);
+      } catch (_) {}
     }
   });
   setInterval(() => pollDeviceStatus(false), 20000);

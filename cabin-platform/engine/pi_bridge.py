@@ -54,11 +54,13 @@ class PiDeviceBridge:
         lan_port: int = 22,
         enable_lan_probe: bool = True,
         terminal_mode: str = "web_full",
+        pi_ssh_key: Optional[str] = None,
     ) -> None:
         self.lan_ip = lan_ip
         self.lan_port = lan_port
         self.enable_lan_probe = enable_lan_probe
         self.terminal_mode = terminal_mode
+        self.pi_ssh_key = pi_ssh_key
         self._lock = threading.Lock()
         self._last_lan_check = 0.0
         self._lan_online = False
@@ -68,28 +70,76 @@ class PiDeviceBridge:
         self._pushed_jpeg_b64: Optional[str] = None
 
     @staticmethod
-    def has_local_v4l2_camera() -> bool:
-        return os.name != "nt" and Path("/dev/video0").exists()
+    def is_raspberry_pi_host() -> bool:
+        """校验当前宿主机是否为真实树莓派硬件，避免普通 Linux 笔记本因存在 /dev/video0 误开放抓取。"""
+        if os.name == "nt":
+            return False
+        for model_path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
+            try:
+                txt = Path(model_path).read_text("utf-8", errors="ignore").replace("\x00", "").strip().lower()
+                if "raspberry pi" in txt:
+                    return True
+            except OSError:
+                continue
+        return False
+
+    @classmethod
+    def has_local_v4l2_camera(cls) -> bool:
+        return cls.is_raspberry_pi_host() and Path("/dev/video0").exists()
+
+    def _resolve_ssh_key(self) -> Optional[Path]:
+        candidates = []
+        if self.pi_ssh_key:
+            candidates.append(Path(self.pi_ssh_key))
+        candidates.append(Path.home() / ".ssh" / "pi-recovery-2026-11-09" / "id_ed25519")
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        return None
 
     def _probe_lan(self) -> None:
         if not self.enable_lan_probe:
             return
         now = time.time()
-        if now - self._last_lan_check < 6.0:
+        ttl = 20.0 if self._lan_online else 6.0
+        if now - self._last_lan_check < ttl:
             return
         self._last_lan_check = now
+        ssh_key = self._resolve_ssh_key()
+        if not ssh_key:
+            with self._lock:
+                self._lan_online = False
+                self._lan_rtt_ms = None
+            return
         t0 = time.perf_counter()
         ok = False
         rtt = None
         try:
             with socket.create_connection((self.lan_ip, self.lan_port), timeout=0.6):
-                ok = True
                 rtt = round((time.perf_counter() - t0) * 1000.0, 1)
-        except OSError:
+            # 端口可达后进一步校验对端身份与硬件型号/摄像头存在性，防止非树莓派设备占用了同网段 IP
+            import subprocess
+            verify = subprocess.run(
+                [
+                    "ssh", "-n", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                    "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=2",
+                    "-i", str(ssh_key), f"piadmin@{self.lan_ip}",
+                    "tr -d '\\0' < /proc/device-tree/model 2>/dev/null; echo ''; test -e /dev/video0 && echo VIDEO0_OK",
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3.5,
+            )
+            out_l = (verify.stdout or "").lower()
+            ok = verify.returncode == 0 and ("raspberry pi" in out_l) and ("video0_ok" in out_l)
+        except Exception:
             ok = False
         with self._lock:
             self._lan_online = ok
-            self._lan_rtt_ms = rtt
+            self._lan_rtt_ms = rtt if ok else None
 
     def ingest_push(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:

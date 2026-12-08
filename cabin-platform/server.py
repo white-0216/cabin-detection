@@ -348,6 +348,7 @@ class AppContext:
             22,
             enable_lan_probe=not bool(self.allowed_host),
             terminal_mode="car_screen" if self.car_screen else "web_full",
+            pi_ssh_key=pi_ssh_key,
         )
         self.team_hub = TeamProgressHub(DATA_DIR, ROOT_DIR)
         self.job_queue = InferenceJobQueue(self.engine, UPLOADS_DIR, self.repo)
@@ -358,6 +359,7 @@ class AppContext:
         self._live_owner_id: Optional[str] = None
         self._live_owner_seen: float = 0.0
         self._live_capturing: bool = False
+        self._live_capture_gen: int = 0
 
     def is_capture_enabled(self) -> bool:
         if self.allowed_host:
@@ -374,10 +376,17 @@ class AppContext:
         if not self._live_lock.acquire(blocking=False):
             raise DeviceBusyError("树莓派摄像头正在采集中，请稍后重试")
         norm_cid = (client_id or "").strip()[:64]
+        now = time.monotonic()
         with self._live_meta_lock:
+            lease_active = self._live_owner_id is not None and (now - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC
+            # 租期内拒绝其他页面在两帧空隙间抢占摄像头归属，仅允许当前归属方续帧
+            if lease_active and self._live_owner_id != norm_cid:
+                self._live_lock.release()
+                raise DeviceBusyError("树莓派摄像头正在被另一会话占用中，请稍后重试")
             self._live_capturing = True
             self._live_owner_id = norm_cid
-            self._live_owner_seen = time.monotonic()
+            self._live_owner_seen = now
+            self._live_capture_gen += 1
         try:
             raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge, self.pi_ssh_key)
             return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
@@ -402,6 +411,8 @@ class AppContext:
                 return {"ok": True, "released": False, "reason": "held_by_other"}
             if owner is None and capturing:
                 return {"ok": True, "released": False, "busy": True}
+            # 采样当前采集代次：仅用来识别在 pause/release 之后才发起的“新”抓拍，当前在途帧正常完成不视作被抢占
+            req_gen = self._live_capture_gen
 
         if norm_cid:
             # 确认归属权为当前页面自身：等待本页面在途帧结束后有序释放
@@ -411,10 +422,10 @@ class AppContext:
 
         try:
             with self._live_meta_lock:
-                # 二次核验：防止等待锁期间已有更晚的抓拍接管设备
-                if self._live_owner_seen > req_at:
+                # 二次核验：仅当等待锁期间真的发起了新一轮抓拍（capture_gen 推进）或归属易主时才放弃释放
+                if self._live_capture_gen != req_gen:
                     return {"ok": True, "released": False, "reason": "superseded"}
-                if self._live_owner_id is not None and self._live_owner_id != norm_cid and (req_at - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC:
+                if self._live_owner_id is not None and self._live_owner_id != norm_cid and (time.monotonic() - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC:
                     return {"ok": True, "released": False, "reason": "held_by_other"}
                 self._live_owner_id = None
                 self._live_owner_seen = 0.0

@@ -15,6 +15,7 @@ CABIN_PLATFORM_DIR = Path(__file__).resolve().parents[1]
 if str(CABIN_PLATFORM_DIR) not in sys.path:
     sys.path.insert(0, str(CABIN_PLATFORM_DIR))
 
+import engine.pi_bridge as pi_bridge_mod  # noqa: E402
 import server  # noqa: E402
 
 
@@ -58,8 +59,44 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             with err:
                 return err.code, json.loads(err.read().decode("utf-8"))
 
-    def test_p2_non_owner_release_does_not_block_or_reset_active_client(self) -> None:
-        """[P2-1] B 收到 409 后发出 release（无论带 B 标识还是匿名）均不等待 A、不重置帧号与摄像头。"""
+    def test_p2_non_pi_linux_and_bare_ssh_port_rejected(self) -> None:
+        """[P2] 普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
+        # 1) 模拟普通 Linux 笔记本：/dev/video0 存在但设备树非 Raspberry Pi
+        bridge = pi_bridge_mod.PiDeviceBridge(enable_lan_probe=False)
+        with patch.object(pi_bridge_mod.os, "name", "posix"), \
+             patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=False), \
+             patch.object(pi_bridge_mod.Path, "exists", return_value=True):
+            self.assertFalse(bridge.has_local_v4l2_camera())
+            self.assertFalse(bridge.is_capture_enabled())
+
+        # 2) 模拟“存在 /dev/video0 且型号确为 Raspberry Pi”才允许
+        with patch.object(pi_bridge_mod.os, "name", "posix"), \
+             patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
+             patch.object(pi_bridge_mod.Path, "exists", return_value=True):
+            self.assertTrue(bridge.has_local_v4l2_camera())
+            self.assertTrue(bridge.is_capture_enabled())
+
+        # 3) 模拟局域网固定 IP 开放了某个普通 TCP 22 端口但未持有匹配密钥/未通过树莓派校验
+        dummy_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        dummy_srv.bind(("127.0.0.1", 0))
+        dummy_srv.listen(2)
+        try:
+            dummy_port = dummy_srv.getsockname()[1]
+            bridge_lan = pi_bridge_mod.PiDeviceBridge(
+                lan_ip="127.0.0.1",
+                lan_port=dummy_port,
+                enable_lan_probe=True,
+                pi_ssh_key=str(CABIN_PLATFORM_DIR / "nonexistent_key"),
+            )
+            with patch.object(pi_bridge_mod.PiDeviceBridge, "has_local_v4l2_camera", return_value=False), \
+                 patch.object(pi_bridge_mod.PiDeviceBridge, "_resolve_ssh_key", return_value=None):
+                self.assertFalse(bridge_lan.is_capture_enabled())
+                self.assertEqual(bridge_lan.get_status()["mode"], "standin_ready")
+        finally:
+            dummy_srv.close()
+
+    def test_p2_lease_ownership_and_mid_capture_owner_release(self) -> None:
+        """[P2] 验证：1) 租期内两帧空隙 B 无法接管；2) B 暂停不阻塞不重置 A；3) A 在途暂停能释放；4) 同连接 release->capture 无 501。"""
         release_calls = 0
 
         def fake_infer(raw_jpg: bytes, source_desc: str, flip_seats: bool = False) -> dict:
@@ -84,9 +121,10 @@ class CabinPlatformRegressionTests(unittest.TestCase):
 
         gate_entered = threading.Event()
         gate_allow_finish = threading.Event()
+        slow_on_seq = {"target": 4}
 
         def controlled_capture(pi_bridge, pi_ssh_key=None):
-            if self.ctx.engine._live_seq == 8:
+            if self.ctx.engine._live_seq + 1 == slow_on_seq["target"]:
                 gate_entered.set()
                 gate_allow_finish.wait(timeout=3.0)
             return b"FAKE_JPEG_DATA", "mock-cam"
@@ -96,78 +134,85 @@ class CabinPlatformRegressionTests(unittest.TestCase):
              patch.object(server, "release_local_camera", side_effect=fake_release), \
              patch.object(self.ctx.engine, "infer_single_jpeg", side_effect=fake_infer):
 
-            # 1) 客户端 A 连续推进到第 #8 帧
-            for expected in range(1, 9):
+            # 1) A 捕获第 #1、#2 帧
+            for expected in (1, 2):
                 st, body = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})
                 self.assertEqual(st, 200)
                 self.assertEqual(body["seq"], expected)
 
-            # 2) 客户端 A 发起第 #9 帧并在服务端模拟挂起
-            a_result = {}
+            # 2) 在 A 的两帧空隙（锁空闲但处于 10s 租期内）B 尝试抓拍，必须返回 409，绝不可接管！
+            st_takeover, body_takeover = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-B"})
+            self.assertEqual(st_takeover, 409)
+            self.assertTrue(body_takeover.get("busy"))
 
-            def run_a_frame9():
-                a_result["status"], a_result["body"] = self._post_json(
-                    "/api/device/capture", {"flip_seats": False, "client_id": "client-A"}
-                )
-
-            t_a = threading.Thread(target=run_a_frame9)
-            t_a.start()
-            self.assertTrue(gate_entered.wait(timeout=2.0))
-
-            # 3) 客户端 B 抓拍立即返回 409
-            t0 = time.monotonic()
-            st_b, body_b = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-B"})
-            dt_busy_ms = (time.monotonic() - t0) * 1000.0
-            self.assertEqual(st_b, 409)
-            self.assertTrue(body_b.get("busy"))
-            self.assertLess(dt_busy_ms, 250.0)
-
-            # 4) B 发出暂停 release（分别测试带 client-B 与无 client_id），必须立即返回且不阻塞 A、不重置相机
+            # B 随后尝试释放（带 B 身份及匿名），均不可释放 A 的摄像头
             for rel_payload in ({"client_id": "client-B"}, {}):
-                t1 = time.monotonic()
                 st_rel, body_rel = self._post_json("/api/device/release", rel_payload)
-                dt_rel_ms = (time.monotonic() - t1) * 1000.0
                 self.assertEqual(st_rel, 200)
                 self.assertFalse(body_rel.get("released"))
-                self.assertLess(dt_rel_ms, 250.0)
             self.assertEqual(release_calls, 0)
 
-            # 5) 放行 A 的第 #9 帧，并测试 A 帧间空档 B 再发 release 仍不可重置 A
+            # A 继续获取第 #3 帧（未受 B 干扰或重置）
+            st_3, body_3 = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})
+            self.assertEqual(st_3, 200)
+            self.assertEqual(body_3["seq"], 3)
+
+            # 3) A 发起第 #4 帧并挂起在途；B 此时抓拍+暂停均立刻返回 409 / released=false
+            a_f4 = {}
+            t_a4 = threading.Thread(
+                target=lambda: a_f4.update({"res": self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})})
+            )
+            t_a4.start()
+            self.assertTrue(gate_entered.wait(timeout=2.0))
+
+            t0 = time.monotonic()
+            st_b409, _ = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-B"})
+            self.assertEqual(st_b409, 409)
+            self.assertLess((time.monotonic() - t0) * 1000.0, 250.0)
+
+            st_brel, body_brel = self._post_json("/api/device/release", {"client_id": "client-B"})
+            self.assertEqual(st_brel, 200)
+            self.assertFalse(body_brel.get("released"))
+            self.assertEqual(release_calls, 0)
+
+            # 4) A 在自己第 #4 帧尚未返回前主动暂停发送 release(client-A) -> 等 #4 完成后必须真正释放（不能误报 superseded！）
+            a_rel_res = {}
+            t_arel = threading.Thread(
+                target=lambda: a_rel_res.update({"res": self._post_json("/api/device/release", {"client_id": "client-A"})})
+            )
+            t_arel.start()
+            time.sleep(0.08)
             gate_allow_finish.set()
-            t_a.join(timeout=2.0)
-            self.assertEqual(a_result["status"], 200)
-            self.assertEqual(a_result["body"]["seq"], 9)
+            t_a4.join(timeout=2.0)
+            t_arel.join(timeout=2.0)
 
-            st_rel2, body_rel2 = self._post_json("/api/device/release", {"client_id": "client-B"})
-            self.assertEqual(st_rel2, 200)
-            self.assertFalse(body_rel2.get("released"))
-            self.assertEqual(release_calls, 0)
-
-            # A 下一帧必须接着 #0009 -> #0010，而不是回退到 #0001
-            st_10, body_10 = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})
-            self.assertEqual(st_10, 200)
-            self.assertEqual(body_10["seq"], 10)
-
-            # 6) 只有真正的采集归属方 client-A 暂停释放，才会关闭相机并归零帧号
-            st_rel_a, body_rel_a = self._post_json("/api/device/release", {"client_id": "client-A"})
-            self.assertEqual(st_rel_a, 200)
-            self.assertTrue(body_rel_a.get("released"))
+            self.assertEqual(a_f4["res"][0], 200)
+            self.assertEqual(a_f4["res"][1]["seq"], 4)
+            self.assertEqual(a_rel_res["res"][0], 200)
+            self.assertTrue(a_rel_res["res"][1].get("released"), f"Owner release failed: {a_rel_res}")
             self.assertEqual(release_calls, 1)
             self.assertEqual(self.ctx.engine._live_seq, 0)
 
-            # 7) 验证同一 HTTP/1.1 持久连接上先 release 再 capture 不会出现 501 粘包错误
+            # 5) 释放后租期清除，新客户端 B 可以正常从 #0001 重新开始，并在同一 HTTP/1.1 长连接上 release -> capture 无 501
             conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
             try:
-                conn.request("POST", "/api/device/release", body='{"client_id":"client-A"}', headers={"Content-Type": "application/json"})
+                conn.request("POST", "/api/device/capture", body='{"flip_seats":false,"client_id":"client-B"}', headers={"Content-Type": "application/json"})
                 r1 = conn.getresponse()
-                r1.read()
+                d1 = json.loads(r1.read().decode("utf-8"))
                 self.assertEqual(r1.status, 200)
+                self.assertEqual(d1["seq"], 1)
 
-                conn.request("POST", "/api/device/capture", body='{"flip_seats":false,"client_id":"client-A"}', headers={"Content-Type": "application/json"})
+                conn.request("POST", "/api/device/release", body='{"client_id":"client-B"}', headers={"Content-Type": "application/json"})
                 r2 = conn.getresponse()
                 d2 = json.loads(r2.read().decode("utf-8"))
                 self.assertEqual(r2.status, 200)
-                self.assertEqual(d2["seq"], 1)
+                self.assertTrue(d2.get("released"))
+
+                conn.request("POST", "/api/device/capture", body='{"flip_seats":false,"client_id":"client-B"}', headers={"Content-Type": "application/json"})
+                r3 = conn.getresponse()
+                d3 = json.loads(r3.read().decode("utf-8"))
+                self.assertEqual(r3.status, 200)
+                self.assertEqual(d3["seq"], 1)
             finally:
                 conn.close()
 

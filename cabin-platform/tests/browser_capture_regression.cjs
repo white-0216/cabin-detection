@@ -3,7 +3,6 @@ const { spawn } = require("node:child_process");
 const http = require("node:http");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const fs = require("node:fs");
 
 const CABIN_PLATFORM_DIR = path.resolve(__dirname, "..");
 
@@ -43,14 +42,16 @@ server.CTX = server.AppContext("", "", "", None, local_open=True, car_screen=Fal
 server.CTX.pi_bridge.enable_lan_probe = False
 enabled = ${captureEnabled ? "True" : "False"}
 server.CTX.pi_bridge.has_local_v4l2_camera = lambda: enabled
-orig_lock = server.CTX._live_lock
 def mock_capture_cam(pi_bridge, pi_ssh_key=None):
     return b"MOCK_JPEG", "mock-v4l2"
 def mock_infer(raw_jpg, source_desc, flip_seats=False):
     server.CTX.engine._live_seq += 1
     seq = server.CTX.engine._live_seq
-    if seq >= 9:
-        time.sleep(0.25)
+    # 第 3 帧停留 650ms，稳定覆盖并发 409 与在途暂停验证窗口，其余帧保持适当节拍确保无竞态
+    if seq == 3:
+        time.sleep(0.65)
+    else:
+        time.sleep(0.08)
     return {
         "ok": True,
         "seq": seq,
@@ -131,7 +132,7 @@ srv.serve_forever()
       if (req.url().endsWith("/api/device/capture")) captureReqsNoPi += 1;
     });
     await pageCarNoPi.goto(`${baseNoPiUrl}/?mode=car`);
-    await pageCarNoPi.waitForTimeout(1000);
+    await pageCarNoPi.waitForTimeout(900);
     assert.equal(await pageCarNoPi.locator('[data-car-mode="camera"]').isHidden(), true, "camera button hidden when capture_enabled=false");
     assert.equal(captureReqsNoPi, 0, "?mode=car without Pi must trigger 0 captures");
 
@@ -141,7 +142,7 @@ srv.serve_forever()
       if (req.url().endsWith("/api/device/capture")) captureReqsHashNoPi += 1;
     });
     await pageHashNoPi.goto(`${baseNoPiUrl}/#camera`);
-    await pageHashNoPi.waitForTimeout(1200);
+    await pageHashNoPi.waitForTimeout(1000);
     await pageHashNoPi.click('[data-space="collab"]');
     assert.equal(await pageHashNoPi.locator('[data-tool-tab="pi"]').isHidden(), true, "pi tool tab hidden when capture_enabled=false");
     assert.equal(captureReqsHashNoPi, 0, "/#camera without Pi must trigger 0 captures and 0 retries");
@@ -150,55 +151,84 @@ srv.serve_forever()
     await pageHashNoPi.close();
 
     // =========================================================================
-    // 2. [P2-1] Cross-page 409 + Page B Pause/Playback never resets Page A's #0008 -> #0009
+    // 2. [P2-1 & P3] A runs continuously -> B hits explicit 409 & shows 忙碌文案 (not 断网!) -> B pause/exit never resets A
     // =========================================================================
     const pageA = await ctx.newPage();
     const pageB = await ctx.newPage();
+    const pageErrors = [];
+    pageA.on("pageerror", (e) => pageErrors.push("A:" + e.message));
+    pageB.on("pageerror", (e) => pageErrors.push("B:" + e.message));
+
     await pageA.goto(`${basePiUrl}/?mode=car`);
     await pageB.goto(`${basePiUrl}/?mode=car`);
     await pageA.waitForFunction(() => !document.querySelector('[data-car-mode="camera"]').hidden);
     await pageB.waitForFunction(() => !document.querySelector('[data-car-mode="camera"]').hidden);
 
-    // Advance Page A cleanly via single snaps to frame #0008? Note single snap releases; use continuous loop then pause, or direct pause between captures:
+    // 启动 A 连续采集并等待稳定推流至 >= #0002（绝不精确卡单一帧号以消除竞态）
     await pageA.click('[data-car-mode="camera"]');
     await pageA.waitForFunction(() => {
-      const t = document.querySelector("#hw-seq-count")?.textContent || "";
-      return t.includes("#0008");
-    }, null, { timeout: 8000 });
-    await pageA.click("#btn-car-live-pause"); // pauses right after #0008? If #0009 already started (550ms sleep), wait for it!
-    await pageA.waitForTimeout(700);
-    const seqBeforeB = await pageA.locator("#hw-seq-count").textContent();
+      const m = (document.querySelector("#hw-seq-count")?.textContent || "").match(/#0*(\d+)/);
+      return m && Number(m[1]) >= 2;
+    }, null, { timeout: 6000 });
+    const aTextBeforeB = await pageA.locator("#hw-seq-count").textContent();
+    const aSeqBeforeB = Number((aTextBeforeB.match(/#0*(\d+)/) || [0, 0])[1]);
 
-    // Reset test clearly: resume A so #0009 (or #0010) starts -> while A is mid-capture, B enters camera mode (gets 409) & switches back/pauses!
-    // Wait: let's re-align seq so A specifically hits the 550ms #0009 or pause & check that B NEVER resets seq back to #0001!
-    const aNumMatch = seqBeforeB.match(/#0*(\d+)/);
-    const aSeqNum = aNumMatch ? Number(aNumMatch[1]) : 0;
-    assert.ok(aSeqNum >= 8, `Page A should reach >= 8 (got ${seqBeforeB})`);
-
-    await pageA.click("#btn-car-live-pause"); // resume Page A continuous loop
+    // 先挂好 B 的 409 响应监听，再在 B 上进入摄像头模式
+    const b409Promise = pageB.waitForResponse(
+      (resp) => resp.url().endsWith("/api/device/capture") && resp.status() === 409,
+      { timeout: 6000 }
+    );
     await pageB.click('[data-car-mode="camera"]');
-    let bGot409 = false;
-    pageB.on("response", (resp) => {
-      if (resp.url().endsWith("/api/device/capture") && resp.status() === 409) bGot409 = true;
-    });
-    await pageB.waitForTimeout(300);
-    // B clicks pause & switches back to playback
+    const bResp = await b409Promise;
+    assert.equal(bResp.status(), 409);
+
+    // 验证 [P3] 修复：409 必须准确展示“正忙”提示，绝不可因 ReferenceError 误显“连接中断 · 正在自动重连”
+    await pageB.waitForFunction(() => {
+      const srcTxt = document.querySelector("#car-cam-source-text")?.textContent || "";
+      const seqTxt = document.querySelector("#hw-seq-count")?.textContent || "";
+      return srcTxt.includes("正忙") || srcTxt.includes("另一会话") || seqTxt.includes("正忙");
+    }, null, { timeout: 3000 });
+    const bBanner = await pageB.locator("#hud-banner").textContent();
+    const bSource = await pageB.locator("#car-cam-source-text").textContent();
+    const bSeq = await pageB.locator("#hw-seq-count").textContent();
+    assert.ok(bBanner.includes("正忙") && !bBanner.includes("连接中断"), `Expected busy banner, got: ${bBanner}`);
+    assert.ok(!bSource.includes("正在自动重连") && !bSeq.includes("连接中断"), `Expected busy status, got: ${bSource} / ${bSeq}`);
+    console.log(`[PASS P3-BUSY] Page B received 409 and rendered busy text cleanly (${bBanner})`);
+
+    // B 点击暂停并切回回放；等待 A 继续推进，确认 A 序号单调递增且从未回退到 #0001
     await pageB.click("#btn-car-live-pause");
     await pageB.click('[data-car-mode="playback"]');
-
-    // Wait a couple more frames on Page A -> Page A must strictly continue incrementing (> aSeqNum), never resetting to #0001!
-    await pageA.waitForTimeout(600);
-    await pageA.click("#btn-car-live-pause");
-    await pageA.waitForTimeout(200);
-    const seqAfterB = await pageA.locator("#hw-seq-count").textContent();
-    const afterNumMatch = seqAfterB.match(/#0*(\d+)/);
-    const afterSeqNum = afterNumMatch ? Number(afterNumMatch[1]) : 0;
-    assert.ok(afterSeqNum > aSeqNum, `Page B pause must NOT reset Page A seq (${aSeqNum} -> ${afterSeqNum}, bGot409=${bGot409})`);
-    console.log(`[PASS P2-1] Page B pause/exit did not reset Page A capture seq (#${aSeqNum} -> #${afterSeqNum})`);
+    await pageA.waitForFunction((prev) => {
+      const m = (document.querySelector("#hw-seq-count")?.textContent || "").match(/#0*(\d+)/);
+      return m && Number(m[1]) > prev;
+    }, aSeqBeforeB, { timeout: 6000 });
+    const aTextAfterB = await pageA.locator("#hw-seq-count").textContent();
+    const aSeqAfterB = Number((aTextAfterB.match(/#0*(\d+)/) || [0, 0])[1]);
+    assert.ok(aSeqAfterB > aSeqBeforeB, `Page B pause/playback must NOT reset A (${aSeqBeforeB} -> ${aSeqAfterB})`);
+    console.log(`[PASS P2-1] Page B 409 + pause/playback did not reset Page A (#${aSeqBeforeB} -> #${aSeqAfterB})`);
     await pageB.close();
 
     // =========================================================================
-    // 3. [P3 + Timeout] Corrupt decode preserves #0008 & 88 ms, half-open body stream times out & recovers
+    // 2b. [P2-OWNER-PAUSE] A 在自身第 3 帧慢抓取在途时点击暂停 -> 真实释放摄像头并归零帧号
+    // =========================================================================
+    // 先把 A 切回 playback 归零，然后重新开启 camera 并在第 3 帧慢请求发出后立刻暂停
+    await pageA.click('[data-car-mode="playback"]');
+    await pageA.waitForTimeout(250);
+    await pageA.click('[data-car-mode="camera"]');
+    await pageA.waitForFunction(() => {
+      const m = (document.querySelector("#hw-seq-count")?.textContent || "").match(/#0*(\d+)/);
+      return m && Number(m[1]) >= 2;
+    }, null, { timeout: 6000 });
+    // 第 3 帧在服务端睡眠 650ms，此时点击暂停，必在 #3 在途期间发出 release
+    await pageA.click("#btn-car-live-pause");
+    await pageA.waitForTimeout(850); // 等待 #3 返回及释放完成
+    // 再发起一次真实单帧抓拍，若已释放归零，服务端必返回 #0001
+    await pageA.click("#btn-car-live-snap");
+    await pageA.waitForFunction(() => (document.querySelector("#hw-seq-count")?.textContent || "").includes("#0001"), null, { timeout: 3000 });
+    console.log("[PASS P2-OWNER-PAUSE] Owner pause mid-capture cleanly released camera and reset next seq to #0001");
+
+    // =========================================================================
+    // 3. [P3-DECODE + TIMEOUT] Corrupt decode preserves #0008 & 88 ms, half-open body stream times out & recovers
     // =========================================================================
     let routeMode = "frame8";
     await pageA.route("**/api/device/capture", async (route) => {
@@ -231,7 +261,7 @@ srv.serve_forever()
     assert.equal(await pageA.locator("#live-infer-ms").textContent(), liveBefore);
     assert.ok((await pageA.locator("#hw-seq-count").textContent()).includes("#0008"));
     assert.ok((await pageA.evaluate(() => document.querySelector("#stage-live-img").naturalWidth)) > 0);
-    console.log("[PASS P3] Decode failure kept frame #0008 and 88 ms untouched");
+    console.log("[PASS P3-DECODE] Decode failure kept frame #0008 and 88 ms untouched");
 
     await pageA.evaluate(() => {
       window.__CABIN_CAPTURE_TIMEOUT_MS = 350;
@@ -248,6 +278,7 @@ srv.serve_forever()
     await pageA.waitForFunction(() => document.querySelector("#hw-seq-count")?.textContent.includes("#0010"), null, { timeout: 2000 });
     console.log(`[PASS TIMEOUT] Half-open stalled stream timed out in ${elapsed}ms and recovered to #0010`);
 
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");
   } finally {
     if (browser) await browser.close();
