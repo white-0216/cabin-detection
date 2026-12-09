@@ -1,9 +1,19 @@
 # 树莓派智能座舱监测
 
+本项目通过车内摄像头或 MP4 视频识别主副驾乘员、人体骨架、安全带和危险姿态。当前课程演示和小组开发使用 `cabin-platform/`。队友可以直接访问[线上演示与协作站](https://cabin.twzz.top/)。
 
-## 双席数字孪生演示、车载屏与四板块评测平台（`cabin-platform/`）
+| 你想做什么 | 从哪里开始 |
+| --- | --- |
+| 本地运行演示、回放片段或上传 MP4 评测 | [主平台使用指南](cabin-platform/README.md)，默认端口 `18768` |
+| 在树莓派车载屏或网线直连电脑上实时抓拍 | [相机接入、SSH 主机校验与抓拍租约](cabin-platform/README.md#网线直连抓拍) |
+| 参与小组开发 | [树莓派性能](cabin-platform/README.md#module-01) · [测试与评测](cabin-platform/README.md#module-02) · [大模型态势介入](cabin-platform/README.md#module-03) · [前端交互](cabin-platform/README.md#module-04) |
+| 复现早期 C++ 检测流程 | [在树莓派上运行 C++ 原型](#在树莓派上运行)，网页端口 `8766` |
 
-已集成免硬件六模型逐帧推理、左原片/右前排双席数字孪生座舱、树莓派 `1280×800` 纯净车载屏模式、十项评价指标自动核算与四大板块并行协作台（直接复用仓库内 `greey0417/models/` 六模型权重，无需重复下载）：
+<a id="双席数字孪生演示车载屏与四板块评测平台cabin-platform"></a>
+
+## 主平台快速启动
+
+在仓库根目录执行以下命令，再用浏览器打开 `http://127.0.0.1:18768/`。主平台复用仓库内的 `greey0417/models/`，可以在没有树莓派的电脑上做六模型视频推理、双席数字孪生演示和指标评测。实时抓拍需要接入树莓派摄像头。
 
 ```bash
 cd cabin-platform
@@ -13,12 +23,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 # 树莓派车载屏纯净终端模式：python server.py --host 127.0.0.1 --port 18768 --car-screen
 ```
 
-- 平台快速启动与四大板块初步构想参考（具体方案由各板块同学结合调研自主确定）：[cabin-platform/README.md](cabin-platform/README.md)
-  - [01 · 树莓派帧率与功耗（初步思路参考）](cabin-platform/README.md#module-01)（`engine/local_infer.py` · `engine/pi_bridge.py`）
-  - [02 · 测试与评价指标（初步思路与六类指标构想表）](cabin-platform/README.md#module-02)（`engine/metrics_eval.py` · `data/eval/`）
-  - [03 · 大模型态势介入（初步思路参考）](cabin-platform/README.md#module-03)（`engine/llm_copilot.py`）
-  - [04 · 前端视觉与交互（初步思路参考）](cabin-platform/README.md#module-04)（`web/index.html` · `web/js/` · `web/styles/`）
-- 扩展指标与协作背景参考文档：[cabin-platform/研发协作分工与六维评价指标方案.md](cabin-platform/研发协作分工与六维评价指标方案.md)
+各板块可结合调研自主确定研究路线和评价指标。[研发协作分工与六维评价指标方案](cabin-platform/研发协作分工与六维评价指标方案.md)
 
 ---
 
@@ -26,7 +31,9 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 **当前是已跑通视觉处理与网页展示的课程项目原型。** 已在树莓派连接的屏幕上演示 USB 摄像头实时推理。毫米波雷达已验证控制串口，测量数据接入、车辆 CAN、呼吸检测、儿童遗留告警和整车联动仍待开发。检测效果需用人工标注素材验收。
 
-## 没有树莓派也能开发网页
+<a id="没有树莓派也能开发网页"></a>
+
+## 运行早期网页原型的模拟模式
 
 只需 Python 3.10+，在仓库根目录运行：
 
@@ -69,7 +76,9 @@ python live-web/serve.py --mode mock
 - HTML、CSS、原生 JavaScript：网页界面；JPEG 与 JSON 携带同帧画面和状态。
 - CMake、GCC、FFmpeg：编译和输入视频处理。
 
-## 在树莓派上运行
+<a id="在树莓派上运行"></a>
+
+## 在树莓派上运行 C++ 原型
 
 已验证的原部署环境为 Raspberry Pi 5 16 GB、Debian 12 ARM64、OpenCV 4.6。仓库包含两种模式用到的 8 个 ONNX 模型和 ARM64 ONNX Runtime，无需额外下载模型或使用 Git LFS。
 
@@ -128,6 +137,10 @@ sh run-demo.sh --profile pose --camera 0 --frames -1 --display --no-roi --tag ca
 ## 目录
 
 ```text
+cabin-platform/       当前主平台，README.md 包含启动、相机接入与四板块开发指南
+  server.py           平台 HTTP 服务（18768）
+  engine/             推理、设备接入、评测与协作逻辑
+  web/                平台前端页面、样式和脚本
 greey0417/             C++ 源码、模型、配置、ARM64 运行库
 live-web/             同一网页、HTTP/会话服务、真实/模拟适配、assets 与合成 fixtures
 live-worker.py        启动 C++ 推理并传递同帧结果
