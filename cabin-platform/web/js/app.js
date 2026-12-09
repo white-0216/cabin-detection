@@ -1274,6 +1274,11 @@
   }
 
   function closeLiveEventSource() {
+    if (state.liveSseRafId) {
+      cancelAnimationFrame(state.liveSseRafId);
+      state.liveSseRafId = 0;
+    }
+    state.pendingSsePayload = null;
     if (state.liveEventSource) {
       try {
         state.liveEventSource.onopen = null;
@@ -1720,26 +1725,36 @@
         if (state.mjpegStreamAvailable && !state.liveStreamActive) {
           attachLiveMjpegStream(runEpoch);
         }
-        state.liveFrame = data.frame;
-        state.livePoseSize = data.pose_size;
-        state.liveSeq = data.seq || state.liveSeq + 1;
-        if (data.backend) state.activeBackend = data.backend;
-        if (data.backend_label) state.activeBackendLabel = data.backend_label;
-        renderActiveFrame();
-        updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq, data.avg_fps, data.backend_label);
-        if (el("live-infer-ms")) {
-          const avgStr = data.avg_fps ? `平均 ${Number(data.avg_fps).toFixed(1)} FPS · ` : "";
-          el("live-infer-ms").textContent = `${data.source} · ${avgStr}六模型耗时 ${data.infer_ms} ms`;
-        }
-        if (el("car-cam-source-text")) {
-          const bTag = data.backend_label ? ` [${data.backend_label}]` : "";
-          el("car-cam-source-text").textContent = `${data.source}${bTag} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
-        }
-        const f = data.frame || {};
-        const sigKey = `${f.driver_present}-${f.codriver_present}-${f.driver_belt_status}-${f.codriver_belt_status}-${f.driver_hand_raised}`;
-        if (sigKey !== state.lastCopilotKey || state.liveSeq % 36 === 1) {
-          state.lastCopilotKey = sigKey;
-          runCopilotAnalysis();
+        // 单槽最新帧合并：同一 16.6ms VSync 刷新周期若连续到达多包 SSE，直接覆盖只渲染最新帧，零积压上屏
+        state.pendingSsePayload = data;
+        if (!state.liveSseRafId) {
+          state.liveSseRafId = requestAnimationFrame(() => {
+            state.liveSseRafId = 0;
+            const latest = state.pendingSsePayload;
+            state.pendingSsePayload = null;
+            if (!latest || !state.liveRunning || state.liveRunEpoch !== runEpoch || state.liveEventSource !== es) return;
+            state.liveFrame = latest.frame;
+            state.livePoseSize = latest.pose_size;
+            state.liveSeq = latest.seq || state.liveSeq + 1;
+            if (latest.backend) state.activeBackend = latest.backend;
+            if (latest.backend_label) state.activeBackendLabel = latest.backend_label;
+            renderActiveFrame();
+            updateHardwareGauges(latest.hardware, latest.infer_ms, latest.fps_equiv, state.liveSeq, latest.avg_fps, latest.backend_label);
+            if (el("live-infer-ms")) {
+              const avgStr = latest.avg_fps ? `平均 ${Number(latest.avg_fps).toFixed(1)} FPS · ` : "";
+              el("live-infer-ms").textContent = `${latest.source} · ${avgStr}六模型耗时 ${latest.infer_ms} ms`;
+            }
+            if (el("car-cam-source-text")) {
+              const bTag = latest.backend_label ? ` [${latest.backend_label}]` : "";
+              el("car-cam-source-text").textContent = `${latest.source}${bTag} · 分辨率 ${latest.pose_size[0]}×${latest.pose_size[1]}`;
+            }
+            const f = latest.frame || {};
+            const sigKey = `${f.driver_present}-${f.codriver_present}-${f.driver_belt_status}-${f.codriver_belt_status}-${f.driver_hand_raised}`;
+            if (sigKey !== state.lastCopilotKey || state.liveSeq % 36 === 1) {
+              state.lastCopilotKey = sigKey;
+              runCopilotAnalysis();
+            }
+          });
         }
       } catch (_) {}
     };

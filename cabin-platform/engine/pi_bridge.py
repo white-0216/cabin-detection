@@ -17,8 +17,21 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 
-def read_local_hardware_metrics() -> Dict[str, Optional[float]]:
-    """读取树莓派本机实时核心温度 (°C)、当前推理进程内存占用 (MB) 与主频 (GHz)。"""
+_HW_METRICS_LOCK = threading.Lock()
+_HW_METRICS_AT: float = 0.0
+_HW_METRICS_CACHE: Dict[str, Optional[float]] = {
+    "cpu_temp_c": None,
+    "rss_mb": None,
+    "cpu_freq_ghz": None,
+}
+
+
+def read_local_hardware_metrics(ttl_sec: float = 0.8) -> Dict[str, Optional[float]]:
+    """读取树莓派本机实时核心温度 (°C)、当前推理进程内存占用 (MB) 与主频 (GHz)，带 0.8s 轻量缓存避免高频推理热路径重复打开 /proc。"""
+    global _HW_METRICS_AT, _HW_METRICS_CACHE
+    now = time.monotonic()
+    if ttl_sec > 0 and _HW_METRICS_AT > 0.0 and (now - _HW_METRICS_AT) < ttl_sec:
+        return dict(_HW_METRICS_CACHE)
     temp_c: Optional[float] = None
     rss_mb: Optional[float] = None
     freq_ghz: Optional[float] = None
@@ -41,11 +54,15 @@ def read_local_hardware_metrics() -> Dict[str, Optional[float]]:
             freq_ghz = round(int(raw_f) / 1_000_000.0, 2)
         except Exception:
             pass
-    return {
+    res = {
         "cpu_temp_c": temp_c,
         "rss_mb": rss_mb,
         "cpu_freq_ghz": freq_ghz,
     }
+    with _HW_METRICS_LOCK:
+        _HW_METRICS_CACHE = res
+        _HW_METRICS_AT = now
+    return dict(res)
 
 
 class PiDeviceBridge:

@@ -158,13 +158,16 @@
         this.refShY = obsShY;
         this.refSpan = obsSpan;
       } else if (liveLowLatency) {
-        // 实时流后端已做一欧元滤波：大位移侧移立即跟进防止手部相对矢量反向偏移，微幅静止保持平滑
+        // 实时流后端已完成死区抗抖：躯干主动位移直接 1:1 瞬时跟进，消除手臂相对参考系滞后
         const moveRatio = Math.hypot(obsShX - this.refShX, obsShY - this.refShY) / Math.max(48, this.refSpan);
-        const refAlpha = moveRatio > 0.05 ? 0.80 : Math.min(0.56, 0.24 * dtFrames);
-        const refMax = moveRatio > 0.05 ? this.refSpan * 0.90 : this.refSpan * 0.12 * dtFrames;
-        this.refShX = slewSmooth(this.refShX, obsShX, refAlpha, refMax);
-        this.refShY = slewSmooth(this.refShY, obsShY, refAlpha, refMax);
-        this.refSpan = slewSmooth(this.refSpan, obsSpan, Math.min(0.52, 0.18 * dtFrames), this.refSpan * 0.12 * dtFrames);
+        if (moveRatio > 0.015) {
+          this.refShX = obsShX;
+          this.refShY = obsShY;
+        } else {
+          this.refShX += (obsShX - this.refShX) * 0.58;
+          this.refShY += (obsShY - this.refShY) * 0.58;
+        }
+        this.refSpan += (obsSpan - this.refSpan) * ( Math.abs(obsSpan - this.refSpan) > this.refSpan * 0.04 ? 0.85 : 0.45 );
       } else {
         this.refShX = slewSmooth(this.refShX, obsShX, Math.min(0.52, 0.14 * dtFrames), this.refSpan * 0.045 * dtFrames);
         this.refShY = slewSmooth(this.refShY, obsShY, Math.min(0.52, 0.14 * dtFrames), this.refSpan * 0.04 * dtFrames);
@@ -192,7 +195,7 @@
         this.spineDeg = targetSpineDeg;
       } else if (liveLowLatency) {
         const spDelta = Math.abs(targetSpineDeg - this.spineDeg);
-        this.spineDeg = slewSmooth(this.spineDeg, targetSpineDeg, spDelta > 2.0 ? 0.78 : 0.48, Math.max(4.5 * dtFrames, spDelta * 0.82));
+        this.spineDeg = spDelta > 0.85 ? targetSpineDeg : (this.spineDeg + (targetSpineDeg - this.spineDeg) * 0.60);
       } else {
         this.spineDeg = slewSmooth(this.spineDeg, targetSpineDeg, Math.min(0.55, 0.16 * dtFrames), 0.95 * dtFrames);
       }
@@ -220,13 +223,13 @@
           this.headTiltDeg = obsHeadDeg;
         } else if (liveLowLatency) {
           const hdDelta = Math.abs(obsHeadDeg - this.headTiltDeg);
-          this.headTiltDeg = slewSmooth(this.headTiltDeg, obsHeadDeg, hdDelta > 2.2 ? 0.82 : 0.52, Math.max(5.5 * dtFrames, hdDelta * 0.85));
+          this.headTiltDeg = hdDelta > 0.85 ? obsHeadDeg : (this.headTiltDeg + (obsHeadDeg - this.headTiltDeg) * 0.65);
         } else {
           this.headTiltDeg = slewSmooth(this.headTiltDeg, obsHeadDeg, Math.min(0.58, 0.16 * dtFrames), 1.15 * dtFrames);
         }
       }
 
-      // 4. 左右手臂肘腕自适应跟手（实时模式挥手 1 帧到位消除 2 秒慢动作滞后，静止握盘保持阻尼防抖）
+      // 4. 左右手臂肘腕自适应跟手（实时模式对真实动作 1:1 瞬时直通消除串联滤波延迟，静止微噪保持死区防抖）
       const updateLimbJoint = (slot, rawPt, defX, defY, baseMaxStep) => {
         if (rawPt && Number.isFinite(rawPt[0]) && Number.isFinite(rawPt[1])) {
           const tx = clamp((rawPt[0] - this.refShX) / span, -1.25, 1.25);
@@ -236,10 +239,13 @@
             slot.y = ty;
           } else if (liveLowLatency) {
             const jDist = Math.hypot(tx - slot.x, ty - slot.y);
-            const lAlpha = jDist > 0.06 ? 0.88 : 0.52;
-            const lMax = jDist > 0.06 ? Math.max(0.85, jDist * 0.92) : (0.12 * dtFrames);
-            slot.x = slewSmooth(slot.x, tx, lAlpha, lMax);
-            slot.y = slewSmooth(slot.y, ty, lAlpha, lMax);
+            if (jDist > 0.014) {
+              slot.x = tx;
+              slot.y = ty;
+            } else {
+              slot.x += (tx - slot.x) * 0.65;
+              slot.y += (ty - slot.y) * 0.65;
+            }
           } else {
             const jDist = Math.hypot(tx - slot.x, ty - slot.y);
             const boost = jDist > 0.22 ? 1.8 : 1.0;

@@ -211,6 +211,11 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
         self.assertIsNotNone(filtered[9])
         self.assertIsNone(filtered[13])
         self.assertIsNone(filtered[16])
+        # 验证快速挥手（位移 >= 10px）首帧 1:1 零滞后直通，消除多级低通拖影
+        fast_pts = [list(p) for p in raw_pts]
+        fast_pts[9] = [109, 60]
+        filtered_fast = smoother.update(fast_pts, 0.14)
+        self.assertEqual(filtered_fast[9], [109, 60])
 
         # 验证 client-A 持有租约期间，client-B 请求 /api/device/stream.mjpg 立即返回 409
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
