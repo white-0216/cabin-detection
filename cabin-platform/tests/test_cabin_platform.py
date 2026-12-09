@@ -582,6 +582,71 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertIsNotNone(lp2)
         self.assertIsNotNone(rp2)
 
+    def test_backend_switching_and_sse_lease_guard(self) -> None:
+        """校验推理后端列表契约、租约互斥保护与 SSE 实时推流通道推送及释放退出。"""
+        self.ctx.pi_bridge.has_local_v4l2_camera = lambda: True  # type: ignore[method-assign]
+        self.ctx.pi_bridge.is_capture_enabled = lambda: True  # type: ignore[method-assign]
+
+        st_status, status_data = self._get_json("/api/device/status")
+        self.assertEqual(st_status, 200)
+        self.assertIn("backends", status_data)
+        self.assertIn("active_backend", status_data)
+        self.assertTrue(any(b["id"] == "cpu_ort_fp32" and b["available"] for b in status_data["backends"]))
+
+        st_sw, sw_data = self._post_json("/api/device/backend", {"backend": "cpu_ort_fp32", "client_id": "owner-sse"})
+        self.assertEqual(st_sw, 200)
+        self.assertEqual(sw_data["active_backend"], "cpu_ort_fp32")
+
+        st_bad, _ = self._post_json("/api/device/backend", {"backend": "nonexistent_gpu", "client_id": "owner-sse"})
+        self.assertEqual(st_bad, 400)
+
+        orig_cap = server.capture_pi_camera_jpeg
+        orig_infer = self.ctx.engine.infer_single_jpeg
+        seq_counter = {"n": 0}
+        try:
+            server.capture_pi_camera_jpeg = lambda _b: (b"MOCK_JPG", "mock-v4l2")  # type: ignore[assignment]
+
+            def fake_infer(raw: bytes, src: str, flip_seats: bool = False, omit_image: bool = False) -> dict:
+                seq_counter["n"] += 1
+                return {
+                    "ok": True,
+                    "seq": seq_counter["n"],
+                    "source": src,
+                    "backend": "cpu_ort_fp32",
+                    "backend_label": "ORT 基线",
+                    "infer_ms": 42.0,
+                    "avg_infer_ms": 42.0,
+                    "fps_equiv": 23.8,
+                    "avg_fps": 22.5,
+                    "pose_size": [640, 360],
+                    "image_omitted": bool(omit_image),
+                    "frame": {"target_count": 1},
+                }
+
+            self.ctx.engine.infer_single_jpeg = fake_infer  # type: ignore[method-assign]
+            sse_url = f"http://127.0.0.1:{self.port}/api/device/events?client_id=owner-sse&flip=0"
+            resp = urllib.request.urlopen(sse_url, timeout=5)
+            try:
+                line = b""
+                while not line.startswith(b"data: "):
+                    line = resp.readline()
+                first_ev = json.loads(line[len(b"data: "):].decode("utf-8"))
+                self.assertTrue(first_ev["ok"])
+                self.assertEqual(first_ev["avg_fps"], 22.5)
+                self.assertEqual(first_ev["backend"], "cpu_ort_fp32")
+
+                # 非持有方在租期内尝试抢占 SSE 流或切换推理后端均必须返回 409
+                st_other_sse, _ = self._get_json("/api/device/events?client_id=intruder")
+                self.assertEqual(st_other_sse, 409)
+                st_other_sw, _ = self._post_json("/api/device/backend", {"backend": "cpu_ort_fp32", "client_id": "intruder"})
+                self.assertEqual(st_other_sw, 409)
+            finally:
+                self._post_json("/api/device/release", {"client_id": "owner-sse"})
+                resp.close()
+        finally:
+            server.capture_pi_camera_jpeg = orig_cap  # type: ignore[assignment]
+            self.ctx.engine.infer_single_jpeg = orig_infer  # type: ignore[method-assign]
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

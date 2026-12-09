@@ -13,8 +13,13 @@
     captureCapabilityKnown: false,
     captureEnabled: false,
     mjpegStreamAvailable: false,
+    sseStreamAvailable: false,
     liveStreamActive: false,
+    liveEventSource: null,
     lastLiveDataUrl: "",
+    activeBackend: "cpu_ort_fp32",
+    activeBackendLabel: "ORT 基线",
+    backendProfiles: [],
     mayHoldCaptureLease: false,
     liveReleasePromise: null,
     liveRunning: false,
@@ -200,6 +205,10 @@
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
+    if (state.liveEventSource && state.liveRunning) {
+      closeLiveEventSource();
+      attachLiveEventSource(state.liveRunEpoch);
+    }
     renderActiveFrame();
   });
 
@@ -1186,12 +1195,16 @@
   // =========================================================================
   // 树莓派 5 实机探活、流式直采与边缘硬件遥测仪表
   // =========================================================================
-  function updateHardwareGauges(hw, inferMs, fpsEquiv, seq) {
+  function updateHardwareGauges(hw, inferMs, fpsEquiv, seq, avgFps, backendLabel) {
     if (inferMs !== undefined && inferMs !== null && el("hw-infer-fps")) {
-      const fpsTxt = fpsEquiv || (1000 / Math.max(inferMs, 1)).toFixed(1);
-      el("hw-infer-fps").textContent = `${inferMs} ms · ${fpsTxt} FPS`;
-      el("kpi-fps").textContent = `${fpsTxt} FPS`;
-      el("kpi-frame-sub").textContent = `单帧 ${inferMs} ms`;
+      const eqTxt = fpsEquiv || (1000 / Math.max(inferMs, 1)).toFixed(1);
+      const avgTxt = (avgFps !== undefined && avgFps !== null) ? Number(avgFps).toFixed(1) : eqTxt;
+      if (el("hw-avg-fps")) {
+        el("hw-avg-fps").textContent = `${avgTxt} FPS`;
+      }
+      el("hw-infer-fps").textContent = `${inferMs} ms · ${eqTxt} FPS`;
+      el("kpi-fps").textContent = `平均 ${avgTxt} FPS`;
+      el("kpi-frame-sub").textContent = `单帧 ${inferMs} ms${backendLabel ? ` · ${backendLabel}` : ""}`;
     }
     if (hw) {
       if (el("hw-cpu-temp")) {
@@ -1205,6 +1218,69 @@
     }
     if (seq && el("hw-seq-count")) {
       el("hw-seq-count").textContent = `实推帧 #${String(seq).padStart(4, "0")}`;
+    }
+  }
+
+  function renderBackendSwitcher(profiles, activeId) {
+    const wrap = el("hw-backend-switcher");
+    if (!wrap) return;
+    const avail = Array.isArray(profiles) ? profiles.filter((p) => p && p.available) : [];
+    state.backendProfiles = avail;
+    if (activeId) state.activeBackend = activeId;
+    if (avail.length <= 1) {
+      wrap.hidden = true;
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.hidden = false;
+    wrap.innerHTML = "";
+    avail.forEach((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "backend-pill-btn";
+      btn.dataset.backendId = p.id;
+      btn.dataset.active = String(p.id === state.activeBackend);
+      btn.title = p.detail || p.label;
+      btn.textContent = p.label;
+      btn.addEventListener("click", () => switchInferBackend(p.id));
+      wrap.appendChild(btn);
+    });
+  }
+
+  async function switchInferBackend(backendId) {
+    if (!backendId || backendId === state.activeBackend) return;
+    try {
+      const resp = await apiFetch("/api/device/backend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: backendId, client_id: CLIENT_ID })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        toast(data.error || "切换推理后端失败", "warning");
+        return;
+      }
+      state.activeBackend = data.active_backend;
+      state.activeBackendLabel = data.backend_label || state.activeBackendLabel;
+      renderBackendSwitcher(data.profiles || state.backendProfiles, data.active_backend);
+      if (el("hw-avg-fps")) {
+        el("hw-avg-fps").textContent = "统计中…";
+      }
+      toast(`已切换至「${state.activeBackendLabel}」推理引擎`, "success");
+    } catch (_) {
+      toast("切换推理后端失败", "warning");
+    }
+  }
+
+  function closeLiveEventSource() {
+    if (state.liveEventSource) {
+      try {
+        state.liveEventSource.onopen = null;
+        state.liveEventSource.onmessage = null;
+        state.liveEventSource.onerror = null;
+        state.liveEventSource.close();
+      } catch (_) {}
+      state.liveEventSource = null;
     }
   }
 
@@ -1241,6 +1317,12 @@
         applyTerminalMode(st.terminal_mode);
       }
       state.mjpegStreamAvailable = Boolean(st.mjpeg_stream && st.capture_enabled);
+      state.sseStreamAvailable = Boolean(st.sse_stream && st.capture_enabled);
+      if (st.active_backend) state.activeBackend = st.active_backend;
+      if (st.backend_label) state.activeBackendLabel = st.backend_label;
+      if (Array.isArray(st.backends)) {
+        renderBackendSwitcher(st.backends, st.active_backend);
+      }
       applyCaptureCapability(Boolean(st.capture_enabled));
       el("device-dot").dataset.online = String(Boolean(st.online));
       if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
@@ -1308,6 +1390,7 @@
   }
 
   function exitLiveSnapshotView() {
+    closeLiveEventSource();
     stageRenderer.resetSmoothing();
     if (!liveImg.hidden) {
       liveImg.hidden = true;
@@ -1324,6 +1407,7 @@
   function stopLiveLoop(releaseDevice, showPausedPrompt = false) {
     state.liveRunning = false;
     state.liveRunEpoch += 1;
+    closeLiveEventSource();
     if (state.liveLoopTimer) {
       clearTimeout(state.liveLoopTimer);
       state.liveLoopTimer = null;
@@ -1544,14 +1628,18 @@
       state.liveFrame = data.frame;
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
+      if (data.backend) state.activeBackend = data.backend;
+      if (data.backend_label) state.activeBackendLabel = data.backend_label;
 
       renderActiveFrame();
-      updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq);
+      updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq, data.avg_fps, data.backend_label);
       if (el("live-infer-ms")) {
-        el("live-infer-ms").textContent = `${data.source} · 六模型耗时 ${data.infer_ms} ms`;
+        const avgStr = data.avg_fps ? `平均 ${Number(data.avg_fps).toFixed(1)} FPS · ` : "";
+        el("live-infer-ms").textContent = `${data.source} · ${avgStr}六模型耗时 ${data.infer_ms} ms`;
       }
       if (el("car-cam-source-text")) {
-        el("car-cam-source-text").textContent = `${data.source} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
+        const bTag = data.backend_label ? ` [${data.backend_label}]` : "";
+        el("car-cam-source-text").textContent = `${data.source}${bTag} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
       }
 
       // 态势跃迁时 0 延迟立即触发主动语音关怀，稳态巡检改为每 36 帧低频保活，避免冗余请求争抢实时推理算力
@@ -1616,6 +1704,58 @@
     }
   }
 
+  function attachLiveEventSource(runEpoch) {
+    if (!state.sseStreamAvailable || !state.liveRunning || state.liveRunEpoch !== runEpoch) return false;
+    closeLiveEventSource();
+    const url = `/api/device/events?client_id=${encodeURIComponent(CLIENT_ID)}&flip=${state.flipSeats ? "1" : "0"}&t=${Date.now()}`;
+    const es = new EventSource(url);
+    state.liveEventSource = es;
+    es.onmessage = (ev) => {
+      if (!state.liveRunning || state.liveRunEpoch !== runEpoch || state.liveEventSource !== es) return;
+      try {
+        const data = JSON.parse(ev.data);
+        if (!data || !data.ok) return;
+        state.mayHoldCaptureLease = true;
+        if (state.mjpegStreamAvailable && !state.liveStreamActive) {
+          attachLiveMjpegStream(runEpoch);
+        }
+        state.liveFrame = data.frame;
+        state.livePoseSize = data.pose_size;
+        state.liveSeq = data.seq || state.liveSeq + 1;
+        if (data.backend) state.activeBackend = data.backend;
+        if (data.backend_label) state.activeBackendLabel = data.backend_label;
+        renderActiveFrame();
+        updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq, data.avg_fps, data.backend_label);
+        if (el("live-infer-ms")) {
+          const avgStr = data.avg_fps ? `平均 ${Number(data.avg_fps).toFixed(1)} FPS · ` : "";
+          el("live-infer-ms").textContent = `${data.source} · ${avgStr}六模型耗时 ${data.infer_ms} ms`;
+        }
+        if (el("car-cam-source-text")) {
+          const bTag = data.backend_label ? ` [${data.backend_label}]` : "";
+          el("car-cam-source-text").textContent = `${data.source}${bTag} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
+        }
+        const f = data.frame || {};
+        const sigKey = `${f.driver_present}-${f.codriver_present}-${f.driver_belt_status}-${f.codriver_belt_status}-${f.driver_hand_raised}`;
+        if (sigKey !== state.lastCopilotKey || state.liveSeq % 36 === 1) {
+          state.lastCopilotKey = sigKey;
+          runCopilotAnalysis();
+        }
+      } catch (_) {}
+    };
+    es.onerror = () => {
+      if (state.liveEventSource !== es) return;
+      closeLiveEventSource();
+      if (state.liveRunning && state.liveRunEpoch === runEpoch && state.captureEnabled) {
+        state.liveLoopTimer = setTimeout(() => {
+          if (state.liveRunning && state.liveRunEpoch === runEpoch) {
+            attachLiveEventSource(runEpoch);
+          }
+        }, 650);
+      }
+    };
+    return true;
+  }
+
   function startLiveContinuousLoop() {
     if (!state.captureEnabled || state.liveRunning) return;
     state.liveRunning = true;
@@ -1636,6 +1776,9 @@
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
       const ok = await captureLiveOnce(false, true, runEpoch);
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
+      if (ok && state.sseStreamAvailable && attachLiveEventSource(runEpoch)) {
+        return;
+      }
       const paceMs = state.liveStreamActive
         ? 4
         : (state.terminalMode === "car_screen" ? 12 : 80);
