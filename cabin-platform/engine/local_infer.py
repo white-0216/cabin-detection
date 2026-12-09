@@ -196,9 +196,9 @@ class DriverHandTracker:
 
 
 class _OneEuroScalar:
-    """单维一欧元自适应低通滤波器：静止时强抑抖，快速抬手/转头时自动放开截止频率消除拖影。"""
+    """单维一欧元自适应低通滤波器：静止时强抑抖，快速抬手/转头时高速度增益消除相位拖尾。"""
 
-    def __init__(self, min_cutoff: float = 1.45, beta: float = 0.032, d_cutoff: float = 1.0) -> None:
+    def __init__(self, min_cutoff: float = 1.65, beta: float = 0.085, d_cutoff: float = 1.2) -> None:
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff
@@ -984,8 +984,9 @@ class SixModelCabinEngine:
         face_period = 4 if need_fast_attr else 15
         run_face_this_tick = (self._live_seq <= 2) or (self._live_seq % face_period == 0)
 
+        # 乘员在位稳定期按 1:3 节拍复用跟踪框直推姿态（单帧降至 ~70ms/14FPS；每 4 帧全图扫描新入座乘员，失跟当帧立即回退检测）
         can_track_reuse = (
-            (self._live_seq % 2 == 0)
+            (self._live_seq % 4 != 1)
             and (now_mono - self._live_prev_box_at) < 0.55
             and (self._live_prev_seat_boxes["left"] is not None or self._live_prev_seat_boxes["right"] is not None)
         )
@@ -1160,7 +1161,8 @@ class LocalV4L2CameraStream:
             self._stop_locked()
             cmd = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
-                "-fflags", "nobuffer", "-flags", "low_delay",
+                "-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
+                "-avioflags", "direct", "-flush_packets", "1",
                 "-probesize", "32768", "-analyzeduration", "0",
                 "-f", "v4l2", "-input_format", "mjpeg", "-framerate", "30",
                 "-video_size", "640x360", "-i", "/dev/video0",

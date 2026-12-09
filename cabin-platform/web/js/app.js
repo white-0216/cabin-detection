@@ -236,7 +236,7 @@
     if (state.liveFrame && !liveImg.hidden) {
       stageRenderer.render(state.liveFrame, state.livePoseSize, true);
       twinRenderer.setFlip(false);
-      twinRenderer.setFrame(state.liveFrame);
+      twinRenderer.setFrame(state.liveFrame, true);
       updateTelemetryUI(state.liveFrame, 0, 1, "实机直推", true);
       return;
     }
@@ -1554,10 +1554,10 @@
         el("car-cam-source-text").textContent = `${data.source} · 分辨率 ${data.pose_size[0]}×${data.pose_size[1]}`;
       }
 
-      // 状态跃迁或每 4 帧刷新一次主动语音关怀，保证低开销与即时告警播报
+      // 态势跃迁时 0 延迟立即触发主动语音关怀，稳态巡检改为每 36 帧低频保活，避免冗余请求争抢实时推理算力
       const f = data.frame || {};
       const sigKey = `${f.driver_present}-${f.codriver_present}-${f.driver_belt_status}-${f.codriver_belt_status}-${f.driver_hand_raised}`;
-      if (sigKey !== state.lastCopilotKey || state.liveSeq % 4 === 1) {
+      if (sigKey !== state.lastCopilotKey || state.liveSeq % 36 === 1) {
         state.lastCopilotKey = sigKey;
         runCopilotAnalysis();
       }
@@ -1637,8 +1637,8 @@
       const ok = await captureLiveOnce(false, true, runEpoch);
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
       const paceMs = state.liveStreamActive
-        ? 12
-        : (state.terminalMode === "car_screen" ? 20 : 80);
+        ? 4
+        : (state.terminalMode === "car_screen" ? 12 : 80);
       state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
     };
     tick();
