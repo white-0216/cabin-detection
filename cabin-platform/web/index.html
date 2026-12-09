@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261209a" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261209b" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -219,7 +219,7 @@
           <div class="tw-tab-list" role="tablist">
             <button type="button" class="tw-tab" data-tool-tab="upload" aria-selected="true">免硬件视频上传推理</button>
             <button type="button" class="tw-tab" data-tool-tab="eval" aria-selected="false">真值打标与十项指标核算</button>
-            <button type="button" class="tw-tab" data-tool-tab="spec" aria-selected="false">六维产品级评价指标体系</button>
+            <button type="button" class="tw-tab" data-tool-tab="spec" aria-selected="false">六类评价指标参考（初步构想）</button>
             <button type="button" class="tw-tab" data-tool-tab="pi" aria-selected="false" hidden>树莓派 5 真机推流联调</button>
           </div>
         </div>
@@ -389,125 +389,113 @@
           </div>
         </div>
 
-        <!-- 工具舱 D：六维产品级评价指标体系（已实现自动核算 vs 待各组实测分工对照表） -->
+        <!-- 工具舱 D：六类评价指标初步构想参考表 -->
         <div id="tool-panel-spec" class="tool-panel" hidden>
           <div class="pane-caption">
-            <span class="pane-title">六维 16 项产品级座舱感知评价指标体系（对标欧洲新车安全评鉴协会规范 · GB 47955 · 课程实训硬指标）</span>
-            <span class="time-readout">已自动核算 10 项 · 待各板块后续实测补充 6 项</span>
+            <span class="pane-title">六类座舱感知评价指标初步构想参考表（仅作起步思路参考，各板块同学可根据调研结果自由增删或修改）</span>
+            <span class="time-readout">目前已内置 10 项基础自动核算 · 其余可按各板块调研自主扩展</span>
           </div>
           <div class="spec-table-wrap">
             <table class="spec-table">
               <thead>
                 <tr>
-                  <th>评价维度</th>
-                  <th>核心评价指标</th>
-                  <th>统计口径与行业标准对标</th>
-                  <th>当前状态</th>
-                  <th>负责板块</th>
+                  <th>类别（初步构想）</th>
+                  <th>候选评价指标</th>
+                  <th>口径说明与参考对标思路</th>
+                  <th>平台现有基础支持</th>
+                  <th>相关参考板块</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td rowspan="3"><strong>一、感知检出与细粒度分类</strong><br/><span class="time-readout">看得准不准</span></td>
-                  <td>前排乘员检出率 (%) / mAP@0.5</td>
-                  <td>主副驾有人入座时不漏检、左右席位不串位比例（离线检测框补充 mAP@0.5）</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td rowspan="3"><strong>第一类：感知检出与细粒度分类精度</strong><br/><span class="time-readout">看得准不准 · 对标检索命中率与问答正确率</span></td>
+                  <td>前排乘员检出率（召回率）与 mAP@0.5</td>
+                  <td>有人入座时不漏检、左右主副驾席位不串位的比例</td>
+                  <td><span class="spec-tag" data-ready="true">已支持帧级检出率自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td>安全带三态分类准确率 (%)</td>
-                  <td>精准区分「规范斜挎系好 / 未系安全带 / 仅系腰带违规误用」三分类准确率</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td>安全带三态分类准确率（及宏平均 F1）</td>
+                  <td>重点考核区分普通二分类做不到的「规范斜挎系好 / 未系安全带 / 仅系腰带违规误用」</td>
+                  <td><span class="spec-tag" data-ready="true">已支持三态准确率 · 可扩充 F1</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
                   <td>乘员属性识别准确率 (%)</td>
-                  <td>年龄段三分类（儿童/青少年/成人）与性别二分类在连续视频轨迹下的准确率</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td>年龄段三分类与性别二分类在连续视频轨迹下的准确率</td>
+                  <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td rowspan="3"><strong>二、姿态关键点与时序稳定</strong><br/><span class="time-readout">稳不稳、抖不抖</span></td>
-                  <td>安全带滑窗投票跳变抑制率 (%)</td>
-                  <td>对比单帧原始预测与置信度加权滞回投票后的状态翻转次数下降比例</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>01 边缘推理组</td>
-                </tr>
-                <tr>
-                  <td>骨架防抖像素跳变抑制率 (%)</td>
-                  <td>对比中值去毛刺与零相位滤波前后关键点二阶差分抖动像素下降比例</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>04 前端交互组</td>
-                </tr>
-                <tr>
+                  <td rowspan="2"><strong>第二类：姿态关键点精度与时序稳定性</strong><br/><span class="time-readout">视频流姿态估计公认特色指标</span></td>
                   <td>躯干关键点正确率 (PCK@0.2)</td>
-                  <td>肩、肘、腕、面部关键点落在归一化躯干尺度误差阈值内的比例（验证轻量化掉点）</td>
-                  <td><span class="spec-tag" data-ready="false">待模型轻量化对比实测</span></td>
-                  <td>01 边缘推理组</td>
+                  <td>肩、肘、腕、面部关键点落在归一化躯干尺度误差阈值内的比例（验证轻量化/加速前后精度掉点）</td>
+                  <td><span class="spec-tag" data-ready="false">可结合轻量化对比实验选用</span></td>
+                  <td>01 / 02 板块参考</td>
                 </tr>
                 <tr>
-                  <td rowspan="3"><strong>三、危险行为检出与响应</strong><br/><span class="time-readout">Euro NCAP 分心规范</span></td>
-                  <td>危险手势事件召回率 (%)</td>
-                  <td>主驾持续离盘/抬手扶头（≥0.25s）按整段危险事件统计的命中召回率</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td>时序跳变 / 抖动抑制率 (%)</td>
+                  <td>安全带滑窗投票前后的单帧状态翻转下降比例、刚性颈椎生物力学滤波前后的头部/骨架帧间像素抖动下降比例</td>
+                  <td><span class="spec-tag" data-ready="true">已支持双项抑抖率自动核算</span></td>
+                  <td>01 / 02 / 04 参考</td>
                 </tr>
                 <tr>
-                  <td>危险区间时间交并比 (tIoU, %)</td>
-                  <td>预测危险告警起止时间段与人工标注真实危险时间段的重合交并比</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td rowspan="2"><strong>第三类：危险行为事件检出与时间响应</strong><br/><span class="time-readout">欧洲新车安全评鉴协会分心监测核心指标</span></td>
+                  <td>危险事件级召回率 (%) 与时间区间交并比 (tIoU)</td>
+                  <td>主驾持续离盘/抬手扶头 (&gt;0.25s) 按整段危险事件算命中率，及预测告警起止与真实危险起止重合度</td>
+                  <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td>首次告警触发响应延迟 (TTA, ms)</td>
-                  <td>从危险离盘动作发生时刻到系统首次输出告警状态的时间差</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td>首次告警触发响应延迟 (毫秒)</td>
+                  <td>从危险离盘动作发生到系统发出告警状态的时间差</td>
+                  <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td rowspan="3"><strong>四、负样本静默与边界鲁棒</strong><br/><span class="time-readout">对标拒答率与幻觉率</span></td>
-                  <td>前排空座误报率 (%)</td>
-                  <td>前排真皮空椅或仅有后排乘员走动干扰时，保持 0/2 静默不乱框能力（越近 0% 越好）</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td rowspan="3"><strong>第四类：负样本静默能力与边界鲁棒性</strong><br/><span class="time-readout">直接对标检索增强生成的「拒答准确率」与「幻觉率」</span></td>
+                  <td>空座误报率 (%，对标“拒答准确率”)</td>
+                  <td>前排空皮椅纹理或仅有后排乘客走动干扰时，保持 0/2 静默不乱框的能力（越接近 0% 越好）</td>
+                  <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td>常态驾驶误触发频率 (FAR, 次/分)</td>
-                  <td>正常双手握盘、换挡或短暂挠头 &lt;0.25s 时误报危险告警的每分钟频率</td>
-                  <td><span class="spec-tag" data-ready="true">已实现自动核算</span></td>
-                  <td>02 测试评测组</td>
+                  <td>常态驾驶误触发频率 (次/分钟，对标“幻觉率”)</td>
+                  <td>正常双手握盘、换挡或短暂挠头 &lt;0.25s 时误报危险手势告警的频率（误报高易导致驾驶员关闭系统）</td>
+                  <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td>复杂边界场景保持率 (%)</td>
-                  <td>强逆光、红外夜视、佩戴墨镜/口罩、深色冬衣遮挡下的检出与系带准确率保持度</td>
-                  <td><span class="spec-tag" data-ready="false">待补充边界实拍视频集</span></td>
-                  <td>02 测试评测组</td>
+                  <td>复杂边界保持率</td>
+                  <td>在强逆光、红外夜间模式、佩戴墨镜/口罩等局部遮挡场景下的指标保持度</td>
+                  <td><span class="spec-tag" data-ready="false">可补充边界视频打标测试</span></td>
+                  <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
-                  <td rowspan="2"><strong>五、边缘端实时性能与能效</strong><br/><span class="time-readout">课程硬性考核指标</span></td>
-                  <td>端到端帧率 (FPS) 与 P95 尾部延迟</td>
-                  <td>树莓派 5 含采集解码、六模型推理与后处理状态机的实时吞吐帧率与单帧 P95 耗时</td>
-                  <td><span class="spec-tag" data-ready="false">单帧已测 · 待跑连续流 P95</span></td>
-                  <td>01 边缘推理组</td>
+                  <td rowspan="2"><strong>第五类：边缘端实时性能与硬件能效</strong><br/><span class="time-readout">回应《课程安排》第 5 页“帧率、延迟、功耗”硬指标</span></td>
+                  <td>端到端吞吐帧率 (FPS) 与单帧平均 / P95 尾部延迟 (ms)</td>
+                  <td>区分“纯模型推理耗时”与“含采集解码+后处理状态机的端到端帧率”</td>
+                  <td><span class="spec-tag" data-ready="false">单帧已显示 · 可扩展 P95 统计</span></td>
+                  <td>01 树莓派帧率与功耗</td>
                 </tr>
                 <tr>
-                  <td>整机运行功耗 (W)、FPS/W 与温升</td>
-                  <td>树莓派 5 满载功率、每瓦特能效比、内存峰值 (MB) 及连续运行 15 分钟核心温升</td>
-                  <td><span class="spec-tag" data-ready="false">待树莓派实机功率计实测</span></td>
-                  <td>01 边缘推理组</td>
+                  <td>嵌入式资源与功耗指标</td>
+                  <td>树莓派 5 满载整机功率 (W)、能效比 (FPS/W)、内存峰值 (MB) 及连续运行 15 分钟核心温升</td>
+                  <td><span class="spec-tag" data-ready="false">温度/内存已接入 · 可测整机功率</span></td>
+                  <td>01 树莓派帧率与功耗</td>
                 </tr>
                 <tr>
-                  <td rowspan="2"><strong>六、多模态大模型介入指标</strong><br/><span class="time-readout">主动关怀研判质量</span></td>
-                  <td>遥测证据一致性 (%) 与越界幻觉率</td>
-                  <td>生成语音话术与底层上报座位/安全带/手势信号 100% 吻合度，杜绝编造未发生险情</td>
-                  <td><span class="spec-tag" data-ready="false">待接入云端大模型后评测</span></td>
-                  <td>03 大模型介入组</td>
+                  <td rowspan="2"><strong>第六类（供大模型板块选用）：大模型介入研判指标</strong><br/><span class="time-readout">原汁原味对标大模型指标</span></td>
+                  <td>遥测证据一致性 (%)</td>
+                  <td>生成的播报话术与底层上报的座位/安全带/离盘信号是否 100% 吻合</td>
+                  <td><span class="spec-tag" data-ready="false">供大模型板块按需选用</span></td>
+                  <td>03 大模型态势介入</td>
                 </tr>
                 <tr>
-                  <td>平稳态静默率 (%) 与首字响应耗时</td>
-                  <td>常态安全驾驶时不啰嗦打扰比例，以及云端首字延迟 (ms) / 断网本地兜底切换耗时</td>
-                  <td><span class="spec-tag" data-ready="false">待接入云端大模型后评测</span></td>
-                  <td>03 大模型介入组</td>
+                  <td>越界幻觉率 (%)、平稳态静默不打扰率 (%) 及响应耗时 (ms)</td>
+                  <td>编造未上报险情比例、常态不打扰比例，以及云端首字响应时间 / 断网本地兜底切换耗时</td>
+                  <td><span class="spec-tag" data-ready="false">供大模型板块按需选用</span></td>
+                  <td>03 大模型态势介入</td>
                 </tr>
               </tbody>
             </table>
@@ -539,6 +527,6 @@
   <script src="/tanwei-prism.js"></script>
   <script src="/js/stage.js?v=20261208m"></script>
   <script src="/js/twin.js?v=20261208m"></script>
-  <script src="/js/app.js?v=20261209a"></script>
+  <script src="/js/app.js?v=20261209b"></script>
 </body>
 </html>
