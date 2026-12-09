@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 CABIN_PLATFORM_DIR = Path(__file__).resolve().parents[1]
 if str(CABIN_PLATFORM_DIR) not in sys.path:
@@ -180,6 +180,58 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             self.assertIsNot(engine._live_hand_tracker, hands)
             self.assertFalse(self.ctx.release_pi_camera("a")["released"])
             self.assertEqual(self.ctx.capture_pi_live_frame(client_id="b")["seq"], 2)
+
+    def test_camera_restart_waits_for_mmap_close_and_never_replays_a_stale_frame(self) -> None:
+        from engine.local_infer import LocalV4L2CameraStream
+        stream = LocalV4L2CameraStream()
+        closing = threading.Event()
+        stream._mmap_stop = threading.Event()
+        stream._mmap_closed = closing
+        with stream._lock:
+            stream._stop_locked()
+        with patch.object(stream, "_open_v4l2_mmap_device") as op, patch.object(subprocess, "Popen") as pipe:
+            self.assertEqual(stream.grab_jpeg_with_seq(wait_sec=0), (None, 0))
+            op.assert_not_called()
+            pipe.assert_not_called()
+        closing.set()
+        stream._running = True
+        stream._latest_jpg = b"previous frame"
+        stream._seq = stream._last_infer_seq = 7
+        with patch.object(stream, "_ensure_started"):
+            self.assertEqual(stream.grab_jpeg_with_seq(7, 0), (None, 7))
+            with self.assertRaises(RuntimeError):
+                stream.grab_for_inference(0)
+
+    def test_mmap_drain_skips_flagged_frames_and_discards_truncated_exif(self) -> None:
+        from types import SimpleNamespace
+        from engine.local_infer import LocalV4L2CameraStream
+        stream = LocalV4L2CameraStream()
+        stop = stream._mmap_stop = threading.Event()
+        closed = threading.Event()
+        jpeg = b"\xff\xd8\xff\xda\x00\x04\x01\x00" + b"x" * 1400 + b"\xff\xd9"
+        # APP1 has a complete thumbnail, but the outer JPEG was truncated.
+        exif = b"Exif\x00\x00" + jpeg
+        truncated = b"\xff\xd8\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif
+        buffers = [jpeg, jpeg, truncated]
+        queue = iter(range(len(buffers)))
+
+        def ioctl(fd, cmd, b):
+            if cmd == 1:
+                i = next(queue)
+                b.index, b.flags, b.bytesused = i, (0x40 if i == 1 else 0), len(buffers[i])
+
+        def select_ready(*args):
+            if stream._seq:
+                stop.set()
+            return [99], [], []
+
+        meta = dict(BufferCls=SimpleNamespace, DQBUF=1, QBUF=2, STREAMOFF=3, btype=1)
+        with patch.dict(sys.modules, {"fcntl": SimpleNamespace(ioctl=Mock(side_effect=ioctl))}), \
+             patch("select.select", side_effect=select_ready), patch("os.close"):
+            stream._v4l2_mmap_loop(99, buffers, meta, stop, closed)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(stream._seq, 1)
+        self.assertEqual(stream._latest_jpg, jpeg)
 
     def test_public_mode_disables_capture_even_on_pi_hardware(self) -> None:
         """绑定公网域名（allowed_host）时强制关闭主动抓拍能力。"""
@@ -679,6 +731,14 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         left_pts[9] = [405, 115]
         self.assertEqual(trk.update(left_pts, 1.0), (False, "left"))
         self.assertEqual(trk.update(left_pts, 1.3), (True, "left"))
+
+        switched = DriverHandTracker(0.25)
+        right_pts = list(normal_pts)
+        right_pts[10] = [235, 115]
+        self.assertEqual(switched.update(left_pts, 0.0), (False, "left"))
+        self.assertEqual(switched.update(right_pts, 0.24), (False, "right"))
+        self.assertEqual(switched.update(right_pts, 0.26), (False, "right"))
+        self.assertEqual(switched.update(right_pts, 0.50), (True, "right"))
 
         # 3. 双手同时抬起（即使一侧略高、另一侧在胸肩高度或一侧手腕越出顶边仅剩高抬肘部）-> (True, "both")
         both_pts = list(left_pts)

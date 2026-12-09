@@ -16,6 +16,8 @@
     sseStreamAvailable: false,
     liveStreamActive: false,
     liveEventSource: null,
+    pendingSsePayload: null,
+    liveSseRafId: 0,
     lastLiveDataUrl: "",
     activeBackend: "cpu_ort_fp32",
     activeBackendLabel: "ORT 基线",
@@ -277,7 +279,7 @@
     const codPresent = Boolean(frame[`${codKey}_present`]);
     const drvBelt = frame[`${drvKey}_belt_status`] || "unknown";
     const codBelt = frame[`${codKey}_belt_status`] || "unknown";
-    const handAlert = Boolean(frame.driver_hand_raised);
+    const handAlert = Boolean(frame[`${drvKey}_hand_raised`]);
     const waistWarn = (drvPresent && drvBelt === "waist_only") || (codPresent && codBelt === "waist_only");
     const unfastenedWarn = (drvPresent && drvBelt === "unfastened") || (codPresent && codBelt === "unfastened");
 
@@ -306,7 +308,7 @@
     if (handAlert) {
       el("kpi-gesture").textContent = "危险抬手告警";
       el("kpi-gesture").style.color = "var(--tanwei-color-danger)";
-      const sidePrefix = frame.driver_hand_side === "both" ? "双手离盘" : "离盘";
+      const sidePrefix = frame[`${drvKey}_hand_side`] === "both" ? "双手离盘" : "离盘";
       el("kpi-gesture-sub").textContent = `${sidePrefix} >0.25s · 倾角 ${tiltDeg}°`;
     } else {
       el("kpi-gesture").textContent = drvPresent ? "正常握盘" : "无人待机";
@@ -1720,9 +1722,10 @@
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || state.liveEventSource !== es) return;
       try {
         const data = JSON.parse(ev.data);
-        if (!data || !data.ok) return;
+        if (!data || typeof data.ok !== "boolean") return;
+        if (data.ok && (!data.frame || !Array.isArray(data.pose_size))) return;
         state.mayHoldCaptureLease = true;
-        if (state.mjpegStreamAvailable && !state.liveStreamActive) {
+        if (data.ok && state.mjpegStreamAvailable && !state.liveStreamActive) {
           attachLiveMjpegStream(runEpoch);
         }
         // 单槽最新帧合并：同一 16.6ms VSync 刷新周期若连续到达多包 SSE，直接覆盖只渲染最新帧，零积压上屏
@@ -1733,6 +1736,16 @@
             const latest = state.pendingSsePayload;
             state.pendingSsePayload = null;
             if (!latest || !state.liveRunning || state.liveRunEpoch !== runEpoch || state.liveEventSource !== es) return;
+            if (!latest.ok) {
+              const message = latest.error || "未收到有效推理帧";
+              const banner = el("hud-banner");
+              banner.hidden = false;
+              banner.dataset.level = "warning";
+              banner.textContent = message;
+              el("car-cam-source-text").textContent = message;
+              el("hw-seq-count").textContent = state.liveFrame ? `等待新帧 · 保留 #${state.liveSeq}` : "正在等待首帧";
+              return;
+            }
             state.liveFrame = latest.frame;
             state.livePoseSize = latest.pose_size;
             state.liveSeq = latest.seq || state.liveSeq + 1;

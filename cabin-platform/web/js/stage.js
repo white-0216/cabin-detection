@@ -311,12 +311,12 @@
       let highlightLeft = false;
       let highlightRight = false;
       if (spec.handAlert) {
-        if (spec.handSide === "both") {
-          highlightLeft = true;
-          highlightRight = true;
+        if (["left", "right", "both"].includes(spec.handSide)) {
+          highlightLeft = spec.handSide !== "right";
+          highlightRight = spec.handSide !== "left";
         } else {
-          if (spec.handSide === "left" || lGeomRaised) highlightLeft = true;
-          if (spec.handSide === "right" || rGeomRaised) highlightRight = true;
+          highlightLeft = Boolean(lGeomRaised);
+          highlightRight = Boolean(rGeomRaised);
         }
         if (!highlightLeft && !highlightRight) {
           if (lWri && rWri) {
@@ -450,8 +450,8 @@
           color: "#4ee3d4",
           boxColor: "rgba(78, 227, 212, 0.72)",
           belt: frame[`${drvKey}_belt_status`] || "unknown",
-          handAlert: Boolean(frame.driver_hand_raised),
-          handSide: frame.driver_hand_side || null,
+          handAlert: Boolean(frame[`${drvKey}_hand_raised`]),
+          handSide: frame[`${drvKey}_hand_side`] || null,
           stageW: rect.width
         },
         {
