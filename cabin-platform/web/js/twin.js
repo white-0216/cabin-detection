@@ -264,9 +264,13 @@
       };
 
       updateLimbJoint(this.limbs.lElb, pts[7], 0.62, 0.48, 0.055);
-      updateLimbJoint(this.limbs.lWri, pts[9], 0.36, 0.72, 0.068);
+      const lWriDefX = (pts[7] && this.limbs.lElb.y < 0.20) ? clamp(this.limbs.lElb.x * 1.05, -1.15, 1.15) : 0.36;
+      const lWriDefY = (pts[7] && this.limbs.lElb.y < 0.20) ? clamp(this.limbs.lElb.y - 0.36, -0.95, 0.20) : 0.72;
+      updateLimbJoint(this.limbs.lWri, pts[9], lWriDefX, lWriDefY, 0.068);
       updateLimbJoint(this.limbs.rElb, pts[8], -0.62, 0.48, 0.055);
-      updateLimbJoint(this.limbs.rWri, pts[10], -0.36, 0.72, 0.068);
+      const rWriDefX = (pts[8] && this.limbs.rElb.y < 0.20) ? clamp(this.limbs.rElb.x * 1.05, -1.15, 1.15) : -0.36;
+      const rWriDefY = (pts[8] && this.limbs.rElb.y < 0.20) ? clamp(this.limbs.rElb.y - 0.36, -0.95, 0.20) : 0.72;
+      updateLimbJoint(this.limbs.rWri, pts[10], rWriDefX, rWriDefY, 0.068);
 
       this.initialized = true;
       return true;
@@ -511,7 +515,7 @@
       ctx.restore();
     }
 
-    _drawRiggedOccupant(ctx, cx, cy, unit, accent, model, rig, handAlert, isDriver) {
+    _drawRiggedOccupant(ctx, cx, cy, unit, accent, model, rig, handAlert, handSide, isDriver) {
       const S = (pt) => [cx + pt[0] * unit, cy + pt[1] * unit];
 
       const pShR = S(rig.shR);
@@ -579,9 +583,11 @@
       ctx.stroke();
       ctx.restore();
 
-      // 3. 躯干外框与精准单侧抬手高亮骨骼
-      const lRaised = handAlert && rig.lWri[1] < 0.22;
-      const rRaised = handAlert && rig.rWri[1] < 0.22;
+      // 3. 躯干外框与单侧/双侧抬手高亮骨骼（融合后端 handSide="left"|"right"|"both" 与相对肩高离盘几何判定）
+      const lOffWheel = (rig.lWri[1] - rig.shL[1]) < 0.36 || (rig.lElb[1] - rig.shL[1]) < 0.12;
+      const rOffWheel = (rig.rWri[1] - rig.shR[1]) < 0.36 || (rig.rElb[1] - rig.shR[1]) < 0.12;
+      const lRaised = handAlert && (handSide === "both" || handSide === "left" || lOffWheel);
+      const rRaised = handAlert && (handSide === "both" || handSide === "right" || rOffWheel);
       const fallbackAlert = handAlert && !lRaised && !rRaised;
 
       const drawBone = (a, b, isAlert) => {
@@ -724,6 +730,7 @@
           age: frame[`${drvKey}_age`] || "unknown",
           gender: frame[`${drvKey}_gender`] || "unknown",
           handAlert: Boolean(frame.driver_hand_raised),
+          handSide: (!this.flip ? frame.driver_hand_side : null) || null,
           isOuterLeft: true,
           isDriver: true
         },
@@ -737,6 +744,7 @@
           age: frame[`${codKey}_age`] || "unknown",
           gender: frame[`${codKey}_gender`] || "unknown",
           handAlert: false,
+          handSide: null,
           isOuterLeft: false,
           isDriver: false
         }
@@ -748,7 +756,9 @@
         ctx.fillStyle = cb.accent;
         ctx.fillText(cb.title, cb.cx - unit * 0.92, 24);
 
-        const stateTxt = cb.active ? (cb.handAlert ? "离盘告警" : "乘员在位") : "空座待机";
+        const stateTxt = cb.active
+          ? (cb.handAlert ? (cb.handSide === "both" ? "双手离盘告警" : "离盘告警") : "乘员在位")
+          : "空座待机";
         ctx.font = "500 11px 'JetBrains Mono', 'AlimamaFangYuanTiVF', sans-serif";
         ctx.fillStyle = cb.handAlert ? "#ff5d6c" : (cb.active ? "#34d399" : "rgba(160, 174, 192, 0.65)");
         const tw = ctx.measureText(stateTxt).width;
@@ -759,7 +769,7 @@
 
         if (cb.active) {
           const rig = cb.model.getRigCoordinates();
-          this._drawRiggedOccupant(ctx, cb.cx, seatCy - unit * 0.16, unit, cb.accent, cb.model, rig, cb.handAlert, cb.isDriver);
+          this._drawRiggedOccupant(ctx, cb.cx, seatCy - unit * 0.16, unit, cb.accent, cb.model, rig, cb.handAlert, cb.handSide, cb.isDriver);
           this._drawSeatbeltVector(ctx, cb.cx, seatCy - unit * 0.16, unit, cb.belt, cb.isOuterLeft, rig);
 
           const bioParts = [AGE_TEXT[cb.age], GENDER_TEXT[cb.gender]].filter(Boolean).join("·");

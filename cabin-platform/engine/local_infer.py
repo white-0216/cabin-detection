@@ -166,29 +166,35 @@ class DriverHandTracker:
             self.since = None
             return False, None
         nose = points[0]
-        triggered_side: Optional[str] = None
+        sh_l, sh_r = points[5], points[6]
+        sh_arm_ref = self._dist(sh_l, sh_r) * 0.82 if (sh_l and sh_r) else 0.0
+        triggered_sides: List[str] = []
         for side_name, s_idx, e_idx, w_idx in (("left", 5, 7, 9), ("right", 6, 8, 10)):
             s, e, w = points[s_idx], points[e_idx], points[w_idx]
-            if not s or not e or not w:
+            if not s:
                 continue
-            arm = self._dist(s, e)
+            arm = self._dist(s, e) if e else sh_arm_ref
             if arm < 12.0:
                 continue
-            lift = (s[1] - w[1]) / arm
-            cond_high = lift >= 0.45
-            cond_near_head = (
-                lift >= -0.05
-                and nose is not None
-                and self._dist(w, nose) <= 1.05 * arm
-            )
-            cond_off_wheel_gesture = lift >= -0.12
-            if cond_high or cond_near_head or cond_off_wheel_gesture:
-                triggered_side = side_name
-                break
+            if w is not None:
+                lift = (s[1] - w[1]) / arm
+                cond_high = lift >= 0.45
+                cond_near_head = (
+                    lift >= -0.05
+                    and nose is not None
+                    and self._dist(w, nose) <= 1.05 * arm
+                )
+                cond_off_wheel_gesture = lift >= -0.12
+                if cond_high or cond_near_head or cond_off_wheel_gesture:
+                    triggered_sides.append(side_name)
+            elif e is not None and ((s[1] - e[1]) / max(sh_arm_ref, 24.0)) >= 0.12:
+                # 高举双手贴近画面顶边时手腕可能越出视口，肘部本身已抬至肩线以上同样计入离盘侧
+                triggered_sides.append(side_name)
 
-        if triggered_side is None:
+        if not triggered_sides:
             self.since = None
             return False, None
+        triggered_side = "both" if len(triggered_sides) >= 2 else triggered_sides[0]
         if self.since is None:
             self.since = t_sec
         if (t_sec - self.since) >= self.hold_sec:
@@ -603,6 +609,9 @@ class SixModelCabinEngine:
                 py = int(round((my_idx / 2.0) * scale + c_y))
                 if 0 <= px < orig_w and 0 <= py < orig_h:
                     pts.append([px, py])
+                elif i in (7, 8, 9, 10) and (-int(orig_w * 0.18) <= px < int(orig_w * 1.18)) and (-int(orig_h * 0.28) <= py < int(orig_h * 1.12)):
+                    # 高举双手贴近 16:9 画面顶边时，保留 1.5x 仿射框内高置信度肘腕并钳位至边缘，防止单手越界瞬时跌落回方向盘
+                    pts.append([min(max(0, px), orig_w - 1), min(max(0, py), orig_h - 1)])
                 else:
                     pts.append(None)
             else:

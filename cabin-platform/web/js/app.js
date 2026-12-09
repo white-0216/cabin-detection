@@ -306,7 +306,8 @@
     if (handAlert) {
       el("kpi-gesture").textContent = "危险抬手告警";
       el("kpi-gesture").style.color = "var(--tanwei-color-danger)";
-      el("kpi-gesture-sub").textContent = `离盘 >0.25s · 倾角 ${tiltDeg}°`;
+      const sidePrefix = frame.driver_hand_side === "both" ? "双手离盘" : "离盘";
+      el("kpi-gesture-sub").textContent = `${sidePrefix} >0.25s · 倾角 ${tiltDeg}°`;
     } else {
       el("kpi-gesture").textContent = drvPresent ? "正常握盘" : "无人待机";
       el("kpi-gesture").style.color = "var(--tanwei-color-text-primary)";
