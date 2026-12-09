@@ -123,6 +123,36 @@
       }
 
       let maxDelta = 0;
+      // 实时流（_preFlipped=true）后端已完成一欧元死区抗抖，前端对真实动作（>=3px）直接 1:1 零滞后贴合实景，消除串联滤波拖影
+      if (this._preFlipped) {
+        const liveDeadzone = Math.max(2.0, srcW * 0.0035);
+        for (let i = 0; i < Math.min(13, targetPts.length); i++) {
+          const tp = targetPts[i];
+          if (!Array.isArray(tp) || tp.length < 2) {
+            cur[i] = null;
+            continue;
+          }
+          const tx = Number(tp[0]);
+          const ty = Number(tp[1]);
+          if (!cur[i]) {
+            cur[i] = [tx, ty];
+            continue;
+          }
+          const dist = Math.hypot(tx - cur[i][0], ty - cur[i][1]);
+          if (dist >= liveDeadzone) {
+            cur[i][0] = tx;
+            cur[i][1] = ty;
+          } else {
+            cur[i][0] += (tx - cur[i][0]) * 0.62;
+            cur[i][1] += (ty - cur[i][1]) * 0.62;
+          }
+        }
+        for (let i = 13; i < cur.length; i++) {
+          cur[i] = null;
+        }
+        return { pts: cur, moving: false };
+      }
+
       const microDist = Math.max(3.0, srcW * 0.007);
       const fastDist = Math.max(15.0, srcW * 0.028);
       for (let i = 0; i < Math.min(13, targetPts.length); i++) {

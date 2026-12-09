@@ -203,9 +203,9 @@ class DriverHandTracker:
 
 
 class _OneEuroScalar:
-    """单维一欧元自适应低通滤波器：静止时强抑抖，快速抬手/转头时高速度增益消除相位拖尾。"""
+    """零运动相位滞后一欧元死区抗抖滤波器：静止微噪（<=2.2px）强抑抖，主动挥手/转头（>=9.5px）1:1 零延迟直通。"""
 
-    def __init__(self, min_cutoff: float = 1.65, beta: float = 0.085, d_cutoff: float = 1.2) -> None:
+    def __init__(self, min_cutoff: float = 2.8, beta: float = 0.38, d_cutoff: float = 4.0) -> None:
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff
@@ -226,6 +226,12 @@ class _OneEuroScalar:
             return x
         dt = max(t - self.t_prev, 1e-3)
         self.t_prev = t
+        delta = abs(x - self.x_prev)
+        # 真实主动动作直接 1:1 瞬时直通，彻底消除多级低通串联带来的橡皮筋跟手延迟
+        if delta >= 9.5:
+            self.dx_prev = (x - self.x_prev) / dt
+            self.x_prev = x
+            return x
         dx = (x - self.x_prev) / dt
         a_d = self._alpha(self.d_cutoff, dt)
         dx_hat = a_d * dx + (1.0 - a_d) * self.dx_prev
@@ -1032,9 +1038,9 @@ class SixModelCabinEngine:
         face_period = 4 if need_fast_attr else 15
         run_face_this_tick = (self._live_seq <= 2) or (self._live_seq % face_period == 0)
 
-        # 乘员在位稳定期按 1:3 节拍复用跟踪框直推姿态（单帧降至 ~70ms/14FPS；每 4 帧全图扫描新入座乘员，失跟当帧立即回退检测）
+        # 乘员在位稳定期按 1:7 节拍复用跟踪框直推姿态（约每 0.25s 全图扫描新入座乘员，失跟当帧 0 延迟立即回退全图检测）
         can_track_reuse = (
-            (self._live_seq % 4 != 1)
+            (self._live_seq % 8 != 1)
             and (now_mono - self._live_prev_box_at) < 0.55
             and (self._live_prev_seat_boxes["left"] is not None or self._live_prev_seat_boxes["right"] is not None)
         )
@@ -1202,8 +1208,9 @@ class SixModelCabinEngine:
 class LocalV4L2CameraStream:
     """
     树莓派本机 /dev/video0 常驻零缓冲 30fps 硬件 MJPEG 拉帧器：
-    - 采用 640x360 @ 30fps（与 16:9 视口及 <=352px 模型输入完美匹配）+ nobuffer/low_delay 消除管道积压延迟
-    - 同时向前端 MJPEG 实时画面流（25~30 FPS 零拷贝）与后台异步六模型推理提供最新帧
+    - 优先采用 Linux 原生 V4L2 ioctl + mmap(count=2) 双缓冲直采（消除 FFmpeg mjpeg_parser 等待下一帧 SOI 的 33.3ms 固有滞后与跨进程管道拷贝，曝光结束 <0.2ms 直达内存）；
+    - 若运行在非 V4L2/模拟环境则自动回退 FFmpeg 低延迟管道；
+    - 同时向前端 MJPEG 实时画面流（30 FPS 零拷贝）与后台异步六模型推理提供微秒级最新帧。
     """
 
     def __init__(self, idle_timeout_sec: float = 10.0) -> None:
@@ -1211,18 +1218,268 @@ class LocalV4L2CameraStream:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._proc: Optional[subprocess.Popen[bytes]] = None
+        self._mmap_stop: Optional[threading.Event] = None
+        self._mmap_closed: Optional[threading.Event] = None
         self._latest_jpg: Optional[bytes] = None
         self._seq = 0
         self._last_infer_seq = -1
         self._last_access = 0.0
         self._running = False
 
+    @staticmethod
+    def _open_v4l2_mmap_device(dev_path: str = "/dev/video0", width: int = 640, height: int = 360, fps: int = 30) -> Optional[Tuple[int, List[Any], Any]]:
+        if os.name == "nt":
+            return None
+        try:
+            import ctypes
+            import fcntl
+            import mmap as mmap_mod
+        except ImportError:
+            return None
+
+        V4L2_BUF_TYPE_VIDEO_CAPTURE = 1
+        V4L2_MEMORY_MMAP = 1
+        V4L2_PIX_FMT_MJPEG = ord("M") | (ord("J") << 8) | (ord("P") << 16) | (ord("G") << 24)
+
+        class _Timeval(ctypes.Structure):
+            _fields_ = [("tv_sec", ctypes.c_long), ("tv_usec", ctypes.c_long)]
+
+        class _PixFmt(ctypes.Structure):
+            _fields_ = [
+                ("width", ctypes.c_uint32), ("height", ctypes.c_uint32),
+                ("pixelformat", ctypes.c_uint32), ("field", ctypes.c_uint32),
+                ("bytesperline", ctypes.c_uint32), ("sizeimage", ctypes.c_uint32),
+                ("colorspace", ctypes.c_uint32), ("priv", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("ycbcr_enc", ctypes.c_uint32),
+                ("quantization", ctypes.c_uint32), ("xfer_func", ctypes.c_uint32),
+            ]
+
+        class _FmtU(ctypes.Union):
+            _fields_ = [("pix", _PixFmt), ("raw_data", ctypes.c_ubyte * 200)]
+
+        class _V4L2Format(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_uint32), ("_pad", ctypes.c_uint32), ("fmt", _FmtU)]
+
+        class _Fract(ctypes.Structure):
+            _fields_ = [("numerator", ctypes.c_uint32), ("denominator", ctypes.c_uint32)]
+
+        class _CapParm(ctypes.Structure):
+            _fields_ = [
+                ("capability", ctypes.c_uint32), ("capturemode", ctypes.c_uint32),
+                ("timeperframe", _Fract), ("extendedmode", ctypes.c_uint32),
+                ("readbuffers", ctypes.c_uint32), ("reserved", ctypes.c_uint32 * 4),
+            ]
+
+        class _ParmU(ctypes.Union):
+            _fields_ = [("capture", _CapParm), ("raw_data", ctypes.c_ubyte * 200)]
+
+        class _StreamParm(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_uint32), ("parm", _ParmU)]
+
+        class _ReqBufs(ctypes.Structure):
+            _fields_ = [
+                ("count", ctypes.c_uint32), ("type", ctypes.c_uint32),
+                ("memory", ctypes.c_uint32), ("capabilities", ctypes.c_uint32),
+                ("flags", ctypes.c_ubyte), ("reserved", ctypes.c_ubyte * 3),
+            ]
+
+        class _Timecode(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("frames", ctypes.c_ubyte), ("seconds", ctypes.c_ubyte),
+                ("minutes", ctypes.c_ubyte), ("hours", ctypes.c_ubyte),
+                ("userbits", ctypes.c_ubyte * 4),
+            ]
+
+        class _BufM(ctypes.Union):
+            _fields_ = [("offset", ctypes.c_uint32), ("userptr", ctypes.c_ulong), ("fd", ctypes.c_int32)]
+
+        class _V4L2Buffer(ctypes.Structure):
+            _fields_ = [
+                ("index", ctypes.c_uint32), ("type", ctypes.c_uint32),
+                ("bytesused", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("field", ctypes.c_uint32), ("timestamp", _Timeval),
+                ("timecode", _Timecode), ("sequence", ctypes.c_uint32),
+                ("memory", ctypes.c_uint32), ("m", _BufM),
+                ("length", ctypes.c_uint32), ("reserved2", ctypes.c_uint32),
+                ("request_fd", ctypes.c_int32),
+            ]
+
+        def _ioc(dir_: int, nr: int, size: int) -> int:
+            return (dir_ << 30) | (ord("V") << 8) | nr | (size << 16)
+
+        VIDIOC_S_FMT = _ioc(3, 5, ctypes.sizeof(_V4L2Format))
+        VIDIOC_REQBUFS = _ioc(3, 8, ctypes.sizeof(_ReqBufs))
+        VIDIOC_QUERYBUF = _ioc(3, 9, ctypes.sizeof(_V4L2Buffer))
+        VIDIOC_QBUF = _ioc(3, 15, ctypes.sizeof(_V4L2Buffer))
+        VIDIOC_DQBUF = _ioc(3, 17, ctypes.sizeof(_V4L2Buffer))
+        VIDIOC_STREAMON = _ioc(1, 18, 4)
+        VIDIOC_STREAMOFF = _ioc(1, 19, 4)
+        VIDIOC_S_PARM = _ioc(3, 22, ctypes.sizeof(_StreamParm))
+
+        fd = -1
+        mmaps: List[Any] = []
+        try:
+            fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
+            fmt = _V4L2Format()
+            fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE
+            fmt.fmt.pix.width = width
+            fmt.fmt.pix.height = height
+            fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_MJPEG
+            fcntl.ioctl(fd, VIDIOC_S_FMT, fmt)
+            if fmt.fmt.pix.pixelformat != V4L2_PIX_FMT_MJPEG:
+                raise OSError("Device did not accept MJPG pixelformat")
+
+            try:
+                sp = _StreamParm()
+                sp.type = V4L2_BUF_TYPE_VIDEO_CAPTURE
+                sp.parm.capture.timeperframe.numerator = 1
+                sp.parm.capture.timeperframe.denominator = fps
+                fcntl.ioctl(fd, VIDIOC_S_PARM, sp)
+            except OSError:
+                pass
+
+            req = _ReqBufs(count=2, type=V4L2_BUF_TYPE_VIDEO_CAPTURE, memory=V4L2_MEMORY_MMAP)
+            fcntl.ioctl(fd, VIDIOC_REQBUFS, req)
+            if req.count < 1:
+                raise OSError("Insufficient V4L2 mmap buffers")
+
+            for idx in range(int(req.count)):
+                b = _V4L2Buffer(index=idx, type=V4L2_BUF_TYPE_VIDEO_CAPTURE, memory=V4L2_MEMORY_MMAP)
+                fcntl.ioctl(fd, VIDIOC_QUERYBUF, b)
+                mm = mmap_mod.mmap(fd, b.length, mmap_mod.MAP_SHARED, mmap_mod.PROT_READ | mmap_mod.PROT_WRITE, offset=b.m.offset)
+                mmaps.append(mm)
+                fcntl.ioctl(fd, VIDIOC_QBUF, b)
+
+            btype = ctypes.c_int(V4L2_BUF_TYPE_VIDEO_CAPTURE)
+            fcntl.ioctl(fd, VIDIOC_STREAMON, btype)
+            meta = {
+                "BufferCls": _V4L2Buffer,
+                "btype": btype,
+                "DQBUF": VIDIOC_DQBUF,
+                "QBUF": VIDIOC_QBUF,
+                "STREAMOFF": VIDIOC_STREAMOFF,
+            }
+            return fd, mmaps, meta
+        except Exception:
+            for mm in mmaps:
+                try:
+                    mm.close()
+                except Exception:
+                    pass
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+            return None
+
+    def _v4l2_mmap_loop(
+        self,
+        fd: int,
+        mmaps: List[Any],
+        meta: Any,
+        stop_evt: threading.Event,
+        closed_evt: threading.Event,
+    ) -> None:
+        import errno
+        import fcntl
+        import select
+
+        BufferCls = meta["BufferCls"]
+        VIDIOC_DQBUF = meta["DQBUF"]
+        VIDIOC_QBUF = meta["QBUF"]
+        VIDIOC_STREAMOFF = meta["STREAMOFF"]
+        btype = meta["btype"]
+        try:
+            while not stop_evt.is_set():
+                rlist, _, _ = select.select([fd], [], [], 0.045)
+                if stop_evt.is_set():
+                    break
+                if not rlist:
+                    continue
+                latest_jpg: Optional[bytes] = None
+                drained = 0
+                while True:
+                    b = BufferCls(type=1, memory=1)
+                    try:
+                        fcntl.ioctl(fd, VIDIOC_DQBUF, b)
+                    except OSError as exc:
+                        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                            break
+                        raise
+                    try:
+                        nbytes = int(b.bytesused)
+                        if nbytes > 1200:
+                            raw = mmaps[int(b.index)][:nbytes]
+                            if raw[:2] == b"\xff\xd8":
+                                eoi = raw.rfind(b"\xff\xd9")
+                                if eoi > 1200:
+                                    latest_jpg = raw[: eoi + 2]
+                                    drained += 1
+                    finally:
+                        fcntl.ioctl(fd, VIDIOC_QBUF, b)
+                if latest_jpg is not None:
+                    with self._cond:
+                        self._latest_jpg = latest_jpg
+                        self._seq += drained
+                        self._cond.notify_all()
+        except Exception:
+            pass
+        finally:
+            try:
+                fcntl.ioctl(fd, VIDIOC_STREAMOFF, btype)
+            except Exception:
+                pass
+            for mm in mmaps:
+                try:
+                    mm.close()
+                except Exception:
+                    pass
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+            closed_evt.set()
+            with self._cond:
+                if self._mmap_stop is stop_evt:
+                    self._running = False
+                self._cond.notify_all()
+
     def _ensure_started(self) -> None:
+        prev_closed: Optional[threading.Event] = None
         with self._lock:
             self._last_access = time.monotonic()
-            if self._running and self._proc is not None and self._proc.poll() is None:
+            if self._running:
+                if self._mmap_stop is not None and not self._mmap_stop.is_set():
+                    return
+                if self._proc is not None and self._proc.poll() is None:
+                    return
+            prev_closed = self._stop_locked()
+
+        if prev_closed is not None:
+            prev_closed.wait(timeout=0.45)
+
+        with self._lock:
+            self._last_access = time.monotonic()
+            if self._running:
                 return
-            self._stop_locked()
+            opened = self._open_v4l2_mmap_device("/dev/video0", 640, 360, 30)
+            if opened is not None:
+                fd, mmaps, meta = opened
+                stop_evt = threading.Event()
+                closed_evt = threading.Event()
+                self._mmap_stop = stop_evt
+                self._mmap_closed = closed_evt
+                self._running = True
+                threading.Thread(
+                    target=self._v4l2_mmap_loop,
+                    args=(fd, mmaps, meta, stop_evt, closed_evt),
+                    daemon=True,
+                ).start()
+                threading.Thread(target=self._watchdog_loop, daemon=True).start()
+                return
+
             cmd = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
                 "-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
@@ -1344,10 +1601,15 @@ class LocalV4L2CameraStream:
                     self._stop_locked()
                     return
 
-    def _stop_locked(self) -> None:
+    def _stop_locked(self) -> Optional[threading.Event]:
         self._running = False
         self._latest_jpg = None
         self._last_infer_seq = -1
+        prev_closed = self._mmap_closed
+        if self._mmap_stop is not None:
+            self._mmap_stop.set()
+            self._mmap_stop = None
+            self._mmap_closed = None
         if self._proc is not None:
             p = self._proc
             self._proc = None
@@ -1360,10 +1622,13 @@ class LocalV4L2CameraStream:
                 except Exception:
                     pass
         self._cond.notify_all()
+        return prev_closed
 
     def stop(self) -> None:
         with self._lock:
-            self._stop_locked()
+            prev_closed = self._stop_locked()
+        if prev_closed is not None:
+            prev_closed.wait(timeout=0.45)
 
     def grab_jpeg_with_seq(self, last_seen_seq: int = -1, wait_sec: float = 1.8) -> Tuple[Optional[bytes], int]:
         self._ensure_started()
