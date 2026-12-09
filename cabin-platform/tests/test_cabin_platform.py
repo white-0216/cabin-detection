@@ -530,6 +530,58 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             server.capture_pi_camera_jpeg = orig_cap  # type: ignore[assignment]
             self.ctx.engine.infer_single_jpeg = orig_infer  # type: ignore[method-assign]
 
+    def test_single_person_midline_dedup_and_backpack_anatomy_rejection(self) -> None:
+        """桌面近景单人跨中线双框与 1.5x 外扩重复骨骼必须去重为单席；椅背书包伪骨骼被几何门控剔除；并排双人正常保留。"""
+        from engine.local_infer import (
+            _assign_deduped_front_seats,
+            _extract_valid_torso_geometry,
+            _merge_passenger_candidates,
+        )
+
+        # 1. 跨中线（x=320）的同人左右局部框应直接合并为 1 个候选框
+        cross_dets = [
+            {"label": "passenger", "score": 0.86, "box": [150, 55, 360, 350]},
+            {"label": "passenger", "score": 0.78, "box": [235, 62, 465, 352]},
+        ]
+        merged = _merge_passenger_candidates(cross_dets, 640, 360)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["box"], [150, 55, 465, 352])
+
+        # 2. 椅背/双肩包伪关键点（头低于肩或双肩坍缩过窄）即使置信度 > 0.55 也必须被几何门控拦截
+        fake_backpack_kps = [[80, 290], [84, 292], None, None, None, [75, 250], [92, 252]] + [None] * 10
+        self.assertIsNone(_extract_valid_torso_geometry(fake_backpack_kps, 0.62, 640, 360))
+
+        # 3. 同一名乘员被左右两个框 1.5x 外扩重复解码出近似骨骼时，Keypoint NMS 必须折叠为 1 人且支持中线滞回
+        kps_clone_a = [[330, 110], [318, 98], [342, 98], None, None, [265, 195], [395, 198]] + [None] * 10
+        kps_clone_b = [[334, 112], [321, 100], [345, 100], None, None, [270, 197], [398, 200]] + [None] * 10
+        ga = _extract_valid_torso_geometry(kps_clone_a, 0.82, 640, 360)
+        gb = _extract_valid_torso_geometry(kps_clone_b, 0.74, 640, 360)
+        self.assertIsNotNone(ga)
+        self.assertIsNotNone(gb)
+        cand_a = {"box": [120, 40, 390, 355], "_kps": kps_clone_a, "_upper_conf": 0.82, "_geom": ga}
+        cand_b = {"box": [260, 42, 520, 355], "_kps": kps_clone_b, "_upper_conf": 0.74, "_geom": gb}
+        lp, rp = _assign_deduped_front_seats([cand_a, cand_b], 640, {"left": [120, 40, 390, 355], "right": None})
+        # torso_cx ≈ 330 (0.515w <= 0.535w)，上一帧仅左席在位时滞回锁定在左席，且绝不同时填充左右两席
+        self.assertIsNotNone(lp)
+        self.assertIsNone(rp)
+
+        # 4. 真正并排就座的主副驾双人（左 175px、右 475px）正常分配至左右两席
+        kps_left = [[175, 115], [165, 104], [185, 104], None, None, [125, 195], [225, 196]] + [None] * 10
+        kps_right = [[475, 118], [465, 106], [485, 106], None, None, [425, 198], [525, 199]] + [None] * 10
+        gl = _extract_valid_torso_geometry(kps_left, 0.85, 640, 360)
+        gr = _extract_valid_torso_geometry(kps_right, 0.83, 640, 360)
+        self.assertIsNotNone(gl)
+        self.assertIsNotNone(gr)
+        lp2, rp2 = _assign_deduped_front_seats(
+            [
+                {"box": [80, 50, 275, 350], "_kps": kps_left, "_upper_conf": 0.85, "_geom": gl},
+                {"box": [380, 52, 575, 350], "_kps": kps_right, "_upper_conf": 0.83, "_geom": gr},
+            ],
+            640,
+        )
+        self.assertIsNotNone(lp2)
+        self.assertIsNotNone(rp2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
