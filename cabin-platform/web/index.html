@@ -92,14 +92,18 @@
         <div id="clip-strip" class="clip-strip" role="listbox" aria-label="实测视频片库"></div>
         <div id="car-cam-banner" class="car-cam-banner" hidden>
           <span class="cam-live-pill">● 树莓派本地直推</span>
-          <span id="car-cam-source-text">USB 摄像头 /dev/video0 (1280×720 硬件流) · 六模型边缘端实时感知中</span>
+          <span id="car-cam-source-text">USB 摄像头 /dev/video0 (640×360@30fps 零缓冲流) · 六模型边缘端实时感知中</span>
         </div>
         <div class="mini-switches">
           <label class="layer-toggle" title="适配不同左右方向盘机位视频">
             <input id="tog-flip" type="checkbox" />
             <span>左右席位镜像</span>
           </label>
-          <label class="layer-toggle" title="默认关闭以保持原视频纯净无遮挡">
+          <label class="layer-toggle" title="在左侧真实视频与实时摄像头画面上同步绘制抗抖动上半身骨骼">
+            <input id="tog-skeleton" type="checkbox" checked />
+            <span>实景人体骨架</span>
+          </label>
+          <label class="layer-toggle" title="显示或隐藏前排乘员检测定位角标">
             <input id="tog-refbox" type="checkbox" />
             <span>原片参考角标</span>
           </label>
@@ -525,8 +529,8 @@
   </div>
 
   <script src="/tanwei-prism.js"></script>
-  <script src="/js/stage.js?v=20261208m"></script>
+  <script src="/js/stage.js?v=20261209d"></script>
   <script src="/js/twin.js?v=20261208m"></script>
-  <script src="/js/app.js?v=20261209c"></script>
+  <script src="/js/app.js?v=20261209d"></script>
 </body>
 </html>

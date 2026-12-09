@@ -12,6 +12,8 @@
     carMode: "playback",
     captureCapabilityKnown: false,
     captureEnabled: false,
+    mjpegStreamAvailable: false,
+    liveStreamActive: false,
     mayHoldCaptureLease: false,
     liveReleasePromise: null,
     liveRunning: false,
@@ -192,13 +194,21 @@
     tab.addEventListener("click", () => switchToolTab(tab.dataset.toolTab));
   });
 
-  // 左右席位镜像与原片参考角标开关
+  // 左右席位镜像、实景人体骨架与原片参考角标开关
   el("tog-flip").addEventListener("change", () => {
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
     renderActiveFrame();
   });
+
+  if (el("tog-skeleton")) {
+    stageRenderer.setOptions({ showSkeleton: el("tog-skeleton").checked });
+    el("tog-skeleton").addEventListener("change", () => {
+      stageRenderer.setOptions({ showSkeleton: el("tog-skeleton").checked });
+      renderActiveFrame();
+    });
+  }
 
   el("tog-refbox").addEventListener("change", () => {
     stageRenderer.setOptions({ showRefBoxes: el("tog-refbox").checked });
@@ -223,9 +233,10 @@
 
   function renderActiveFrame() {
     if (state.liveFrame && !liveImg.hidden) {
-      stageRenderer.render(state.liveFrame, state.livePoseSize);
+      stageRenderer.render(state.liveFrame, state.livePoseSize, true);
+      twinRenderer.setFlip(false);
       twinRenderer.setFrame(state.liveFrame);
-      updateTelemetryUI(state.liveFrame, 0, 1, "实机抓拍");
+      updateTelemetryUI(state.liveFrame, 0, 1, "实机直推", true);
       return;
     }
     const clip = state.currentClip;
@@ -235,9 +246,10 @@
     }
     const idx = Math.max(0, Math.min(state.currentFrameIdx, clip.frames.length - 1));
     const frame = clip.frames[idx];
-    stageRenderer.render(frame, clip.pose_size);
+    twinRenderer.setFlip(state.flipSeats);
+    stageRenderer.render(frame, clip.pose_size, false);
     twinRenderer.setFrame(frame);
-    updateTelemetryUI(frame, idx, clip.frames.length, `${clip.fps} FPS`);
+    updateTelemetryUI(frame, idx, clip.frames.length, `${clip.fps} FPS`, false);
 
     const dur = Math.max(clip.duration || video.duration || 1, 0.01);
     const pct = Math.min(100, Math.max(0, (frame.time / dur) * 100));
@@ -246,8 +258,8 @@
       `帧 ${String(idx + 1).padStart(4, "0")} / ${String(clip.frames.length).padStart(4, "0")} · ${formatSec(frame.time)} / ${formatSec(dur)}`;
   }
 
-  function updateTelemetryUI(frame, idx, totalFrames, fpsLabel) {
-    const flip = state.flipSeats;
+  function updateTelemetryUI(frame, idx, totalFrames, fpsLabel, preFlipped = false) {
+    const flip = preFlipped ? false : state.flipSeats;
     const drvKey = flip ? "codriver" : "driver";
     const codKey = flip ? "driver" : "codriver";
 
@@ -416,6 +428,7 @@
     state.currentFrameIdx = 0;
     state.flipSeats = Boolean(payload.default_flip_seats);
     el("tog-flip").checked = state.flipSeats;
+    stageRenderer.resetSmoothing();
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
     twinRenderer.driverFilter.reset();
@@ -1226,6 +1239,7 @@
       if (st.terminal_mode) {
         applyTerminalMode(st.terminal_mode);
       }
+      state.mjpegStreamAvailable = Boolean(st.mjpeg_stream && st.capture_enabled);
       applyCaptureCapability(Boolean(st.capture_enabled));
       el("device-dot").dataset.online = String(Boolean(st.online));
       if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
@@ -1244,7 +1258,44 @@
     } catch (_) {}
   }
 
+  function detachLiveMjpegStream(freezeCurrentFrame = false) {
+    if (!state.liveStreamActive && !(liveImg.src && liveImg.src.includes("/api/device/stream.mjpg"))) {
+      return;
+    }
+    state.liveStreamActive = false;
+    liveImg.onload = null;
+    liveImg.onerror = null;
+    if (freezeCurrentFrame && !liveImg.hidden && liveImg.naturalWidth > 0 && liveImg.naturalHeight > 0) {
+      try {
+        const snap = document.createElement("canvas");
+        snap.width = liveImg.naturalWidth;
+        snap.height = liveImg.naturalHeight;
+        snap.getContext("2d").drawImage(liveImg, 0, 0);
+        liveImg.src = snap.toDataURL("image/jpeg", 0.9);
+        return;
+      } catch (_) {}
+    }
+    if (!freezeCurrentFrame) {
+      liveImg.removeAttribute("src");
+    }
+  }
+
+  function attachLiveMjpegStream(expectedEpoch) {
+    if (!state.mjpegStreamAvailable || state.liveStreamActive || !state.liveRunning) return;
+    liveImg.onload = () => {
+      if (state.liveRunning && state.liveRunEpoch === expectedEpoch) {
+        state.liveStreamActive = true;
+      }
+    };
+    liveImg.onerror = () => {
+      state.liveStreamActive = false;
+    };
+    liveImg.src = `/api/device/stream.mjpg?client_id=${encodeURIComponent(CLIENT_ID)}&t=${Date.now()}`;
+  }
+
   function exitLiveSnapshotView() {
+    detachLiveMjpegStream(false);
+    stageRenderer.resetSmoothing();
     if (!liveImg.hidden) {
       liveImg.hidden = true;
       video.hidden = false;
@@ -1260,6 +1311,7 @@
       clearTimeout(state.liveLoopTimer);
       state.liveLoopTimer = null;
     }
+    detachLiveMjpegStream(Boolean(showPausedPrompt));
     if (el("btn-live-loop")) {
       el("btn-live-loop").textContent = "开启连续实拍巡检";
     }
@@ -1310,13 +1362,17 @@
       }
       if (state.liveRunEpoch !== callEpoch || !state.captureEnabled) return false;
 
-      // 服务端在采集首帧前取得租约，超时或解码失败时仍可能需要释放。
+      // 当树莓派本地 30fps MJPEG 视频流已在渲染实时画面时，推理请求省略 Base64 图像传输，仅同步 1KB 骨骼与状态 JSON
+      const useOmitImage = Boolean(isLoop && state.mjpegStreamAvailable && state.liveStreamActive && !liveImg.hidden);
       state.mayHoldCaptureLease = true;
       let resp;
       let data;
       const timeoutMs = Number(window.__CABIN_CAPTURE_TIMEOUT_MS) > 0
         ? Number(window.__CABIN_CAPTURE_TIMEOUT_MS)
         : 8000;
+      const reqPayload = useOmitImage
+        ? { flip_seats: state.flipSeats, client_id: CLIENT_ID, omit_image: true }
+        : { flip_seats: state.flipSeats, client_id: CLIENT_ID };
       const inflightTask = (async () => {
         const ctrl = new AbortController();
         let timerId = null;
@@ -1334,7 +1390,7 @@
               resp = await apiFetch("/api/device/capture", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ flip_seats: state.flipSeats, client_id: CLIENT_ID }),
+                body: JSON.stringify(reqPayload),
                 signal: ctrl.signal
               });
               data = await resp.json();
@@ -1400,41 +1456,45 @@
         return false;
       }
 
-      // 先在离屏 Image 完成完整解码与尺寸校验 (naturalWidth > 0)，解码失败绝不覆盖上一帧画面、帧号、耗时与骨架
-      const decoded = new Image();
-      decoded.src = typeof data.image_data_url === "string" ? data.image_data_url : "";
-      try {
-        await decoded.decode();
-        if (!decoded.naturalWidth || !decoded.naturalHeight) {
-          throw new Error("empty decoded image");
+      let decodedSrc = null;
+      if (!data.image_omitted) {
+        // 先在离屏 Image 完成完整解码与尺寸校验 (naturalWidth > 0)，解码失败绝不覆盖上一帧画面、帧号、耗时与骨架
+        const decoded = new Image();
+        decoded.src = typeof data.image_data_url === "string" ? data.image_data_url : "";
+        try {
+          await decoded.decode();
+          if (!decoded.naturalWidth || !decoded.naturalHeight) {
+            throw new Error("empty decoded image");
+          }
+          decodedSrc = decoded.src;
+        } catch (_) {
+          if (state.liveRunEpoch !== callEpoch) return false;
+          const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
+          const banner = el("hud-banner");
+          if (banner) {
+            banner.hidden = false;
+            banner.dataset.level = "warning";
+            banner.textContent = hasFrame
+              ? (isLoop ? "画面解码失败 · 保留最后画面" : "画面解码失败，请重试 · 保留最后画面")
+              : (isLoop ? "画面解码失败 · 等待下一帧" : "画面解码失败，请重试");
+          }
+          if (el("car-cam-source-text")) {
+            el("car-cam-source-text").textContent = hasFrame
+              ? (isLoop ? "画面解码失败 · 保留最后画面（等待下一帧…）" : "单帧画面解码失败，请重试（已保留最后画面）")
+              : (isLoop ? "画面解码失败 · 正在等待下一有效帧…" : "画面解码失败，请重试");
+          }
+          if (el("hw-seq-count")) {
+            el("hw-seq-count").textContent = hasFrame
+              ? `解码失败 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
+              : "画面解码失败";
+          }
+          if (!isLoop) {
+            toast("画面解码失败，请重试", "warning");
+          }
+          return false;
         }
-      } catch (_) {
         if (state.liveRunEpoch !== callEpoch) return false;
-        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);
-        const banner = el("hud-banner");
-        if (banner) {
-          banner.hidden = false;
-          banner.dataset.level = "warning";
-          banner.textContent = hasFrame
-            ? (isLoop ? "画面解码失败 · 保留最后画面" : "画面解码失败，请重试 · 保留最后画面")
-            : (isLoop ? "画面解码失败 · 等待下一帧" : "画面解码失败，请重试");
-        }
-        if (el("car-cam-source-text")) {
-          el("car-cam-source-text").textContent = hasFrame
-            ? (isLoop ? "画面解码失败 · 保留最后画面（等待下一帧…）" : "单帧画面解码失败，请重试（已保留最后画面）")
-            : (isLoop ? "画面解码失败 · 正在等待下一有效帧…" : "画面解码失败，请重试");
-        }
-        if (el("hw-seq-count")) {
-          el("hw-seq-count").textContent = hasFrame
-            ? `解码失败 · 保留第 #${String(state.liveSeq).padStart(4, "0")} 帧`
-            : "画面解码失败";
-        }
-        if (!isLoop) {
-          toast("画面解码失败，请重试", "warning");
-        }
-        return false;
       }
-      if (state.liveRunEpoch !== callEpoch) return false;
 
       if (autoJumpDemo) {
         switchSpace("demo");
@@ -1443,8 +1503,14 @@
       }
       video.pause();
       video.hidden = true;
-      liveImg.src = decoded.src;
+      if (decodedSrc !== null && !state.liveStreamActive) {
+        liveImg.src = decodedSrc;
+      }
       liveImg.hidden = false;
+      // 首帧成功拿到租约后，树莓派本机自动挂载 30fps 零缓冲 MJPEG 画面流，实现画面 <50ms 丝滑响应与推理异步解耦
+      if (isLoop && state.mjpegStreamAvailable && !state.liveStreamActive) {
+        attachLiveMjpegStream(callEpoch);
+      }
       state.liveFrame = data.frame;
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
@@ -1536,11 +1602,13 @@
       if (el("car-cam-source-text")) el("car-cam-source-text").textContent = "正在连接摄像头并等待首帧画面…";
     }
     syncCarModeUI();
-    const paceMs = state.terminalMode === "car_screen" ? 60 : 500;
     const tick = async () => {
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
       const ok = await captureLiveOnce(false, true, runEpoch);
       if (!state.liveRunning || state.liveRunEpoch !== runEpoch || !state.captureEnabled) return;
+      const paceMs = state.liveStreamActive
+        ? 12
+        : (state.terminalMode === "car_screen" ? 20 : 80);
       state.liveLoopTimer = setTimeout(tick, ok ? paceMs : 1200);
     };
     tick();
@@ -1741,7 +1809,8 @@
     }
   });
   window.addEventListener("pagehide", () => {
-    stopLiveLoop(false, state.liveRunning);
+    detachLiveMjpegStream(false);
+    stopLiveLoop(false, false);
     releaseCameraBackend(true);
   });
   setInterval(() => pollDeviceStatus(false), 20000);

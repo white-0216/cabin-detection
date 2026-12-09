@@ -47,7 +47,12 @@ for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
 
 from engine.contract import ShowcaseRepository
 from engine.llm_copilot import analyze_cockpit_context
-from engine.local_infer import SixModelCabinEngine, capture_pi_camera_jpeg, release_local_camera
+from engine.local_infer import (
+    SixModelCabinEngine,
+    capture_pi_camera_jpeg,
+    grab_local_mjpeg_frame,
+    release_local_camera,
+)
 from engine.metrics_eval import MetricsEvaluator, seed_default_ground_truths
 from engine.pi_bridge import PiDeviceBridge
 from engine.team_hub import TeamProgressHub
@@ -550,9 +555,37 @@ class AppContext:
         status = self.pi_bridge.get_status()
         if self.allowed_host:
             status["capture_enabled"] = False
+            status["mjpeg_stream"] = False
         return status
 
-    def capture_pi_live_frame(self, flip_seats: bool = False, client_id: str = "") -> Dict[str, Any]:
+    def can_open_live_stream(self, client_id: str) -> bool:
+        """校验给定客户端是否持有或可合法取得当前实时摄像头租约（不抢占其他活跃会话）。"""
+        norm_cid = (client_id or "").strip()[:64]
+        if not norm_cid:
+            return False
+        now = time.monotonic()
+        with self._live_meta_lock:
+            lease_active = self._live_owner_id is not None and (now - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC
+            if lease_active and self._live_owner_id != norm_cid:
+                return False
+            if self._live_owner_id is None or not lease_active:
+                self._live_owner_id = norm_cid
+            self._live_owner_seen = now
+            return True
+
+    def is_live_stream_owner_active(self, client_id: str) -> bool:
+        norm_cid = (client_id or "").strip()[:64]
+        with self._live_meta_lock:
+            if self._live_owner_id != norm_cid:
+                return False
+            return (time.monotonic() - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC
+
+    def capture_pi_live_frame(
+        self,
+        flip_seats: bool = False,
+        client_id: str = "",
+        omit_image: bool = False,
+    ) -> Dict[str, Any]:
         if not self._live_lock.acquire(blocking=False):
             raise DeviceBusyError("树莓派摄像头正在采集中，请稍后重试")
         norm_cid = (client_id or "").strip()[:64]
@@ -572,6 +605,8 @@ class AppContext:
             if expired:
                 self.engine.reset_live_state()
             raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
+            if omit_image:
+                return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, omit_image=True)
             return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
         finally:
             with self._live_meta_lock:
@@ -921,6 +956,46 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(CTX.get_device_status())
             return
 
+        if path == "/api/device/stream.mjpg":
+            if not CTX.is_capture_enabled() or not CTX.pi_bridge.has_local_v4l2_camera():
+                self._send_json({"ok": False, "capture_disabled": True}, 403)
+                return
+            qs_get = urllib.parse.parse_qs(parsed.query)
+            cid = (qs_get.get("client_id", [""])[0] or "").strip()[:64]
+            if not CTX.can_open_live_stream(cid):
+                self._send_json({"ok": False, "busy": True, "error": "摄像头正在被另一会话占用中"}, 409)
+                return
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=cabinframe")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            last_seq = -1
+            try:
+                while CTX.is_live_stream_owner_active(cid):
+                    jpg, seq = grab_local_mjpeg_frame(last_seen_seq=last_seq, wait_sec=0.35)
+                    if not CTX.is_live_stream_owner_active(cid):
+                        break
+                    if not jpg or seq == last_seq:
+                        continue
+                    last_seq = seq
+                    part_hdr = (
+                        b"--cabinframe\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                    )
+                    self.wfile.write(part_hdr)
+                    self.wfile.write(jpg)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+
         if path.startswith("/api/eval/clip/"):
             clip_id = urllib.parse.unquote(path[len("/api/eval/clip/"):])
             payload = CTX.repo.get_clip_payload(clip_id)
@@ -1091,6 +1166,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 res = CTX.capture_pi_live_frame(
                     flip_seats=bool(body.get("flip_seats", False)),
                     client_id=str(body.get("client_id", "")),
+                    omit_image=bool(body.get("omit_image", False)),
                 )
                 self._send_json(res)
             except DeviceBusyError as exc:

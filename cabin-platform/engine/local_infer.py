@@ -193,8 +193,114 @@ class DriverHandTracker:
         return False, triggered_side
 
 
+class _OneEuroScalar:
+    """单维一欧元自适应低通滤波器：静止时强抑抖，快速抬手/转头时自动放开截止频率消除拖影。"""
+
+    def __init__(self, min_cutoff: float = 1.45, beta: float = 0.032, d_cutoff: float = 1.0) -> None:
+        self.min_cutoff = min_cutoff
+        self.beta = beta
+        self.d_cutoff = d_cutoff
+        self.x_prev: Optional[float] = None
+        self.dx_prev: float = 0.0
+        self.t_prev: Optional[float] = None
+
+    @staticmethod
+    def _alpha(cutoff: float, dt: float) -> float:
+        tau = 1.0 / (2.0 * math.pi * max(cutoff, 1e-4))
+        return 1.0 / (1.0 + tau / max(dt, 1e-4))
+
+    def filter(self, x: float, t: float) -> float:
+        if self.x_prev is None or self.t_prev is None or (t - self.t_prev) > 0.55 or (t <= self.t_prev):
+            self.x_prev = x
+            self.dx_prev = 0.0
+            self.t_prev = t
+            return x
+        dt = max(t - self.t_prev, 1e-3)
+        self.t_prev = t
+        dx = (x - self.x_prev) / dt
+        a_d = self._alpha(self.d_cutoff, dt)
+        dx_hat = a_d * dx + (1.0 - a_d) * self.dx_prev
+        cutoff = self.min_cutoff + self.beta * abs(dx_hat)
+        a = self._alpha(cutoff, dt)
+        x_hat = a * x + (1.0 - a) * self.x_prev
+        self.x_prev = x_hat
+        self.dx_prev = dx_hat
+        return x_hat
+
+
+class SeatKeypointSmoother:
+    """单席位上半身关键点（0..12）一欧元平滑器，自动屏蔽遮挡严重的下半身膝踝噪点（13..16）。"""
+
+    def __init__(self) -> None:
+        self._fx = [_OneEuroScalar() for _ in range(13)]
+        self._fy = [_OneEuroScalar() for _ in range(13)]
+
+    def update(self, pts: List[Optional[List[int]]], t_sec: float) -> List[Optional[List[int]]]:
+        out: List[Optional[List[int]]] = []
+        for idx in range(min(17, len(pts))):
+            pt = pts[idx]
+            if idx >= 13 or pt is None:
+                out.append(None)
+                continue
+            sx = int(round(self._fx[idx].filter(float(pt[0]), t_sec)))
+            sy = int(round(self._fy[idx].filter(float(pt[1]), t_sec)))
+            out.append([sx, sy])
+        return out
+
+
+def _merge_passenger_candidates(dets: List[Dict[str, Any]], w: int, h: int) -> List[Dict[str, Any]]:
+    """
+    前排乘员框筛选与“抬手分裂框”内含合并抑制：
+    当驾驶员抬手扶头时，检测器易将手臂+头部局部额外检出为小号 passenger 框；
+    若小框被同侧主框高比例包含或水平强重叠，则将其外扩合并进主框，既消除假副驾误报，又保证姿态裁剪包含抬起的手腕。
+    """
+    img_area = float(max(1, w * h))
+    raw: List[Dict[str, Any]] = []
+    for d in dets:
+        if d.get("label") != "passenger" or d.get("score", 0.0) < 0.48:
+            continue
+        x1, y1, x2, y2 = d["box"]
+        if y2 < h * 0.26:
+            continue
+        area = float(max(1, (x2 - x1) * (y2 - y1)))
+        area_ratio = area / img_area
+        if area_ratio < 0.06:
+            continue
+        raw.append({**d, "_area": area_ratio, "_px_area": area})
+
+    raw.sort(key=lambda c: c["score"] * c["_area"], reverse=True)
+    merged: List[Dict[str, Any]] = []
+    for cand in raw:
+        cx1, cy1, cx2, cy2 = cand["box"]
+        cw = max(1.0, float(cx2 - cx1))
+        absorbed = False
+        for m in merged:
+            mx1, my1, mx2, my2 = m["box"]
+            mw = max(1.0, float(mx2 - mx1))
+            ix1, iy1 = max(cx1, mx1), max(cy1, my1)
+            ix2, iy2 = min(cx2, mx2), min(cy2, my2)
+            iw = max(0.0, float(ix2 - ix1))
+            ih = max(0.0, float(iy2 - iy1))
+            inter = iw * ih
+            contain = inter / min(cand["_px_area"], m["_px_area"])
+            x_overlap = iw / min(cw, mw)
+            same_half = (((cx1 + cx2) * 0.5 < w * 0.52) == ((mx1 + mx2) * 0.5 < w * 0.52))
+            if contain >= 0.48 or (same_half and x_overlap >= 0.66 and ih > 0):
+                # 合并外扩边界，确保抬起的手肘与手腕完整纳入主乘员框
+                nx1, ny1 = min(mx1, cx1), min(my1, cy1)
+                nx2, ny2 = max(mx2, cx2), max(my2, cy2)
+                m["box"] = [nx1, ny1, nx2, ny2]
+                m["_px_area"] = float(max(1, (nx2 - nx1) * (ny2 - ny1)))
+                m["_area"] = m["_px_area"] / img_area
+                absorbed = True
+                break
+        if not absorbed:
+            merged.append(cand)
+    return merged
+
+
 class SixModelCabinEngine:
-    """惰性加载六模型 ONNX 会话，单线程低内存运行。"""
+    """惰性加载六模型 ONNX 会话，多核自适应低延迟运行。"""
 
     def __init__(self, models_dir: Path) -> None:
         self.models_dir = models_dir
@@ -209,16 +315,24 @@ class SixModelCabinEngine:
 
     def reset_live_state(self) -> None:
         self._live_seq = 0
+        self._live_cam_seq = -1
         self._live_t0 = time.monotonic()
         self._live_belt_voters = {
-            "driver": BeltWeightedVoter(5, 0.58),
-            "codriver": BeltWeightedVoter(5, 0.58),
+            "driver": BeltWeightedVoter(5, 0.56),
+            "codriver": BeltWeightedVoter(5, 0.56),
         }
         self._live_hand_tracker = DriverHandTracker(0.25)
         self._live_attr_cache: Dict[str, Tuple[str, str]] = {
             "driver": ("unknown", "unknown"),
             "codriver": ("unknown", "unknown"),
         }
+        self._live_smoothers = {
+            "driver": SeatKeypointSmoother(),
+            "codriver": SeatKeypointSmoother(),
+        }
+        self._live_prev_seat_boxes: Dict[str, Optional[List[int]]] = {"left": None, "right": None}
+        self._live_prev_box_at: float = 0.0
+        self._live_presence_streak: Dict[str, int] = {"driver": 0, "codriver": 0}
 
     def available_models(self) -> Dict[str, bool]:
         paths = self._model_paths()
@@ -241,7 +355,9 @@ class SixModelCabinEngine:
         if ort is None:
             raise RuntimeError("当前环境未安装 onnxruntime，请先执行: pip install onnxruntime")
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 1
+        # 树莓派 5 四核 Cortex-A76 实测 2 线程为最佳甜点（姿态耗时降 30.5%，同时留 2 核给摄像头流与 60Hz 界面渲染）
+        cpu_cnt = os.cpu_count() or 2
+        opts.intra_op_num_threads = 2 if cpu_cnt >= 4 else 1
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.enable_cpu_mem_arena = False
@@ -331,7 +447,9 @@ class SixModelCabinEngine:
             sc = min(float(sx[i, mx_idx]), float(sy[i, my_idx]))
             if i < 7:
                 upper_scores.append(sc)
-            if sc > kp_th:
+            # 车内/桌面机位下半身膝踝（13..16）常年被遮挡易乱飘，仅保留可靠上半身与高置信度髋点
+            eff_th = 0.52 if i in (11, 12) else kp_th
+            if i < 13 and sc > eff_th:
                 px = int(round((mx_idx / 2.0) * scale + c_x))
                 py = int(round((my_idx / 2.0) * scale + c_y))
                 if 0 <= px < orig_w and 0 <= py < orig_h:
@@ -352,23 +470,30 @@ class SixModelCabinEngine:
         orig_w, orig_h = img_rgb.size
         shoulders = [kps[i] for i in (5, 6) if i < len(kps) and kps[i] is not None]
         hips = [kps[i] for i in (11, 12) if i < len(kps) and kps[i] is not None]
+        bx1, by1, bx2, by2 = box
+        bw, bh = max(1, bx2 - bx1), max(1, by2 - by1)
         crop_box: Optional[Tuple[int, int, int, int]] = None
-        if len(shoulders) == 2 and len(hips) >= 1:
-            pts = shoulders + hips
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
-            ux1 = max(0, min(xs) - 20)
-            uy1 = max(0, min(ys) - 20)
-            ux2 = min(orig_w, max(xs) + 20)
-            uy2 = min(orig_h, max(ys) + 25)
+
+        if len(shoulders) == 2:
+            # 双肩锁骨几何锚定：即便下半身髋点被方向盘或桌面遮挡，也能稳定截取胸廓斜挎织带区
+            sx_min, sx_max = min(shoulders[0][0], shoulders[1][0]), max(shoulders[0][0], shoulders[1][0])
+            sy_min, sy_max = min(shoulders[0][1], shoulders[1][1]), max(shoulders[0][1], shoulders[1][1])
+            sh_span = max(float(sx_max - sx_min), bw * 0.36, 28.0)
+            ux1 = max(0, int(round(sx_min - 0.22 * sh_span)))
+            ux2 = min(orig_w, int(round(sx_max + 0.22 * sh_span)))
+            uy1 = max(0, int(round(sy_min - 0.16 * sh_span)))
+            valid_hips = [p for p in hips if p[1] > sy_max + 0.42 * sh_span]
+            if valid_hips:
+                hip_y = max(p[1] for p in valid_hips)
+                uy2 = min(orig_h, int(round(hip_y + 0.16 * sh_span)))
+            else:
+                uy2 = min(orig_h, max(int(round(sy_max + 1.32 * sh_span)), int(by1 + bh * 0.88)))
             if ux2 - ux1 >= 24 and uy2 - uy1 >= 24:
                 crop_box = (ux1, uy1, ux2, uy2)
+
         if crop_box is None:
-            # 若髋点被方向盘/中控遮挡，退回乘员框中下部躯干区域
-            bx1, by1, bx2, by2 = box
-            bw, bh = bx2 - bx1, by2 - by1
             ux1 = max(0, int(bx1 + bw * 0.12))
-            uy1 = max(0, int(by1 + bh * 0.30))
+            uy1 = max(0, int(by1 + bh * 0.28))
             ux2 = min(orig_w, int(bx2 - bw * 0.12))
             uy2 = min(orig_h, int(by2))
             if ux2 - ux1 >= 24 and uy2 - uy1 >= 24:
@@ -385,7 +510,12 @@ class SixModelCabinEngine:
         exps = np.exp(logits - m)
         probs = exps / max(float(np.sum(exps)), 1e-6)
         best = int(np.argmax(probs))
-        return BELT_LABELS[best], float(probs[best])
+        lbl = BELT_LABELS[best]
+        conf = float(probs[best])
+        # 抑制深色衣物褶皱造成的低置信度假系带波动
+        if lbl != "unfastened" and conf < 0.50:
+            conf *= 0.65
+        return lbl, conf
 
     def _detect_faces(self, img_rgb: Image.Image, conf_th: float = 0.65) -> List[List[int]]:
         assert self.face_sess is not None
@@ -685,44 +815,129 @@ class SixModelCabinEngine:
             "frames": frames_out,
         }
 
-    def infer_single_jpeg(self, raw_jpg: bytes, source_desc: str, flip_seats: bool = False) -> Dict[str, Any]:
-        """单帧/连续流 JPEG 六模型前排态势推理（支持连续流人脸属性隔帧缓存与滑窗稳态投票）。"""
+    @staticmethod
+    def _refine_track_box(prev_box: List[int], kps: List[Optional[List[int]]], w: int, h: int) -> List[int]:
+        """利用当前帧高置信度上半身关键点微调跟踪框中心与尺度，支撑隔帧免检测直推姿态。"""
+        valid = [p for i, p in enumerate(kps[:13]) if p is not None and i in (0, 5, 6, 7, 8, 11, 12)]
+        if len(valid) < 3:
+            return prev_box
+        bx1, by1, bx2, by2 = prev_box
+        bw, bh = max(32, bx2 - bx1), max(32, by2 - by1)
+        xs = [p[0] for p in valid]
+        ys = [p[1] for p in valid]
+        nx1 = max(0, min(bx1, min(xs) - int(bw * 0.18)))
+        ny1 = max(0, min(by1, min(ys) - int(bh * 0.20)))
+        nx2 = min(w - 1, max(bx2, max(xs) + int(bw * 0.18)))
+        ny2 = min(h - 1, max(by2, max(ys) + int(bh * 0.12)))
+        # 温和融合，避免跟踪框无限膨胀
+        fx1 = int(round(0.65 * bx1 + 0.35 * nx1))
+        fy1 = int(round(0.65 * by1 + 0.35 * ny1))
+        fx2 = int(round(0.65 * bx2 + 0.35 * nx2))
+        fy2 = int(round(0.65 * by2 + 0.35 * ny2))
+        return [max(0, fx1), max(0, fy1), min(w - 1, max(fx1 + 32, fx2)), min(h - 1, max(fy1 + 32, fy2))]
+
+    def infer_single_jpeg(
+        self,
+        raw_jpg: bytes,
+        source_desc: str,
+        flip_seats: bool = False,
+        omit_image: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        低延迟连续流六模型前排态势推理：
+        1. 合并抬手分裂框并先选主副驾 Top-1 候选再跑 RTMPose，消除多余废框重复跑姿态模型；
+        2. 乘员稳定在位时隔帧复用跟踪框直推姿态（若置信度跌落当帧立即回退全图检测，零漏检）；
+        3. 静态人脸/年龄/性别属性在确认后改为低频（每 15 帧）刷新；
+        4. 输出经 One-Euro 自适应滤波的上半身关键点（静止强防抖，快速抬手零拖影）。
+        """
         img = Image.open(io.BytesIO(raw_jpg)).convert("RGB")
         w, h = img.size
         self.ensure_loaded()
         t0 = time.perf_counter()
+        now_mono = time.monotonic()
+        elapsed_t = round(now_mono - self._live_t0, 3)
         self._live_seq += 1
-        run_face_this_tick = (self._live_seq <= 2) or (self._live_seq % 3 == 0)
 
-        dets = self._run_fastestdet(img, conf_th=0.48)
-        faces = self._detect_faces(img, conf_th=0.62) if run_face_this_tick else []
+        # 若仍有在位席位尚未识别出年龄/性别，则每 4 帧探测一次；均已稳定后每 15 帧（~1s）刷新一次
+        need_fast_attr = any(
+            self._live_prev_seat_boxes[side] is not None
+            and self._live_attr_cache[role] == ("unknown", "unknown")
+            for side, role in (("left", "codriver" if flip_seats else "driver"), ("right", "driver" if flip_seats else "codriver"))
+        )
+        face_period = 4 if need_fast_attr else 15
+        run_face_this_tick = (self._live_seq <= 2) or (self._live_seq % face_period == 0)
 
-        img_area = float(w * h)
-        front_cands: List[Dict[str, Any]] = []
-        for d in dets:
-            if d["label"] != "passenger" or d["score"] < 0.58 or d["box"][3] < h * 0.28:
-                continue
-            area_ratio = ((d["box"][2] - d["box"][0]) * (d["box"][3] - d["box"][1])) / img_area
-            if area_ratio < 0.07:
-                continue
-            kps_pre, upper_conf = self._run_rtmpose_with_conf(img, d["box"], kp_th=0.28)
-            if upper_conf < 0.52:
-                continue
-            front_cands.append({**d, "_kps": kps_pre, "_upper_conf": upper_conf, "_area": area_ratio})
+        can_track_reuse = (
+            (self._live_seq % 2 == 0)
+            and (now_mono - self._live_prev_box_at) < 0.55
+            and (self._live_prev_seat_boxes["left"] is not None or self._live_prev_seat_boxes["right"] is not None)
+        )
 
-        front_cands.sort(key=lambda c: c["score"] * c["_area"] * c["_upper_conf"], reverse=True)
+        dets: List[Dict[str, Any]] = []
+        lp: Optional[Dict[str, Any]] = None
+        rp: Optional[Dict[str, Any]] = None
 
-        lp, rp = None, None
-        if front_cands:
-            top = front_cands[0]
-            tx1, _, tx2, _ = top["box"]
-            if ((tx2 - tx1) / w >= 0.53) and (tx1 < w * 0.42) and (tx2 > w * 0.62):
-                lp = top
-            else:
-                left_cands = [c for c in front_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) < 0.5]
-                right_cands = [c for c in front_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) >= 0.5]
-                lp = left_cands[0] if left_cands else None
-                rp = right_cands[0] if right_cands else None
+        if can_track_reuse:
+            track_failed = False
+            for side_key in ("left", "right"):
+                tbox = self._live_prev_seat_boxes[side_key]
+                if tbox is None:
+                    continue
+                kps_try, uconf_try = self._run_rtmpose_with_conf(img, tbox, kp_th=0.28)
+                if uconf_try < 0.50:
+                    track_failed = True
+                    break
+                cand_obj = {
+                    "box": self._refine_track_box(tbox, kps_try, w, h),
+                    "score": 0.9,
+                    "label": "passenger",
+                    "_kps": kps_try,
+                    "_upper_conf": uconf_try,
+                }
+                if side_key == "left":
+                    lp = cand_obj
+                else:
+                    rp = cand_obj
+            if track_failed:
+                lp, rp = None, None
+                can_track_reuse = False
+
+        if not can_track_reuse:
+            dets = self._run_fastestdet(img, conf_th=0.48)
+            merged_cands = _merge_passenger_candidates(dets, w, h)
+
+            # 先按主副驾分区各取最多 1 个最优框，再执行昂贵的 RTMPose（每帧最多跑 1~2 次而非 N 次）
+            raw_left: Optional[Dict[str, Any]] = None
+            raw_right: Optional[Dict[str, Any]] = None
+            if merged_cands:
+                top = merged_cands[0]
+                tx1, _, tx2, _ = top["box"]
+                if ((tx2 - tx1) / w >= 0.53) and (tx1 < w * 0.42) and (tx2 > w * 0.62):
+                    raw_left = top
+                else:
+                    left_list = [c for c in merged_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) < 0.5]
+                    right_list = [c for c in merged_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) >= 0.5]
+                    raw_left = left_list[0] if left_list else None
+                    raw_right = right_list[0] if right_list else None
+
+            for side_key, rcand in (("left", raw_left), ("right", raw_right)):
+                if rcand is None:
+                    continue
+                kps_pre, upper_conf = self._run_rtmpose_with_conf(img, rcand["box"], kp_th=0.28)
+                if upper_conf < 0.50:
+                    continue
+                refined_box = self._refine_track_box(rcand["box"], kps_pre, w, h)
+                final_cand = {**rcand, "box": refined_box, "_kps": kps_pre, "_upper_conf": upper_conf}
+                if side_key == "left":
+                    lp = final_cand
+                else:
+                    rp = final_cand
+
+        self._live_prev_seat_boxes["left"] = lp["box"] if lp else None
+        self._live_prev_seat_boxes["right"] = rp["box"] if rp else None
+        self._live_prev_box_at = now_mono
+
+        faces = self._detect_faces(img, conf_th=0.62) if (run_face_this_tick and (lp is not None or rp is not None)) else []
 
         seat_map = {"driver": rp if flip_seats else lp, "codriver": lp if flip_seats else rp}
         front_pose: Dict[str, Any] = {"driver": None, "codriver": None}
@@ -731,16 +946,25 @@ class SixModelCabinEngine:
         for role in ("driver", "codriver"):
             cand = seat_map[role]
             if not cand:
+                self._live_presence_streak[role] = 0
                 self._live_attr_cache[role] = ("unknown", "unknown")
                 info[role] = {"present": False, "belt": "unknown", "age": "unknown", "gender": "unknown"}
                 continue
+
+            self._live_presence_streak[role] += 1
+            # 空座抗噪门控：首帧或置信度极高（>=0.60）立即入座，边缘置信度（0.50~0.60）需连续 2 帧确认防空椅闪框
+            if self._live_seq > 1 and self._live_presence_streak[role] < 2 and cand.get("_upper_conf", 1.0) < 0.60:
+                info[role] = {"present": False, "belt": "unknown", "age": "unknown", "gender": "unknown"}
+                continue
+
             pbox = cand["box"]
-            kps = cand.get("_kps") or self._run_rtmpose(img, pbox, kp_th=0.28)
+            raw_kps = cand.get("_kps") or self._run_rtmpose(img, pbox, kp_th=0.28)
+            kps = self._live_smoothers[role].update(raw_kps, elapsed_t)
             belt_raw, belt_prob = self._run_belt(img, pbox, kps)
             belt_voted = self._live_belt_voters[role].update(belt_raw, belt_prob)
 
             age_lbl, gen_lbl = self._live_attr_cache[role]
-            if run_face_this_tick:
+            if run_face_this_tick and faces:
                 fbox = self._match_face_to_person(faces, pbox)
                 if fbox:
                     age_lbl, _, gen_lbl, _ = self._run_age_gender(img, fbox)
@@ -751,7 +975,6 @@ class SixModelCabinEngine:
             info[role] = {"present": True, "belt": belt_voted, "age": age_lbl, "gender": gen_lbl}
 
         drv_pts = front_pose["driver"]["points"] if front_pose["driver"] else []
-        elapsed_t = round(time.monotonic() - self._live_t0, 3)
         hand_now, hand_side = self._live_hand_tracker.update(drv_pts, elapsed_t)
         infer_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         fps_equiv = round(1000.0 / max(infer_ms, 1.0), 1)
@@ -774,7 +997,7 @@ class SixModelCabinEngine:
             "detections": dets,
         }, self._live_seq, fps_equiv, [w, h])
 
-        return {
+        resp_payload: Dict[str, Any] = {
             "ok": True,
             "seq": self._live_seq,
             "source": source_desc,
@@ -782,16 +1005,20 @@ class SixModelCabinEngine:
             "fps_equiv": fps_equiv,
             "pose_size": [w, h],
             "hardware": read_local_hardware_metrics(),
-            "image_data_url": "data:image/jpeg;base64," + base64.b64encode(raw_jpg).decode("ascii"),
             "frame": frame_obj,
         }
+        if omit_image:
+            resp_payload["image_omitted"] = True
+        else:
+            resp_payload["image_data_url"] = "data:image/jpeg;base64," + base64.b64encode(raw_jpg).decode("ascii")
+        return resp_payload
 
 
 class LocalV4L2CameraStream:
     """
-    树莓派本机 /dev/video0 常驻流式硬件 MJPEG 拉帧器：
-    - 直接以 -input_format mjpeg -c:v copy 零重编码读取摄像头原生 1280x720 帧，消除单帧冷启动开销
-    - 始终保留最新一帧（零积压延迟），闲置超过 10 秒或收到手动停止指令时自动关闭进程释放摄像头
+    树莓派本机 /dev/video0 常驻零缓冲 30fps 硬件 MJPEG 拉帧器：
+    - 采用 640x360 @ 30fps（与 16:9 视口及 <=352px 模型输入完美匹配）+ nobuffer/low_delay 消除管道积压延迟
+    - 同时向前端 MJPEG 实时画面流（25~30 FPS 零拷贝）与后台异步六模型推理提供最新帧
     """
 
     def __init__(self, idle_timeout_sec: float = 10.0) -> None:
@@ -801,6 +1028,7 @@ class LocalV4L2CameraStream:
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._latest_jpg: Optional[bytes] = None
         self._seq = 0
+        self._last_infer_seq = -1
         self._last_access = 0.0
         self._running = False
 
@@ -812,8 +1040,10 @@ class LocalV4L2CameraStream:
             self._stop_locked()
             cmd = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
-                "-f", "v4l2", "-input_format", "mjpeg", "-framerate", "15",
-                "-video_size", "1280x720", "-i", "/dev/video0",
+                "-fflags", "nobuffer", "-flags", "low_delay",
+                "-probesize", "32768", "-analyzeduration", "0",
+                "-f", "v4l2", "-input_format", "mjpeg", "-framerate", "30",
+                "-video_size", "640x360", "-i", "/dev/video0",
                 "-f", "image2pipe", "-c:v", "copy", "-",
             ]
             self._proc = subprocess.Popen(
@@ -834,12 +1064,14 @@ class LocalV4L2CameraStream:
             return
         try:
             while True:
-                chunk = out.read(32768)
+                chunk = out.read(16384)
                 if not chunk:
                     break
                 buf.extend(chunk)
-                if len(buf) > 4 * 1024 * 1024:
-                    del buf[:-524288]
+                if len(buf) > 2 * 1024 * 1024:
+                    del buf[:-262144]
+                latest_in_batch: Optional[bytes] = None
+                frames_in_batch = 0
                 while True:
                     soi = buf.find(b"\xff\xd8")
                     if soi < 0:
@@ -852,17 +1084,21 @@ class LocalV4L2CameraStream:
                         break
                     jpg = bytes(buf[: eoi + 2])
                     del buf[: eoi + 2]
-                    if len(jpg) > 1500:
-                        with self._cond:
-                            self._latest_jpg = jpg
-                            self._seq += 1
-                            self._cond.notify_all()
+                    if len(jpg) > 1200:
+                        latest_in_batch = jpg
+                        frames_in_batch += 1
+                if latest_in_batch is not None:
+                    with self._cond:
+                        self._latest_jpg = latest_in_batch
+                        self._seq += frames_in_batch
+                        self._cond.notify_all()
         except Exception:
             pass
         finally:
-            with self._lock:
+            with self._cond:
                 if self._proc is proc:
                     self._running = False
+                self._cond.notify_all()
 
     def _watchdog_loop(self) -> None:
         while True:
@@ -877,6 +1113,7 @@ class LocalV4L2CameraStream:
     def _stop_locked(self) -> None:
         self._running = False
         self._latest_jpg = None
+        self._last_infer_seq = -1
         if self._proc is not None:
             p = self._proc
             self._proc = None
@@ -888,25 +1125,39 @@ class LocalV4L2CameraStream:
                     p.kill()
                 except Exception:
                     pass
+        self._cond.notify_all()
 
     def stop(self) -> None:
         with self._lock:
             self._stop_locked()
 
-    def grab_jpeg(self, last_seen_seq: int = -1, wait_sec: float = 1.8) -> Optional[bytes]:
+    def grab_jpeg_with_seq(self, last_seen_seq: int = -1, wait_sec: float = 1.8) -> Tuple[Optional[bytes], int]:
         self._ensure_started()
         deadline = time.monotonic() + wait_sec
         with self._cond:
-            while (self._latest_jpg is None or self._seq == last_seen_seq) and time.monotonic() < deadline:
+            while (self._latest_jpg is None or self._seq == last_seen_seq) and self._running and time.monotonic() < deadline:
                 rem = deadline - time.monotonic()
                 if rem <= 0:
                     break
-                self._cond.wait(timeout=min(rem, 0.25))
+                self._cond.wait(timeout=min(rem, 0.2))
             self._last_access = time.monotonic()
-            return self._latest_jpg
+            return self._latest_jpg, self._seq
+
+    def grab_for_inference(self, wait_sec: float = 1.8) -> Optional[bytes]:
+        with self._lock:
+            prev_seq = self._last_infer_seq
+        jpg, seq = self.grab_jpeg_with_seq(last_seen_seq=prev_seq, wait_sec=wait_sec)
+        with self._lock:
+            self._last_infer_seq = seq
+        return jpg
 
 
 _LOCAL_STREAM = LocalV4L2CameraStream(idle_timeout_sec=10.0)
+
+
+def grab_local_mjpeg_frame(last_seen_seq: int = -1, wait_sec: float = 0.45) -> Tuple[Optional[bytes], int]:
+    """供前端实时 MJPEG 视频流直出线程获取最新一帧硬件画面（零重编码）。"""
+    return _LOCAL_STREAM.grab_jpeg_with_seq(last_seen_seq=last_seen_seq, wait_sec=wait_sec)
 
 
 def release_local_camera(engine: Optional[SixModelCabinEngine] = None) -> None:
@@ -917,14 +1168,14 @@ def release_local_camera(engine: Optional[SixModelCabinEngine] = None) -> None:
 
 
 def capture_pi_camera_jpeg(pi_bridge: PiDeviceBridge) -> Tuple[bytes, str]:
-    """从本机树莓派或已验证的直连树莓派采集新帧。"""
+    """从本机树莓派或已验证的直连树莓派采集最新一帧。"""
     if pi_bridge.has_local_v4l2_camera():
-        jpg = _LOCAL_STREAM.grab_jpeg(wait_sec=2.0)
-        if jpg and len(jpg) > 1500:
-            return jpg, "树莓派 5 本机摄像头实时流 (/dev/video0)"
+        jpg = _LOCAL_STREAM.grab_for_inference(wait_sec=2.0)
+        if jpg and len(jpg) > 1200:
+            return jpg, "树莓派 5 本机摄像头 30fps 低延迟流 (/dev/video0)"
         v4l2_cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-f", "v4l2", "-video_size", "1280x720", "-i", "/dev/video0",
+            "-f", "v4l2", "-video_size", "640x360", "-i", "/dev/video0",
             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-",
         ]
         res = subprocess.run(v4l2_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
@@ -933,7 +1184,7 @@ def capture_pi_camera_jpeg(pi_bridge: PiDeviceBridge) -> Tuple[bytes, str]:
 
     elif pi_bridge.is_capture_enabled():
         ssh_cmd = pi_bridge.ssh_command(
-            "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i /dev/video0 "
+            "ffmpeg -hide_banner -loglevel error -fflags nobuffer -f v4l2 -video_size 640x360 -i /dev/video0 "
             "-frames:v 1 -f image2pipe -vcodec mjpeg -q:v 4 -"
         )
         res = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)

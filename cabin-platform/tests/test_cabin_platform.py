@@ -188,6 +188,37 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             self.assertFalse(self.ctx.is_capture_enabled())
             self.assertFalse(self.ctx.get_device_status()["capture_enabled"])
 
+    def test_mjpeg_stream_lease_guard_split_box_merger_and_smoother(self) -> None:
+        """测试 MJPEG 流租约互斥、抬手分裂小框合并防假人以及上半身 One-Euro 滤波（自动屏蔽下半身噪点）。"""
+        from engine.local_infer import SeatKeypointSmoother, _merge_passenger_candidates
+
+        dets = [
+            {"label": "passenger", "score": 0.86, "box": [60, 80, 310, 355]},
+            # 模拟主驾抬手扶头时在主框上方偏内分裂出的手臂+头局部小框
+            {"label": "passenger", "score": 0.61, "box": [120, 42, 275, 195]},
+            # 另一侧独立副驾框不应被合并
+            {"label": "passenger", "score": 0.82, "box": [360, 85, 590, 350]},
+        ]
+        merged = _merge_passenger_candidates(dets, 640, 360)
+        self.assertEqual(len(merged), 2)
+        left_box = next(c["box"] for c in merged if c["box"][0] < 320)
+        self.assertEqual(left_box[1], 42)
+
+        smoother = SeatKeypointSmoother()
+        raw_pts = [[100 + i, 120 + i] for i in range(17)]
+        filtered = smoother.update(raw_pts, 0.1)
+        self.assertEqual(len(filtered), 17)
+        self.assertIsNotNone(filtered[9])
+        self.assertIsNone(filtered[13])
+        self.assertIsNone(filtered[16])
+
+        # 验证 client-A 持有租约期间，client-B 请求 /api/device/stream.mjpg 立即返回 409
+        with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
+            self.assertTrue(self.ctx.can_open_live_stream("client-A"))
+            st_b, body_b = self._get_json("/api/device/stream.mjpg?client_id=client-B")
+            self.assertEqual(st_b, 409)
+            self.assertTrue(body_b.get("busy"))
+
     def test_capture_disabled_without_local_pi(self) -> None:
         """未接入本地树莓派时 clips/status 均返回 capture_enabled=false 且抓拍/释放接口返回 403。"""
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=False):

@@ -168,6 +168,7 @@ class PiDeviceBridge:
             return {
                 "online": True,
                 "capture_enabled": True,
+                "mjpeg_stream": bool(os.name != "nt" and os.path.exists("/dev/video0")),
                 "mode": "local_v4l2",
                 "terminal_mode": self.terminal_mode,
                 "mode_label": "树莓派 5 本机摄像头就绪",
