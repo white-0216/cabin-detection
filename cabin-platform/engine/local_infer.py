@@ -29,12 +29,14 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image
-import onnxruntime as ort
+try:
+    import onnxruntime as ort
+    ort.set_default_logger_severity(3)
+except ImportError:
+    ort = None  # type: ignore[assignment]
 
 from .contract import extract_events_and_intervals, normalize_frame
 from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics
-
-ort.set_default_logger_severity(3)
 
 IMAGENET_MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
 IMAGENET_STD = np.array([58.395, 57.12, 57.375], dtype=np.float32)
@@ -236,6 +238,8 @@ class SixModelCabinEngine:
     def ensure_loaded(self) -> None:
         if self._loaded:
             return
+        if ort is None:
+            raise RuntimeError("当前环境未安装 onnxruntime，请先执行: pip install onnxruntime")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1

@@ -502,13 +502,22 @@ class AppContext:
         pi_ssh_key: Optional[str],
         local_open: bool = False,
         car_screen: bool = False,
+        data_dir: Optional[Path] = None,
     ) -> None:
+        base_data = Path(data_dir).resolve() if data_dir is not None else DATA_DIR
+        self.data_dir = base_data
+        self.uploads_dir = base_data / "uploads"
+        self.eval_dir = base_data / "eval"
+        self.jobs_dir = base_data / "jobs"
+        for _d in (self.uploads_dir, self.eval_dir, self.jobs_dir):
+            _d.mkdir(parents=True, exist_ok=True)
+
         self.showcase_dir = resolve_showcase_dir()
         self.models_dir = resolve_models_dir()
-        seed_default_ground_truths(EVAL_DIR)
-        self.repo = ShowcaseRepository(self.showcase_dir, UPLOADS_DIR)
+        seed_default_ground_truths(self.eval_dir)
+        self.repo = ShowcaseRepository(self.showcase_dir, self.uploads_dir)
         self.engine = SixModelCabinEngine(self.models_dir)
-        self.evaluator = MetricsEvaluator(EVAL_DIR)
+        self.evaluator = MetricsEvaluator(self.eval_dir)
         self.allowed_host = allowed_host.strip()
         self.car_screen = bool(car_screen and not self.allowed_host)
         # 仅当本机/树莓派车载屏显式传入 --local-open 或 --car-screen 且未绑定公网域名时开启免密直开
@@ -522,8 +531,8 @@ class AppContext:
             terminal_mode="car_screen" if self.car_screen else "web_full",
             pi_ssh_key=pi_ssh_key,
         )
-        self.team_hub = TeamProgressHub(DATA_DIR, ROOT_DIR)
-        self.job_queue = InferenceJobQueue(self.engine, UPLOADS_DIR, self.repo)
+        self.team_hub = TeamProgressHub(self.data_dir, ROOT_DIR)
+        self.job_queue = InferenceJobQueue(self.engine, self.uploads_dir, self.repo)
         self.device_token = device_token.strip() or secrets.token_urlsafe(24)
         self._live_lock = threading.Lock()
         self._live_meta_lock = threading.Lock()
@@ -1004,7 +1013,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 sample_fps = 10.0
 
             clip_id = f"up_{time.strftime('%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
-            dest_mp4 = UPLOADS_DIR / f"{clip_id}.mp4"
+            dest_mp4 = CTX.uploads_dir / f"{clip_id}.mp4"
             remaining = length
             upload_error = False
             try:
