@@ -234,6 +234,9 @@ class SeatKeypointSmoother:
     """单席位上半身关键点（0..12）一欧元平滑器，自动屏蔽遮挡严重的下半身膝踝噪点（13..16）。"""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self._fx = [_OneEuroScalar() for _ in range(13)]
         self._fy = [_OneEuroScalar() for _ in range(13)]
 
@@ -252,14 +255,14 @@ class SeatKeypointSmoother:
 
 def _merge_passenger_candidates(dets: List[Dict[str, Any]], w: int, h: int) -> List[Dict[str, Any]]:
     """
-    前排乘员框筛选与“抬手分裂框”内含合并抑制：
-    当驾驶员抬手扶头时，检测器易将手臂+头部局部额外检出为小号 passenger 框；
-    若小框被同侧主框高比例包含或水平强重叠，则将其外扩合并进主框，既消除假副驾误报，又保证姿态裁剪包含抬起的手腕。
+    前排乘员框筛选与跨中线分裂框合并抑制：
+    桌面近景或驾驶员抬手跨过中线时，检测器易在同一人身上检出左右两个局部框；
+    去除同半区硬切限制，凡具备显著包含率、面积交并比或水平+垂直共叠的候选框均合并为同一人体框。
     """
     img_area = float(max(1, w * h))
     raw: List[Dict[str, Any]] = []
     for d in dets:
-        if d.get("label") != "passenger" or d.get("score", 0.0) < 0.48:
+        if d.get("label") != "passenger" or d.get("score", 0.0) < 0.52:
             continue
         x1, y1, x2, y2 = d["box"]
         if y2 < h * 0.26:
@@ -275,20 +278,23 @@ def _merge_passenger_candidates(dets: List[Dict[str, Any]], w: int, h: int) -> L
     for cand in raw:
         cx1, cy1, cx2, cy2 = cand["box"]
         cw = max(1.0, float(cx2 - cx1))
+        ch = max(1.0, float(cy2 - cy1))
         absorbed = False
         for m in merged:
             mx1, my1, mx2, my2 = m["box"]
             mw = max(1.0, float(mx2 - mx1))
+            mh = max(1.0, float(my2 - my1))
             ix1, iy1 = max(cx1, mx1), max(cy1, my1)
             ix2, iy2 = min(cx2, mx2), min(cy2, my2)
             iw = max(0.0, float(ix2 - ix1))
             ih = max(0.0, float(iy2 - iy1))
             inter = iw * ih
             contain = inter / min(cand["_px_area"], m["_px_area"])
+            iou = inter / max(cand["_px_area"] + m["_px_area"] - inter, 1.0)
             x_overlap = iw / min(cw, mw)
-            same_half = (((cx1 + cx2) * 0.5 < w * 0.52) == ((mx1 + mx2) * 0.5 < w * 0.52))
-            if contain >= 0.48 or (same_half and x_overlap >= 0.66 and ih > 0):
-                # 合并外扩边界，确保抬起的手肘与手腕完整纳入主乘员框
+            y_overlap = ih / min(ch, mh)
+            if contain >= 0.42 or iou >= 0.28 or (x_overlap >= 0.52 and y_overlap >= 0.45):
+                # 合并外扩边界，消除跨中线同人双框并确保抬起的手肘与手腕完整纳入主框
                 nx1, ny1 = min(mx1, cx1), min(my1, cy1)
                 nx2, ny2 = max(mx2, cx2), max(my2, cy2)
                 m["box"] = [nx1, ny1, nx2, ny2]
@@ -299,6 +305,128 @@ def _merge_passenger_candidates(dets: List[Dict[str, Any]], w: int, h: int) -> L
         if not absorbed:
             merged.append(cand)
     return merged
+
+
+def _extract_valid_torso_geometry(
+    kps: List[Optional[List[int]]],
+    upper_conf: float,
+    w: int,
+    h: int,
+) -> Optional[Dict[str, Any]]:
+    """
+    真实人体上半身解剖几何门控（过滤椅背、双肩包肩带、空座头枕等伪乘员框）：
+    1. 置信度下限 upper_conf >= 0.55；
+    2. 至少检出有效头面部点（0..4）与肩部锚点（5, 6），且头部中心必须位于双肩连线上方；
+    3. 双肩展开宽度合理且非近似垂直叠合（兼容抬手遮挡单肩的高置信度帧）。
+    """
+    if upper_conf < 0.55 or len(kps) < 7:
+        return None
+    head_pts = [kps[i] for i in range(5) if kps[i] is not None]
+    if not head_pts:
+        return None
+    hx = sum(float(p[0]) for p in head_pts) / len(head_pts)
+    hy = sum(float(p[1]) for p in head_pts) / len(head_pts)
+    ls, rs = kps[5], kps[6]
+
+    if ls is not None and rs is not None:
+        sh_span = math.hypot(float(ls[0] - rs[0]), float(ls[1] - rs[1]))
+        if sh_span < max(22.0, w * 0.055):
+            return None
+        sy = 0.5 * (float(ls[1]) + float(rs[1]))
+        sx = 0.5 * (float(ls[0]) + float(rs[0]))
+        # 头部必须在双肩连线上方，且双肩不可竖直坍缩成书包带
+        if (sy - hy) < max(5.0, sh_span * 0.09):
+            return None
+        if abs(float(ls[1] - rs[1])) > sh_span * 0.78:
+            return None
+        s_min_x, s_max_x = min(float(ls[0]), float(rs[0])), max(float(ls[0]), float(rs[0]))
+        if hx < (s_min_x - 0.60 * sh_span) or hx > (s_max_x + 0.60 * sh_span):
+            return None
+        return {
+            "torso_cx": 0.70 * sx + 0.30 * hx,
+            "sh_center": (sx, sy),
+            "head_center": (hx, hy),
+            "sh_span": sh_span,
+        }
+
+    # 兼容大幅抬手临时遮挡单侧肩膀的真实乘员帧（要求更高置信度与多面部点）
+    only_sh = ls if ls is not None else rs
+    if only_sh is not None and upper_conf >= 0.62 and len(head_pts) >= 2:
+        if (float(only_sh[1]) - hy) >= max(6.0, h * 0.035):
+            est_span = max(w * 0.14, abs(float(only_sh[0]) - hx) * 2.0)
+            cx = 0.65 * hx + 0.35 * float(only_sh[0])
+            return {
+                "torso_cx": cx,
+                "sh_center": (cx, float(only_sh[1])),
+                "head_center": (hx, hy),
+                "sh_span": est_span,
+            }
+    return None
+
+
+def _are_same_person_poses(cand_a: Dict[str, Any], cand_b: Dict[str, Any], w: int) -> bool:
+    """
+    主副驾骨骼同人克隆去重（Keypoint NMS）：
+    当同一人跨中线产生两个局部框并经 RTMPose 1.5x 外扩裁剪解码出重合骨骼时，
+    比较两套骨骼的双肩中心距、头部中心距及关键点框内包含率，判定是否为同一名乘员。
+    （实测双人并排真值最小肩心间距 >= 1.84 * 肩宽，同人克隆 <= 0.35 * 肩宽）
+    """
+    ga = cand_a.get("_geom")
+    gb = cand_b.get("_geom")
+    if not ga or not gb:
+        return False
+    ref_span = max(float(ga["sh_span"]), float(gb["sh_span"]), w * 0.08, 1.0)
+    sh_dist = math.hypot(ga["sh_center"][0] - gb["sh_center"][0], ga["sh_center"][1] - gb["sh_center"][1])
+    if sh_dist <= 0.82 * ref_span:
+        return True
+    hd_dist = math.hypot(ga["head_center"][0] - gb["head_center"][0], ga["head_center"][1] - gb["head_center"][1])
+    if hd_dist <= 0.72 * ref_span:
+        return True
+    if abs(ga["sh_center"][0] - gb["sh_center"][0]) <= 0.68 * ref_span:
+        return True
+
+    # 检查低置信度候选的头肩关键点是否大比例落在高置信度候选框内
+    hi, lo = (cand_a, cand_b) if cand_a.get("_upper_conf", 0.0) >= cand_b.get("_upper_conf", 0.0) else (cand_b, cand_a)
+    hx1, hy1, hx2, hy2 = hi["box"]
+    lo_kps = [lo["_kps"][i] for i in range(7) if i < len(lo.get("_kps", [])) and lo["_kps"][i] is not None]
+    if lo_kps:
+        inside = sum(1 for p in lo_kps if hx1 <= p[0] <= hx2 and hy1 <= p[1] <= hy2)
+        if inside / len(lo_kps) >= 0.60:
+            return True
+    return False
+
+
+def _assign_deduped_front_seats(
+    valid_cands: List[Dict[str, Any]],
+    w: int,
+    prev_seat_boxes: Optional[Dict[str, Optional[List[int]]]] = None,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """将通过解剖几何校验的前排候选去重后分配至左右席位（单人跨中线带 ±3.5% 滞回防跳席）。"""
+    if not valid_cands:
+        return None, None
+    ordered = sorted(valid_cands, key=lambda c: float(c.get("_upper_conf", 0.0)), reverse=True)
+    unique: List[Dict[str, Any]] = []
+    for c in ordered:
+        if any(_are_same_person_poses(u, c, w) for u in unique):
+            continue
+        unique.append(c)
+        if len(unique) == 2:
+            break
+
+    if len(unique) == 1:
+        sole = unique[0]
+        tcx = float(sole["_geom"]["torso_cx"])
+        if prev_seat_boxes:
+            had_l = prev_seat_boxes.get("left") is not None
+            had_r = prev_seat_boxes.get("right") is not None
+            if had_l and not had_r and tcx <= w * 0.535:
+                return sole, None
+            if had_r and not had_l and tcx >= w * 0.465:
+                return None, sole
+        return (sole, None) if tcx < w * 0.50 else (None, sole)
+
+    left_c, right_c = sorted(unique[:2], key=lambda c: float(c["_geom"]["torso_cx"]))
+    return left_c, right_c
 
 
 class SixModelCabinEngine:
@@ -677,31 +805,18 @@ class SixModelCabinEngine:
                 for c in raw_candidates:
                     if max_outer_area > 0.0 and (0.33 <= c["cx_norm"] <= 0.62) and c["bw_norm"] < 0.32 and c["area_ratio"] < max_outer_area * 0.82:
                         continue
-                    # 姿态置信度空座门控：空皮质座椅靠背上半身 SimCC 峰值均值 <= 0.46，真人在位稳定 >= 0.68
+                    # 姿态置信度与真实人体解剖几何双重门控：过滤空座椅、椅背与局部误检
                     kps_pre, upper_conf = self._run_rtmpose_with_conf(img, c["box"], kp_th=0.28)
-                    if upper_conf < 0.58:
+                    geom = _extract_valid_torso_geometry(kps_pre, upper_conf, proc_w, proc_h)
+                    if upper_conf < 0.58 or geom is None:
                         continue
                     c["_kps"] = kps_pre
                     c["_upper_conf"] = upper_conf
+                    c["_geom"] = geom
                     front_passengers.append(c)
 
                 front_passengers.sort(key=lambda c: c["score"] * c["area_ratio"] * c["_upper_conf"], reverse=True)
-
-                left_primary: Optional[Dict[str, Any]] = None
-                right_primary: Optional[Dict[str, Any]] = None
-
-                if front_passengers:
-                    top = front_passengers[0]
-                    tx1, ty1, tx2, ty2 = top["box"]
-                    is_closeup_single = ((tx2 - tx1) / proc_w >= 0.53) and (tx1 < proc_w * 0.42) and (tx2 > proc_w * 0.62)
-                    if is_closeup_single:
-                        left_primary = top
-                        right_primary = None
-                    else:
-                        left_cands = [c for c in front_passengers if c["cx_norm"] < 0.50]
-                        right_cands = [c for c in front_passengers if c["cx_norm"] >= 0.50]
-                        left_primary = left_cands[0] if left_cands else None
-                        right_primary = right_cands[0] if right_cands else None
+                left_primary, right_primary = _assign_deduped_front_seats(front_passengers, proc_w)
 
                 # 默认前视视角：画面左侧为主驾，右侧为副驾；开启 flip_seats 时对调
                 seat_map = {
@@ -881,59 +996,61 @@ class SixModelCabinEngine:
 
         if can_track_reuse:
             track_failed = False
+            tracked_valid: List[Dict[str, Any]] = []
             for side_key in ("left", "right"):
                 tbox = self._live_prev_seat_boxes[side_key]
                 if tbox is None:
                     continue
                 kps_try, uconf_try = self._run_rtmpose_with_conf(img, tbox, kp_th=0.28)
-                if uconf_try < 0.50:
+                geom_try = _extract_valid_torso_geometry(kps_try, uconf_try, w, h)
+                if geom_try is None:
                     track_failed = True
                     break
-                cand_obj = {
+                tracked_valid.append({
                     "box": self._refine_track_box(tbox, kps_try, w, h),
                     "score": 0.9,
                     "label": "passenger",
                     "_kps": kps_try,
                     "_upper_conf": uconf_try,
-                }
-                if side_key == "left":
-                    lp = cand_obj
-                else:
-                    rp = cand_obj
+                    "_geom": geom_try,
+                })
             if track_failed:
                 lp, rp = None, None
                 can_track_reuse = False
+            else:
+                lp, rp = _assign_deduped_front_seats(tracked_valid, w, self._live_prev_seat_boxes)
 
         if not can_track_reuse:
-            dets = self._run_fastestdet(img, conf_th=0.48)
+            dets = self._run_fastestdet(img, conf_th=0.52)
             merged_cands = _merge_passenger_candidates(dets, w, h)
 
-            # 先按主副驾分区各取最多 1 个最优框，再执行昂贵的 RTMPose（每帧最多跑 1~2 次而非 N 次）
-            raw_left: Optional[Dict[str, Any]] = None
-            raw_right: Optional[Dict[str, Any]] = None
+            # 选取最多 2 个水平间距合理（>= 0.22w）的前排候选执行 RTMPose，既省去同人碎框重复推理，又保留并排双人
+            picked_cands: List[Dict[str, Any]] = []
             if merged_cands:
-                top = merged_cands[0]
-                tx1, _, tx2, _ = top["box"]
-                if ((tx2 - tx1) / w >= 0.53) and (tx1 < w * 0.42) and (tx2 > w * 0.62):
-                    raw_left = top
-                else:
-                    left_list = [c for c in merged_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) < 0.5]
-                    right_list = [c for c in merged_cands if ((c["box"][0] + c["box"][2]) * 0.5 / w) >= 0.5]
-                    raw_left = left_list[0] if left_list else None
-                    raw_right = right_list[0] if right_list else None
+                picked_cands.append(merged_cands[0])
+                c1_cx = (merged_cands[0]["box"][0] + merged_cands[0]["box"][2]) * 0.5
+                for extra in merged_cands[1:]:
+                    ex_cx = (extra["box"][0] + extra["box"][2]) * 0.5
+                    if abs(ex_cx - c1_cx) >= w * 0.22:
+                        picked_cands.append(extra)
+                        break
 
-            for side_key, rcand in (("left", raw_left), ("right", raw_right)):
-                if rcand is None:
-                    continue
+            valid_cands: List[Dict[str, Any]] = []
+            for rcand in picked_cands:
                 kps_pre, upper_conf = self._run_rtmpose_with_conf(img, rcand["box"], kp_th=0.28)
-                if upper_conf < 0.50:
+                geom = _extract_valid_torso_geometry(kps_pre, upper_conf, w, h)
+                if geom is None:
                     continue
                 refined_box = self._refine_track_box(rcand["box"], kps_pre, w, h)
-                final_cand = {**rcand, "box": refined_box, "_kps": kps_pre, "_upper_conf": upper_conf}
-                if side_key == "left":
-                    lp = final_cand
-                else:
-                    rp = final_cand
+                valid_cands.append({
+                    **rcand,
+                    "box": refined_box,
+                    "_kps": kps_pre,
+                    "_upper_conf": upper_conf,
+                    "_geom": geom,
+                })
+
+            lp, rp = _assign_deduped_front_seats(valid_cands, w, self._live_prev_seat_boxes)
 
         self._live_prev_seat_boxes["left"] = lp["box"] if lp else None
         self._live_prev_seat_boxes["right"] = rp["box"] if rp else None
@@ -950,6 +1067,7 @@ class SixModelCabinEngine:
             if not cand:
                 self._live_presence_streak[role] = 0
                 self._live_attr_cache[role] = ("unknown", "unknown")
+                self._live_smoothers[role].reset()
                 info[role] = {"present": False, "belt": "unknown", "age": "unknown", "gender": "unknown"}
                 continue
 
