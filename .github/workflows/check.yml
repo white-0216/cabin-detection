@@ -2,7 +2,7 @@ name: Local development checks
 on:
   pull_request:
   push:
-    branches: [main, 'feat/**', 'fix/**', 'docs/**']
+    branches: [main, 'feat/**', 'fix/**', 'docs/**', 'chore/**']
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install lightweight test dependencies for cabin-platform
+        run: python -m pip install --upgrade pip pillow numpy
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

@@ -1,8 +1,22 @@
+"""
+cabin-platform 统一后端与接口契约回归套件。
+
+测试归并约定（防止冗余）：
+- 平台 Python 回归统一维护于本文件，按模块职责划分为三个 TestCase 类：
+  1. DeviceIdentityAndLeaseTests（树莓派身份识别、SSH 强主机公钥、10s 租约互斥与交接）
+  2. AccessGateAndUploadTests（公网九宫格滑块防扫门禁、未授权静态隔离、视频上传中断回收）
+  3. MetricsAndCopilotContractTests（评价指标真值核算、大模型主动关怀兜底与协作看板契约）
+- 新增回归请直接并入对应测试类，按长期业务语义命名，不按 PR 编号或缺陷批次另起新文件。
+- 所有运行期落盘均通过 TemporaryDirectory 隔离，绝不污染仓库 cabin-platform/data/ 目录。
+"""
+from __future__ import annotations
+
 import http.client
 import json
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -20,11 +34,21 @@ import engine.pi_bridge as pi_bridge_mod  # noqa: E402
 import server  # noqa: E402
 
 
-class CabinPlatformRegressionTests(unittest.TestCase):
+class CabinHttpTestBase(unittest.TestCase):
+    """共享隔离底座：每个测试使用独立临时数据目录与随机回环端口，零外部网络探测。"""
+
     def setUp(self) -> None:
         self._orig_ctx = server.CTX
-        self.ctx = server.AppContext("", "", "", None, local_open=True, car_screen=True)
-        # 确保测试完全离线、不探测真实 192.168.137.42
+        self._tmp_dir = tempfile.TemporaryDirectory(prefix="cabin_test_")
+        self.ctx = server.AppContext(
+            "",
+            "",
+            "",
+            None,
+            local_open=True,
+            car_screen=True,
+            data_dir=Path(self._tmp_dir.name),
+        )
         self.ctx.pi_bridge.enable_lan_probe = False
         server.CTX = self.ctx
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), server.CabinHTTPHandler)
@@ -36,6 +60,7 @@ class CabinPlatformRegressionTests(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
         server.CTX = self._orig_ctx
+        self._tmp_dir.cleanup()
 
     def _post_json(self, path: str, payload: dict) -> tuple[int, dict]:
         req = urllib.request.Request(
@@ -60,9 +85,12 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             with err:
                 return err.code, json.loads(err.read().decode("utf-8"))
 
-    def test_p2_non_pi_linux_and_bare_ssh_port_rejected(self) -> None:
-        """[P2] 普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
-        # 1) 模拟普通 Linux 笔记本：/dev/video0 存在但设备树非 Raspberry Pi
+
+class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
+    """01 边缘设备桥接与实时摄像头采集租约契约回归。"""
+
+    def test_non_pi_linux_and_untrusted_ssh_port_rejected(self) -> None:
+        """普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
         bridge = pi_bridge_mod.PiDeviceBridge(enable_lan_probe=False)
         with patch.object(pi_bridge_mod.os, "name", "posix"), \
              patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=False), \
@@ -70,14 +98,12 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             self.assertFalse(bridge.has_local_v4l2_camera())
             self.assertFalse(bridge.is_capture_enabled())
 
-        # 2) 模拟“存在 /dev/video0 且型号确为 Raspberry Pi”才允许
         with patch.object(pi_bridge_mod.os, "name", "posix"), \
              patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
              patch.object(pi_bridge_mod.Path, "exists", return_value=True):
             self.assertTrue(bridge.has_local_v4l2_camera())
             self.assertTrue(bridge.is_capture_enabled())
 
-        # 3) 模拟局域网固定 IP 开放了某个普通 TCP 22 端口但未持有匹配密钥/未通过树莓派校验
         dummy_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         dummy_srv.bind(("127.0.0.1", 0))
         dummy_srv.listen(2)
@@ -97,6 +123,7 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             dummy_srv.close()
 
     def test_verified_ssh_peer_is_required_for_both_probe_and_fresh_capture(self) -> None:
+        """网线直连探测与实际抓拍必须共用 StrictHostKeyChecking=yes 强主机身份校验。"""
         bridge = pi_bridge_mod.PiDeviceBridge(lan_port=2222, pi_ssh_key=__file__)
         model = "Raspberry Pi 5 Model B\nVIDEO0_OK\n"
         jpeg = b"j" * 1501
@@ -104,8 +131,10 @@ class CabinPlatformRegressionTests(unittest.TestCase):
         with patch.object(bridge, "has_local_v4l2_camera", return_value=False), \
              patch.object(pi_bridge_mod.socket, "create_connection"), \
              patch.object(subprocess, "run") as run:
-            for result in (subprocess.CompletedProcess([], 255, model),
-                           subprocess.CompletedProcess([], 0, "Laptop\nVIDEO0_OK\n")):
+            for result in (
+                subprocess.CompletedProcess([], 255, model),
+                subprocess.CompletedProcess([], 0, "Laptop\nVIDEO0_OK\n"),
+            ):
                 bridge._last_lan_check = 0
                 run.reset_mock()
                 run.return_value = result
@@ -113,6 +142,7 @@ class CabinPlatformRegressionTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     server.capture_pi_camera_jpeg(bridge)
                 run.assert_called_once()
+
             bridge._last_lan_check = 0
             run.side_effect = [
                 subprocess.CompletedProcess([], 0, model),
@@ -130,6 +160,7 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             self.assertEqual(capture[capture.index("-p") + 1], "2222")
 
     def test_expired_lease_resets_all_inference_history_before_handoff(self) -> None:
+        """会话异常离线致租约过期后，新客户端接管时必须清空上一会话的投票与属性缓存。"""
         engine = self.ctx.engine
 
         def infer(*args, **kwargs):
@@ -153,13 +184,33 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             self.assertEqual(self.ctx.capture_pi_live_frame(client_id="b")["seq"], 2)
 
     def test_public_mode_disables_capture_even_on_pi_hardware(self) -> None:
+        """绑定公网域名（allowed_host）时强制关闭主动抓拍能力。"""
         self.ctx.allowed_host = "cabin.example.test"
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
             self.assertFalse(self.ctx.is_capture_enabled())
             self.assertFalse(self.ctx.get_device_status()["capture_enabled"])
 
-    def test_p2_lease_ownership_and_mid_capture_owner_release(self) -> None:
-        """[P2] 验证：1) 租期内两帧空隙 B 无法接管；2) B 暂停不阻塞不重置 A；3) A 在途暂停能释放；4) 同连接 release->capture 无 501。"""
+    def test_capture_disabled_without_local_pi(self) -> None:
+        """未接入本地树莓派时 clips/status 均返回 capture_enabled=false 且抓拍/释放接口返回 403。"""
+        with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=False):
+            st_clips, clips_data = self._get_json("/api/clips")
+            self.assertEqual(st_clips, 200)
+            self.assertFalse(clips_data.get("capture_enabled"))
+
+            st_dev, dev_data = self._get_json("/api/device/status")
+            self.assertEqual(st_dev, 200)
+            self.assertFalse(dev_data.get("capture_enabled"))
+
+            st_cap, cap_data = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "c1"})
+            self.assertEqual(st_cap, 403)
+            self.assertTrue(cap_data.get("capture_disabled"))
+
+            st_rel, rel_data = self._post_json("/api/device/release", {"client_id": "c1"})
+            self.assertEqual(st_rel, 403)
+            self.assertTrue(rel_data.get("capture_disabled"))
+
+    def test_lease_ownership_and_mid_capture_owner_release(self) -> None:
+        """租期内两帧空隙防抢占、非持有方释放不干扰、持有方在途暂停按代次收尾释放及长连接无 501。"""
         release_calls = 0
 
         def fake_infer(raw_jpg: bytes, source_desc: str, flip_seats: bool = False) -> dict:
@@ -197,30 +248,25 @@ class CabinPlatformRegressionTests(unittest.TestCase):
              patch.object(server, "release_local_camera", side_effect=fake_release), \
              patch.object(self.ctx.engine, "infer_single_jpeg", side_effect=fake_infer):
 
-            # 1) A 捕获第 #1、#2 帧
             for expected in (1, 2):
                 st, body = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})
                 self.assertEqual(st, 200)
                 self.assertEqual(body["seq"], expected)
 
-            # 2) 在 A 的两帧空隙（锁空闲但处于 10s 租期内）B 尝试抓拍，必须返回 409，绝不可接管！
             st_takeover, body_takeover = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-B"})
             self.assertEqual(st_takeover, 409)
             self.assertTrue(body_takeover.get("busy"))
 
-            # B 随后尝试释放（带 B 身份及匿名），均不可释放 A 的摄像头
             for rel_payload in ({"client_id": "client-B"}, {}):
                 st_rel, body_rel = self._post_json("/api/device/release", rel_payload)
                 self.assertEqual(st_rel, 200)
                 self.assertFalse(body_rel.get("released"))
             self.assertEqual(release_calls, 0)
 
-            # A 继续获取第 #3 帧（未受 B 干扰或重置）
             st_3, body_3 = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})
             self.assertEqual(st_3, 200)
             self.assertEqual(body_3["seq"], 3)
 
-            # 3) A 发起第 #4 帧并挂起在途；B 此时抓拍+暂停均立刻返回 409 / released=false
             a_f4 = {}
             t_a4 = threading.Thread(
                 target=lambda: a_f4.update({"res": self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "client-A"})})
@@ -238,7 +284,6 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             self.assertFalse(body_brel.get("released"))
             self.assertEqual(release_calls, 0)
 
-            # 4) A 在自己第 #4 帧尚未返回前主动暂停发送 release(client-A) -> 等 #4 完成后必须真正释放（不能误报 superseded！）
             a_rel_res = {}
             t_arel = threading.Thread(
                 target=lambda: a_rel_res.update({"res": self._post_json("/api/device/release", {"client_id": "client-A"})})
@@ -256,7 +301,6 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             self.assertEqual(release_calls, 1)
             self.assertEqual(self.ctx.engine._live_seq, 0)
 
-            # 5) 释放后租期清除，新客户端 B 可以正常从 #0001 重新开始，并在同一 HTTP/1.1 长连接上 release -> capture 无 501
             conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
             try:
                 conn.request("POST", "/api/device/capture", body='{"flip_seats":false,"client_id":"client-B"}', headers={"Content-Type": "application/json"})
@@ -279,28 +323,12 @@ class CabinPlatformRegressionTests(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_p2_capture_disabled_without_local_pi(self) -> None:
-        """[P2-2] 未接入本地树莓派（及云端）时，clips/status 均返回 capture_enabled=false 且 capture/release 返回 403。"""
-        with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=False):
-            st_clips, clips_data = self._get_json("/api/clips")
-            self.assertEqual(st_clips, 200)
-            self.assertFalse(clips_data.get("capture_enabled"))
 
-            st_dev, dev_data = self._get_json("/api/device/status")
-            self.assertEqual(st_dev, 200)
-            self.assertFalse(dev_data.get("capture_enabled"))
+class AccessGateAndUploadTests(CabinHttpTestBase):
+    """公网防扫九宫格滑块门禁与免硬件视频上传收尾回归。"""
 
-            st_cap, cap_data = self._post_json("/api/device/capture", {"flip_seats": False, "client_id": "c1"})
-            self.assertEqual(st_cap, 403)
-            self.assertTrue(cap_data.get("capture_disabled"))
-
-            st_rel, rel_data = self._post_json("/api/device/release", {"client_id": "c1"})
-            self.assertEqual(st_rel, 403)
-            self.assertTrue(rel_data.get("capture_disabled"))
-
-    def test_p3_aborted_video_upload_cleans_up_and_skips_queue(self) -> None:
-        """[P3] /api/upload 上传中途断开（未达到 Content-Length），不得入队且清理残缺文件。"""
-        before_files = set(server.UPLOADS_DIR.glob("*.mp4"))
+    def test_aborted_video_upload_cleans_partial_file_and_skips_queue(self) -> None:
+        """上传中途断开（未达 Content-Length）时不得进入推理队列，且立即清理临时残缺文件。"""
         submitted_calls = []
 
         def record_submit(*args, **kwargs):
@@ -330,11 +358,10 @@ class CabinPlatformRegressionTests(unittest.TestCase):
 
         self.assertIn(b"400", raw_resp.splitlines()[0])
         self.assertEqual(submitted_calls, [])
-        after_files = set(server.UPLOADS_DIR.glob("*.mp4"))
-        self.assertEqual(after_files, before_files)
+        self.assertEqual(list(self.ctx.uploads_dir.glob("*.mp4")), [])
 
     def test_public_sliding_puzzle_gate_and_static_whitelist(self) -> None:
-        """公网防扫九宫格滑块门禁：不泄露目标坐标与原始底图、未对齐换新缺口且 5 次熔断、对齐后会话旋转进入口令登录。"""
+        """九宫格滑块门禁不泄露目标坐标与原始底图，未对齐自动刷新缺口，对齐后旋转会话进入登录。"""
         ch = server.CabinAccessGate._generate_slider_challenge()
         self.assertIn("target_left", ch)
         self.assertNotIn("target_left", ch["public"])
@@ -343,9 +370,9 @@ class CabinPlatformRegressionTests(unittest.TestCase):
 
         target_permille = round(((ch["target_left"] - ch["start_left"]) / ch["max_travel"]) * 1000.0, 1)
         self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, ""))
-        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:10:5"))  # 过快非人工
-        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:400:0"))  # 无轨迹点
-        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, "0:400:12"))  # 未对齐
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:10:5"))
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:400:0"))
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, "0:400:12"))
         self.assertTrue(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:420:15"))
 
         gate = server.CabinAccessGate("team-secret-2026", tls_only=False)
@@ -357,12 +384,10 @@ class CabinPlatformRegressionTests(unittest.TestCase):
         self.assertIsNotNone(cookie)
         cookie_kv = cookie.split(";", 1)[0]
 
-        # 错误位置返回 403 且自动重随机生成新缺口
         st_bad, bad_payload, _ = gate.step_transition("/api/verify", cookie_kv, "0:350:10")
         self.assertEqual(st_bad, 403)
         self.assertIn("slider", bad_payload)
 
-        # 读取服务端当前会话中的旋转后目标并验证通过后进入 login -> ready
         tok = gate.extract_token(cookie_kv)
         cur_slider = gate._sessions[tok]["slider"]
         ok_permille = round(((cur_slider["target_left"] - cur_slider["start_left"]) / cur_slider["max_travel"]) * 1000.0, 1)
@@ -376,12 +401,51 @@ class CabinPlatformRegressionTests(unittest.TestCase):
         self.assertEqual(ready_payload["stage"], "ready")
         self.assertTrue(gate.is_ready(ready_cookie.split(";", 1)[0]))
 
-        # 验证 HTTP 层：未登录时原始未挖洞底图 /xdu-puzzle.webp 与业务 /js/app.js 均返回 401，防止差分比对
         self.ctx.gate = server.CabinAccessGate("team-secret-2026", tls_only=False)
         st_raw_img, _ = self._get_json("/xdu-puzzle.webp")
         self.assertEqual(st_raw_img, 401)
         st_js, _ = self._get_json("/js/app.js")
         self.assertEqual(st_js, 401)
+
+
+class MetricsAndCopilotContractTests(CabinHttpTestBase):
+    """02 评价指标核算、03 大模型主动关怀兜底与团队看板公共契约回归。"""
+
+    def test_copilot_fallback_and_isolated_eval_board_contracts(self) -> None:
+        """无云端密钥时本地规则研判返回标准风险字段；真值打标与协作看板写入仅落在临时隔离目录。"""
+        st_cp, cp_data = self._post_json(
+            "/api/copilot/analyze",
+            {
+                "frame": {
+                    "time": 1.2,
+                    "driver_present": True,
+                    "codriver_present": False,
+                    "driver_belt_status": "unfastened",
+                    "driver_hand_raised": True,
+                },
+                "flip_seats": False,
+                "recent_events": [],
+            },
+        )
+        self.assertEqual(st_cp, 200)
+        for key in ("risk_level", "risk_label", "voice_prompt", "provider"):
+            self.assertIn(key, cp_data)
+
+        st_board, board_data = self._post_json(
+            "/api/team/board",
+            {"id": "testing", "action": "add_plan", "text": "补充夜间红外边界片段"},
+        )
+        self.assertEqual(st_board, 200)
+        self.assertTrue(board_data.get("ok"))
+        self.assertTrue((self.ctx.data_dir / "team_progress.json").is_file())
+
+        st_csv = urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/eval/export.csv", timeout=5)
+        try:
+            self.assertEqual(st_csv.status, 200)
+            csv_body = st_csv.read().decode("utf-8-sig")
+            self.assertIn("driver-gesture", csv_body)
+        finally:
+            st_csv.close()
 
 
 if __name__ == "__main__":
