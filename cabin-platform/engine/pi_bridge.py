@@ -87,7 +87,7 @@ class PiDeviceBridge:
 
     @classmethod
     def has_local_v4l2_camera(cls) -> bool:
-        return cls.is_raspberry_pi_host() and Path("/dev/video0").exists()
+        return cls.is_raspberry_pi_host() and os.path.exists("/dev/video0")
 
     def _resolve_ssh_key(self) -> Optional[Path]:
         if self.pi_ssh_key:

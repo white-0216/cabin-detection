@@ -92,15 +92,13 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
     def test_non_pi_linux_and_untrusted_ssh_port_rejected(self) -> None:
         """普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
         bridge = pi_bridge_mod.PiDeviceBridge(enable_lan_probe=False)
-        with patch.object(pi_bridge_mod.os, "name", "posix"), \
-             patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=False), \
-             patch.object(pi_bridge_mod.Path, "exists", return_value=True):
+        with patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=False), \
+             patch.object(pi_bridge_mod.os.path, "exists", return_value=True):
             self.assertFalse(bridge.has_local_v4l2_camera())
             self.assertFalse(bridge.is_capture_enabled())
 
-        with patch.object(pi_bridge_mod.os, "name", "posix"), \
-             patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
-             patch.object(pi_bridge_mod.Path, "exists", return_value=True):
+        with patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
+             patch.object(pi_bridge_mod.os.path, "exists", return_value=True):
             self.assertTrue(bridge.has_local_v4l2_camera())
             self.assertTrue(bridge.is_capture_enabled())
 
