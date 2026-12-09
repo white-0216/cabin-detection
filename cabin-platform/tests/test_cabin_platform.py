@@ -333,6 +333,56 @@ class CabinPlatformRegressionTests(unittest.TestCase):
         after_files = set(server.UPLOADS_DIR.glob("*.mp4"))
         self.assertEqual(after_files, before_files)
 
+    def test_public_sliding_puzzle_gate_and_static_whitelist(self) -> None:
+        """公网防扫九宫格滑块门禁：不泄露目标坐标与原始底图、未对齐换新缺口且 5 次熔断、对齐后会话旋转进入口令登录。"""
+        ch = server.CabinAccessGate._generate_slider_challenge()
+        self.assertIn("target_left", ch)
+        self.assertNotIn("target_left", ch["public"])
+        self.assertTrue(ch["public"]["bg_url"].startswith("data:image/webp;base64,"))
+        self.assertTrue(ch["public"]["piece_url"].startswith("data:image/webp;base64,"))
+
+        target_permille = round(((ch["target_left"] - ch["start_left"]) / ch["max_travel"]) * 1000.0, 1)
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, ""))
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:10:5"))  # 过快非人工
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:400:0"))  # 无轨迹点
+        self.assertFalse(server.CabinAccessGate._verify_slider_payload(ch, "0:400:12"))  # 未对齐
+        self.assertTrue(server.CabinAccessGate._verify_slider_payload(ch, f"{target_permille}:420:15"))
+
+        gate = server.CabinAccessGate("team-secret-2026", tls_only=False)
+        st, payload, cookie = gate.get_or_create_access("")
+        self.assertEqual(st, 200)
+        self.assertEqual(payload["stage"], "verify")
+        self.assertIn("slider", payload)
+        self.assertNotIn("target_left", payload["slider"])
+        self.assertIsNotNone(cookie)
+        cookie_kv = cookie.split(";", 1)[0]
+
+        # 错误位置返回 403 且自动重随机生成新缺口
+        st_bad, bad_payload, _ = gate.step_transition("/api/verify", cookie_kv, "0:350:10")
+        self.assertEqual(st_bad, 403)
+        self.assertIn("slider", bad_payload)
+
+        # 读取服务端当前会话中的旋转后目标并验证通过后进入 login -> ready
+        tok = gate.extract_token(cookie_kv)
+        cur_slider = gate._sessions[tok]["slider"]
+        ok_permille = round(((cur_slider["target_left"] - cur_slider["start_left"]) / cur_slider["max_travel"]) * 1000.0, 1)
+        st_ok, login_payload, login_cookie = gate.step_transition("/api/verify", cookie_kv, f"{ok_permille}:480:18")
+        self.assertEqual(st_ok, 200)
+        self.assertEqual(login_payload["stage"], "login")
+        login_kv = login_cookie.split(";", 1)[0]
+
+        st_ready, ready_payload, ready_cookie = gate.step_transition("/api/login", login_kv, "team-secret-2026")
+        self.assertEqual(st_ready, 200)
+        self.assertEqual(ready_payload["stage"], "ready")
+        self.assertTrue(gate.is_ready(ready_cookie.split(";", 1)[0]))
+
+        # 验证 HTTP 层：未登录时原始未挖洞底图 /xdu-puzzle.webp 与业务 /js/app.js 均返回 401，防止差分比对
+        self.ctx.gate = server.CabinAccessGate("team-secret-2026", tls_only=False)
+        st_raw_img, _ = self._get_json("/xdu-puzzle.webp")
+        self.assertEqual(st_raw_img, 401)
+        st_js, _ = self._get_json("/js/app.js")
+        self.assertEqual(st_js, 401)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

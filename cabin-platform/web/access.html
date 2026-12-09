@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <title>访问验证 · 智能座舱交互监测</title>
+  <title>安全验证 · 智能座舱交互监测</title>
   <link rel="stylesheet" href="/tanwei.fonts.css">
   <link rel="stylesheet" href="/tanwei.flat.css">
   <style>
@@ -47,21 +47,21 @@
     main {
       display: grid;
       place-items: center;
-      padding: var(--tanwei-space-6) var(--tanwei-space-4);
+      padding: var(--tanwei-space-4);
     }
 
     .entry-panel {
       position: relative;
-      width: min(100%, 24.5rem);
-      padding: clamp(1.65rem, 4vw, 2.25rem);
+      width: min(100%, 25.5rem);
+      padding: clamp(1.35rem, 3.5vw, 1.85rem);
       border-top: 2px solid var(--tanwei-color-aurum);
-      background: rgba(5, 11, 22, 0.74);
+      background: rgba(5, 11, 22, 0.8);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       box-shadow:
         0 24px 64px rgba(0, 0, 0, 0.65),
         0 0 36px rgba(78, 227, 212, 0.08),
-        inset 0 0 0 1px rgba(78, 227, 212, 0.22);
+        inset 0 0 0 1px rgba(229, 184, 105, 0.28);
     }
 
     .entry-head {
@@ -93,7 +93,7 @@
     }
 
     .step-item[aria-current="step"] {
-      color: var(--tanwei-color-aurum-text);
+      color: var(--tanwei-color-aurum-text, #f3cd82);
       font-weight: var(--tanwei-font-weight-semibold);
     }
 
@@ -107,19 +107,221 @@
       background-color: color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent);
     }
 
-    .challenge-well {
+    .title-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: var(--tanwei-space-3) var(--tanwei-space-4);
+      gap: 10px;
     }
 
-    .challenge-expr {
-      font-family: var(--tanwei-typeface-mono);
-      font-size: var(--tanwei-font-size-2xl);
-      font-weight: var(--tanwei-font-weight-medium);
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.05em;
+    .refresh-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(229, 184, 105, 0.36);
+      background: rgba(13, 19, 32, 0.85);
+      color: #dfe6f2;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+
+    .refresh-btn:hover:not(:disabled) {
+      border-color: #f3cd82;
+      color: #f3cd82;
+      background: rgba(229, 184, 105, 0.14);
+    }
+
+    .refresh-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    /* 滑块拼图主容器 */
+    .slider-captcha {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .slider-stage-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #0c121e;
+      border: 1px solid rgba(229, 184, 105, 0.56);
+      box-shadow:
+        inset 0 1px 0 rgba(243, 205, 130, 0.24),
+        0 12px 28px rgba(0, 0, 0, 0.44);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    .slider-bg-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      pointer-events: none;
+    }
+
+    .slider-piece-img {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: block;
+      cursor: grab;
+      will-change: left;
+      touch-action: none;
+      filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.32));
+    }
+
+    .slider-piece-img:active {
+      cursor: grabbing;
+    }
+
+    .slider-captcha[data-animating="true"] .slider-piece-img {
+      transition: left 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .slider-stage-badge {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(7, 16, 24, 0.88);
+      border: 1px solid #4ee3d4;
+      color: #4ee3d4;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+
+    /* 底部滑块轨道与胶囊滑块（对应「拖动下方滑块完成拼图」） */
+    .slider-track {
+      position: relative;
+      width: 100%;
+      height: 44px;
+      border-radius: 999px;
+      background: rgba(11, 17, 29, 0.92);
+      border: 1px solid rgba(229, 184, 105, 0.38);
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      overflow: hidden;
+    }
+
+    .slider-fill {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 0;
+      border-radius: 999px 0 0 999px;
+      background: linear-gradient(90deg, rgba(229, 184, 105, 0.16), rgba(229, 184, 105, 0.32));
+      pointer-events: none;
+    }
+
+    .slider-captcha[data-animating="true"] .slider-fill {
+      transition: width 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .slider-track-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding-left: 36px;
+      font-size: 12.5px;
+      letter-spacing: 0.03em;
+      color: rgba(214, 223, 238, 0.66);
+      pointer-events: none;
+      transition: opacity 150ms ease;
+    }
+
+    .slider-captcha[data-dragging="true"] .slider-track-hint,
+    .slider-captcha[data-state="success"] .slider-track-hint {
+      opacity: 0;
+    }
+
+    .slider-thumb {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 56px;
+      height: 36px;
+      border-radius: 999px;
+      border: 1px solid rgba(243, 205, 130, 0.75);
+      background: linear-gradient(180deg, #f3cd82 0%, #d6a44e 100%);
+      color: #0b101b;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      box-shadow:
+        0 4px 14px rgba(229, 184, 105, 0.38),
+        inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      will-change: transform;
+      touch-action: none;
+      padding: 0;
+    }
+
+    .slider-thumb:hover {
+      filter: brightness(1.05);
+    }
+
+    .slider-thumb:active {
+      cursor: grabbing;
+    }
+
+    .slider-captcha[data-animating="true"] .slider-thumb {
+      transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* 成功与失败视觉反馈态 */
+    .slider-captcha[data-state="success"] .slider-track {
+      border-color: rgba(78, 227, 212, 0.72);
+    }
+
+    .slider-captcha[data-state="success"] .slider-fill {
+      background: linear-gradient(90deg, rgba(78, 227, 212, 0.18), rgba(78, 227, 212, 0.36));
+    }
+
+    .slider-captcha[data-state="success"] .slider-thumb {
+      background: linear-gradient(180deg, #5ef0e1 0%, #2ec4b6 100%);
+      border-color: #7bf7ea;
+      box-shadow: 0 4px 16px rgba(78, 227, 212, 0.42);
+    }
+
+    .slider-captcha[data-state="fail"] .slider-track {
+      border-color: rgba(255, 98, 102, 0.75);
+      animation: shakeX 280ms ease;
+    }
+
+    .slider-captcha[data-state="fail"] .slider-fill {
+      background: rgba(255, 98, 102, 0.24);
+    }
+
+    .slider-captcha[data-state="fail"] .slider-thumb {
+      background: linear-gradient(180deg, #ff7b7e 0%, #e0484d 100%);
+      border-color: #ff9a9c;
+      color: #ffffff;
+    }
+
+    @keyframes shakeX {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-5px); }
+      75% { transform: translateX(5px); }
     }
 
     .full-btn {
@@ -158,9 +360,9 @@
       <div class="tw-stack" data-gap="md">
         <div class="entry-head">
           <div class="step-rail" aria-label="准入步骤">
-            <span id="first" class="step-item" aria-current="step"><span class="step-num">01</span>验证</span>
+            <span id="first" class="step-item" aria-current="step"><span class="step-num">01</span>安全验证</span>
             <span class="step-sep" aria-hidden="true"></span>
-            <span id="second" class="step-item"><span class="step-num">02</span>登录</span>
+            <span id="second" class="step-item"><span class="step-num">02</span>口令登录</span>
           </div>
           <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
             <circle cx="18" cy="18" r="15" stroke="#e5b869" stroke-opacity="0.32" stroke-width="1.2" stroke-dasharray="3 3"/>
@@ -170,20 +372,48 @@
           </svg>
         </div>
 
-        <h1 id="title" class="tw-heading" data-variant="ui" data-level="2">访问验证</h1>
+        <div class="title-row">
+          <h1 id="title" class="tw-heading" data-variant="ui" data-level="2" style="margin:0;">拖动下方滑块完成拼图</h1>
+          <button type="button" id="btnRefresh" class="refresh-btn" title="随机更换九宫格缺口位置">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>换一块</span>
+          </button>
+        </div>
 
+        <!-- 阶段 01：九宫格挖块 + 下方水平滑块对齐验证 -->
+        <div id="sliderCaptcha" class="slider-captcha" hidden>
+          <div id="sliderStage" class="slider-stage-frame">
+            <img id="sliderBg" class="slider-bg-img" alt="九宫格验证底图" draggable="false" />
+            <img id="sliderPiece" class="slider-piece-img" alt="待拖动对齐的九宫格拼图块" draggable="false" />
+            <div id="solvedBadge" class="slider-stage-badge" hidden>✓ 拼图对齐通过</div>
+          </div>
+
+          <div id="sliderTrack" class="slider-track" aria-label="滑块拼图轨道">
+            <div id="sliderFill" class="slider-fill"></div>
+            <div class="slider-track-hint">向右拖动滑块对齐九宫格缺口</div>
+            <button type="button" id="sliderThumb" class="slider-thumb" aria-label="向右拖动滑块完成拼图">
+              <svg id="thumbIconBars" width="16" height="14" viewBox="0 0 16 14" fill="none" aria-hidden="true">
+                <line x1="3" y1="2" x2="3" y2="12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <line x1="8" y1="2" x2="8" y2="12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <line x1="13" y1="2" x2="13" y2="12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <svg id="thumbIconCheck" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
+                <path d="M3.5 8.3L6.6 11.4L12.6 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 阶段 02：团队访问口令登录 -->
         <form id="form" class="tw-stack" data-gap="sm" hidden>
-          <div id="challengeWell" class="tw-surface challenge-well" data-variant="sunken">
-            <span class="tw-text" data-size="xs" data-tone="muted">校验算式</span>
-            <strong id="challenge" class="challenge-expr"></strong>
-          </div>
-
           <div class="tw-field">
-            <label id="label" class="tw-field-label" for="value">计算结果</label>
-            <input id="value" class="tw-input" data-glint="true" data-mono autocomplete="off" inputmode="numeric" required maxlength="32" placeholder="输入结果">
+            <label id="label" class="tw-field-label" for="value">访问口令</label>
+            <input id="value" type="password" class="tw-input" data-glint="true" data-mono autocomplete="current-password" required maxlength="128" placeholder="输入团队口令">
           </div>
 
-          <button class="tw-button full-btn" id="submit">继续</button>
+          <button class="tw-button full-btn" id="submit">进入主控台</button>
         </form>
 
         <div id="statusBanner" class="tw-banner" data-tone="danger" role="status" aria-live="polite" hidden>
@@ -204,12 +434,192 @@
   <script>
     const byId = (id) => document.getElementById(id);
     let stage = "";
+    let sliderMeta = null;
+    let currentRatio = 0;
+    let verifying = false;
+    let dragCtx = null;
 
     function showStatus(msg) {
       const banner = byId("statusBanner");
       byId("status").textContent = msg || "";
       banner.hidden = !msg;
     }
+
+    function getTrackMaxPx() {
+      const trackW = byId("sliderTrack").clientWidth || 320;
+      const thumbW = byId("sliderThumb").offsetWidth || 56;
+      return Math.max(1, trackW - thumbW - 6);
+    }
+
+    function applyRatioPosition(ratio, animate = false) {
+      currentRatio = Math.max(0, Math.min(1, ratio));
+      const root = byId("sliderCaptcha");
+      root.dataset.animating = animate ? "true" : "false";
+
+      const maxPx = getTrackMaxPx();
+      const offsetPx = currentRatio * maxPx;
+      byId("sliderThumb").style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+      byId("sliderFill").style.width = `${offsetPx + 28}px`;
+
+      if (sliderMeta) {
+        const cs = sliderMeta.canvas_size || 360;
+        const leftLogical = sliderMeta.start_left + currentRatio * sliderMeta.max_travel;
+        byId("sliderPiece").style.left = `${(leftLogical / cs) * 100}%`;
+      }
+    }
+
+    function loadSliderChallenge(meta) {
+      sliderMeta = meta;
+      const root = byId("sliderCaptcha");
+      delete root.dataset.state;
+      root.dataset.dragging = "false";
+      byId("solvedBadge").hidden = true;
+      byId("thumbIconBars").hidden = false;
+      byId("thumbIconCheck").hidden = true;
+
+      const cs = meta.canvas_size || 360;
+      const piece = byId("sliderPiece");
+      byId("sliderBg").src = meta.bg_url;
+      piece.src = meta.piece_url;
+      piece.style.width = `${(meta.piece_w / cs) * 100}%`;
+      piece.style.height = `${(meta.piece_h / cs) * 100}%`;
+      piece.style.top = `${(meta.piece_top / cs) * 100}%`;
+      applyRatioPosition(0, false);
+    }
+
+    function bindDragSource(handleEl, scaleMode) {
+      handleEl.addEventListener("pointerdown", (e) => {
+        if (stage !== "verify" || verifying || !sliderMeta || e.button > 0) return;
+        e.preventDefault();
+        showStatus("");
+        const root = byId("sliderCaptcha");
+        delete root.dataset.state;
+        root.dataset.dragging = "true";
+        root.dataset.animating = "false";
+
+        const stageW = byId("sliderStage").clientWidth || 320;
+        const cs = sliderMeta.canvas_size || 360;
+        const maxSpanPx = scaleMode === "piece"
+          ? Math.max(1, (sliderMeta.max_travel / cs) * stageW)
+          : getTrackMaxPx();
+
+        dragCtx = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          baseRatio: currentRatio,
+          maxSpanPx,
+          startTs: performance.now(),
+          moves: 0,
+        };
+        try {
+          handleEl.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+
+      handleEl.addEventListener("pointermove", (e) => {
+        if (!dragCtx || e.pointerId !== dragCtx.pointerId) return;
+        const dx = e.clientX - dragCtx.startX;
+        dragCtx.moves += 1;
+        const nextRatio = dragCtx.baseRatio + dx / dragCtx.maxSpanPx;
+        applyRatioPosition(nextRatio, false);
+      });
+
+      const endDrag = async (e, cancelled) => {
+        if (!dragCtx || e.pointerId !== dragCtx.pointerId) return;
+        const ctx = dragCtx;
+        dragCtx = null;
+        const root = byId("sliderCaptcha");
+        root.dataset.dragging = "false";
+        try {
+          handleEl.releasePointerCapture(e.pointerId);
+        } catch (_) {}
+
+        if (cancelled || ctx.moves < 2 || currentRatio < 0.02) {
+          applyRatioPosition(0, true);
+          return;
+        }
+        await verifySliderRelease(currentRatio, Math.max(80, Math.round(performance.now() - ctx.startTs)), ctx.moves);
+      };
+
+      handleEl.addEventListener("pointerup", (e) => endDrag(e, false));
+      handleEl.addEventListener("pointercancel", (e) => endDrag(e, true));
+    }
+
+    bindDragSource(byId("sliderThumb"), "track");
+    bindDragSource(byId("sliderPiece"), "piece");
+    window.addEventListener("resize", () => {
+      if (stage === "verify" && sliderMeta && !dragCtx) {
+        applyRatioPosition(currentRatio, false);
+      }
+    });
+
+    async function verifySliderRelease(ratio, durationMs, moveCount) {
+      if (verifying) return;
+      verifying = true;
+      byId("btnRefresh").disabled = true;
+      const root = byId("sliderCaptcha");
+      const permille = Math.round(ratio * 1000);
+
+      try {
+        const response = await fetch("/api/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value: `${permille}:${durationMs}:${moveCount}` }),
+        });
+
+        if (response.status === 401 || response.status === 429) {
+          root.dataset.state = "fail";
+          await new Promise((r) => setTimeout(r, 320));
+          verifying = false;
+          byId("btnRefresh").disabled = false;
+          await show();
+          showStatus("尝试次数过多，已重新生成验证会话。");
+          return;
+        }
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          root.dataset.state = "fail";
+          showStatus("拼图未对齐缺口，请重新拖动滑块。");
+          await new Promise((r) => setTimeout(r, 320));
+          applyRatioPosition(0, true);
+          await new Promise((r) => setTimeout(r, 220));
+          if (data && data.slider) {
+            loadSliderChallenge(data.slider);
+          } else {
+            await show();
+          }
+          return;
+        }
+
+        root.dataset.state = "success";
+        byId("thumbIconBars").hidden = true;
+        byId("thumbIconCheck").hidden = false;
+        byId("solvedBadge").hidden = false;
+        await new Promise((r) => setTimeout(r, 380));
+        await show();
+      } catch (error) {
+        applyRatioPosition(0, true);
+        showStatus(error.message || "网络异常，请稍后重试。");
+      } finally {
+        verifying = false;
+        byId("btnRefresh").disabled = false;
+      }
+    }
+
+    byId("btnRefresh").addEventListener("click", async () => {
+      if (verifying) return;
+      showStatus("");
+      byId("btnRefresh").disabled = true;
+      try {
+        await fetch("/api/logout", { method: "POST" });
+        await show();
+      } catch (error) {
+        showStatus(error.message || "刷新拼图失败，请稍后重试。");
+      } finally {
+        byId("btnRefresh").disabled = false;
+      }
+    });
 
     async function show() {
       const response = await fetch("/api/access", { cache: "no-store" });
@@ -222,29 +632,25 @@
         return;
       }
       const login = stage === "login";
-      byId("title").textContent = login ? "团队登录" : "访问验证";
-      document.title = byId("title").textContent + " · 智能座舱交互监测";
+      byId("title").textContent = login ? "团队登录" : "拖动下方滑块完成拼图";
+      document.title = (login ? "团队登录" : "安全验证") + " · 智能座舱交互监测";
 
       byId("first").removeAttribute("aria-current");
       byId("second").removeAttribute("aria-current");
       byId(login ? "second" : "first").setAttribute("aria-current", "step");
 
-      byId("challengeWell").hidden = login;
-      byId("challenge").textContent = (state.challenge || "") + " = ?";
-      byId("label").textContent = login ? "访问口令" : "计算结果";
-
-      const field = byId("value");
-      field.value = "";
-      field.type = login ? "password" : "text";
-      field.inputMode = login ? "text" : "numeric";
-      field.placeholder = login ? "输入团队口令" : "输入结果";
-      field.autocomplete = login ? "current-password" : "off";
-      field.maxLength = login ? 128 : 12;
-
-      byId("submit").textContent = login ? "进入主控台" : "继续";
-      byId("form").hidden = false;
+      byId("btnRefresh").hidden = login;
+      byId("sliderCaptcha").hidden = login;
+      byId("form").hidden = !login;
       showStatus("");
-      field.focus({ preventScroll: true });
+
+      if (login) {
+        const field = byId("value");
+        field.value = "";
+        field.focus({ preventScroll: true });
+      } else if (state.slider) {
+        loadSliderChallenge(state.slider);
+      }
     }
 
     byId("form").onsubmit = async (event) => {
@@ -252,23 +658,19 @@
       byId("submit").disabled = true;
       showStatus("");
       try {
-        const response = await fetch(stage === "verify" ? "/api/verify" : "/api/login", {
+        const response = await fetch("/api/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ value: byId("value").value.trim() }),
         });
         if (response.status === 401 || response.status === 429) {
           await show();
-          throw Error("会话已重置，请重新验证。");
+          throw Error("会话已重置，请重新完成滑块验证。");
         }
         if (!response.ok) {
-          throw Error(stage === "verify" ? "结果不正确，请重试。" : "访问口令不正确。");
+          throw Error("访问口令不正确。");
         }
-        if (stage === "login") {
-          location.replace("/");
-          return;
-        }
-        await show();
+        location.replace("/");
       } catch (error) {
         showStatus(error.message);
       } finally {

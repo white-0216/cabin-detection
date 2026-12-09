@@ -2,7 +2,7 @@
 """
 智能座舱交互监测平台主服务（server.py）
 零第三方 Web 框架依赖，兼容 Python 3.10 ~ 3.14（Windows / macOS / Ubuntu / 树莓派 OS）：
-- 公网防扫双步门禁（01 算式挑战 -> 02 PBKDF2 口令校验 + __Host-twcabin 主机绑定会话 + 5次爆破熔断 + 严格同源校验）
+- 公网防扫双步门禁（01 九宫格滑块拼图挑战 -> 02 PBKDF2 口令校验 + __Host-twcabin 主机绑定会话 + 5次爆破熔断 + 严格同源校验）
 - 未过门禁前业务 JS / CSS / 视频 / API 全部零指纹隐藏，仅暴露通用访问验证页
 - 支持 HTTP Range (206 Partial Content) 逐帧毫秒级拖动回放
 - 支持流式二进制视频上传（<=42MB）+ 单任务串行队列保护 + 六模型 ONNX 逐帧推理
@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 import http.cookies
+import io
 import json
 import mimetypes
 import os
@@ -30,7 +31,9 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT_DIR = Path(__file__).resolve().parent
 WEB_DIR = ROOT_DIR / "web"
@@ -90,14 +93,176 @@ def resolve_models_dir() -> Path:
 
 class CabinAccessGate:
     """
-    与 quota.twzz.top 同架构的公网防扫双步准入门禁：
-    1. 算式验证（verify）-> 会话旋转 -> 口令核验（login，PBKDF2-HMAC-SHA256）-> 会话旋转 -> 准入（ready）
-    2. 线上强制使用 __Host-twcabin (HttpOnly; SameSite=Strict; Secure; Path=/)
+    公网防扫双步准入门禁：
+    1. 九宫格滑块拼图挑战（verify，服务端将吉祥物底图划分为九宫格并随机挖出一块生成带凹凸卡扣的滑块与暗色缺口，
+       目标坐标仅保留在服务端内存，校验失败立即重随机换位）-> 会话旋转
+       -> 口令核验（login，PBKDF2-HMAC-SHA256）-> 会话旋转 -> 准入（ready）
+    2. 线上强制使用 __Host-twcabin (HttpOnly; SameSite=Lax; Secure; Path=/)
     3. 内存态会话池容量上限 256，单会话连续错误 5 次立即销毁并触发 429 熔断
     """
 
     MAX_SESSIONS = 256
     PBKDF2_ITERS = 200_000
+    CANVAS_SIZE = 360
+    GRID_CELL = 120
+    ALIGN_TOLERANCE_PX = 8.0
+    _BASE_IMAGE_CACHE: Optional[Image.Image] = None
+
+    @classmethod
+    def _load_base_mascot(cls) -> Image.Image:
+        if cls._BASE_IMAGE_CACHE is not None:
+            return cls._BASE_IMAGE_CACHE
+        img_path = WEB_DIR / "xdu-puzzle.webp"
+        if img_path.is_file():
+            im = Image.open(img_path).convert("RGBA").resize(
+                (cls.CANVAS_SIZE, cls.CANVAS_SIZE), Image.Resampling.LANCZOS
+            )
+        else:
+            im = Image.new("RGBA", (cls.CANVAS_SIZE, cls.CANVAS_SIZE), (245, 247, 250, 255))
+        cls._BASE_IMAGE_CACHE = im
+        return im
+
+    @classmethod
+    def _generate_slider_challenge(cls) -> Dict[str, Any]:
+        """在 360x360 九宫格吉祥物底图上随机挖出中列或右列的一块（含凹凸拼图卡扣），返回脱敏前端渲染包与服务端秘密目标坐标。"""
+        S = 2
+        size = cls.CANVAS_SIZE
+        cell = cls.GRID_CELL
+        pad = 8
+        tab_r = 15
+        notch_r = 14
+
+        base = cls._load_base_mascot()
+
+        # 叠加清晰的 3x3 九宫格香槟金分割线
+        grid_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(grid_layer)
+        for k in (cell, cell * 2):
+            gd.line([(k, 0), (k, size)], fill=(184, 145, 78, 155), width=2)
+            gd.line([(0, k), (size, k)], fill=(184, 145, 78, 155), width=2)
+        gd.rectangle([0, 0, size - 1, size - 1], outline=(184, 145, 78, 175), width=2)
+        scene = Image.alpha_composite(base, grid_layer)
+
+        # 随机选取中列或右列（col in 1, 2）与任意行（row in 0, 1, 2）共 6 个九宫格位，确保水平向右有充足拖动行程
+        row = secrets.choice((0, 1, 2))
+        col = secrets.choice((1, 2))
+        x0, y0 = col * cell, row * cell
+        x1, y1 = x0 + cell, y0 + cell
+
+        # 2x 超采样抗锯齿绘制九宫格拼图块轮廓（左侧外凸圆耳 + 底边或顶边内凹圆槽）
+        mask_hi = Image.new("L", (size * S, size * S), 0)
+        md = ImageDraw.Draw(mask_hi)
+        md.rounded_rectangle([x0 * S + 2, y0 * S + 2, x1 * S - 2, y1 * S - 2], radius=9 * S, fill=255)
+        rt = tab_r * S
+        cx_l, cy_l = x0 * S, (y0 + cell // 2) * S
+        md.ellipse([cx_l - rt, cy_l - rt, cx_l + rt, cy_l + rt], fill=255)
+
+        rn = notch_r * S
+        notch_y = (y1 * S) if (row < 2 or secrets.randbelow(2) == 0) else (y0 * S)
+        cx_b = (x0 + cell // 2) * S
+        md.ellipse([cx_b - rn, notch_y - rn, cx_b + rn, notch_y + rn], fill=0)
+
+        mask = mask_hi.resize((size, size), Image.Resampling.LANCZOS)
+        dil = mask.filter(ImageFilter.MaxFilter(5))
+        ero = mask.filter(ImageFilter.MinFilter(3))
+        edge = ImageChops.subtract(dil, ero)
+
+        # 1) 渲染挖出暗色凹槽与描边的九宫格背景图
+        bg = scene.copy()
+        hole_fill = Image.new("RGBA", (size, size), (10, 16, 28, 186))
+        bg = Image.composite(Image.alpha_composite(bg, hole_fill), bg, mask)
+        hole_rim = Image.new("RGBA", (size, size), (243, 205, 130, 215))
+        bg = Image.composite(Image.alpha_composite(bg, hole_rim), bg, edge)
+
+        # 2) 使用带四周 pad 的扩展画布裁出悬浮拼图块，保证阴影与金边在边缘列也绝不被裁切
+        ext_size = size + pad * 2
+        ext_base = Image.new("RGBA", (ext_size, ext_size), (0, 0, 0, 0))
+        ext_base.paste(base, (pad, pad))
+        ext_mask = Image.new("L", (ext_size, ext_size), 0)
+        ext_mask.paste(mask, (pad, pad))
+        ext_edge = Image.new("L", (ext_size, ext_size), 0)
+        ext_edge.paste(edge, (pad, pad))
+
+        cx0 = (x0 - tab_r - 2)
+        cy0 = y0
+        cx1 = x1 + pad * 2
+        cy1 = y1 + pad * 2
+        piece_mask = ext_mask.crop((cx0, cy0, cx1, cy1))
+        piece_edge = ext_edge.crop((cx0, cy0, cx1, cy1))
+        piece_rgb = ext_base.crop((cx0, cy0, cx1, cy1))
+
+        pw, ph = piece_mask.size
+        piece_canvas = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        shadow_alpha = piece_mask.filter(ImageFilter.GaussianBlur(3.0))
+        shadow_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 175))
+        shadow_layer.putalpha(shadow_alpha)
+        piece_canvas.alpha_composite(shadow_layer, (1, 2))
+
+        fg = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        fg.paste(piece_rgb, (0, 0), piece_mask)
+        rim_layer = Image.new("RGBA", (pw, ph), (255, 246, 220, 245))
+        rim_layer.putalpha(piece_edge)
+        fg = Image.alpha_composite(fg, rim_layer)
+        piece_canvas = Image.alpha_composite(piece_canvas, fg)
+
+        # 悬浮块完全对齐缺口时在 360x360 坐标系中的精确左上角坐标
+        target_left = float(cx0 - pad)
+        piece_top = int(cy0 - pad)
+
+        # 随机化滑块起点偏移与右端余量，使每次目标千分比连续变化，杜绝固定比例盲猜
+        if col == 1:
+            start_left = float(secrets.randbelow(10) - 2)  # -2 .. 7
+        else:
+            start_left = float(secrets.randbelow(24) + 2)  # 2 .. 25
+        right_margin = float(secrets.randbelow(10))        # 0 .. 9
+        max_travel = max(80.0, float(size - pw) - right_margin - start_left)
+        if target_left > start_left + max_travel:
+            max_travel = target_left - start_left + 6.0
+
+        bg_buf = io.BytesIO()
+        bg.convert("RGB").save(bg_buf, format="WEBP", quality=88, method=4)
+        bg_b64 = base64.b64encode(bg_buf.getvalue()).decode("ascii")
+
+        piece_buf = io.BytesIO()
+        piece_canvas.save(piece_buf, format="WEBP", quality=92, method=4)
+        piece_b64 = base64.b64encode(piece_buf.getvalue()).decode("ascii")
+
+        return {
+            "target_left": target_left,
+            "start_left": start_left,
+            "max_travel": max_travel,
+            "public": {
+                "canvas_size": size,
+                "bg_url": f"data:image/webp;base64,{bg_b64}",
+                "piece_url": f"data:image/webp;base64,{piece_b64}",
+                "piece_w": pw,
+                "piece_h": ph,
+                "piece_top": piece_top,
+                "start_left": start_left,
+                "max_travel": max_travel,
+            },
+        }
+
+    @classmethod
+    def _verify_slider_payload(cls, challenge: Dict[str, Any], raw_value: str) -> bool:
+        """校验前端滑块提交的 'permille:duration_ms:move_count' 载荷是否对齐缺口且具备真实拖动轨迹。"""
+        if not challenge or "target_left" not in challenge:
+            return False
+        parts = raw_value.strip().split(":")
+        if len(parts) != 3:
+            return False
+        try:
+            permille = float(parts[0])
+            duration_ms = int(parts[1])
+            move_count = int(parts[2])
+        except ValueError:
+            return False
+        if not (0.0 <= permille <= 1000.0):
+            return False
+        if duration_ms < 60 or duration_ms > 120_000 or move_count < 2:
+            return False
+        actual_left = float(challenge["start_left"]) + (permille / 1000.0) * float(challenge["max_travel"])
+        return abs(actual_left - float(challenge["target_left"])) <= cls.ALIGN_TOLERANCE_PX
 
     def __init__(self, access_code: str, tls_only: bool) -> None:
         self.enabled = bool(access_code)
@@ -152,7 +317,7 @@ class CabinAccessGate:
 
     def get_or_create_access(self, cookie_header: str) -> Tuple[int, Dict[str, Any], Optional[str]]:
         if not self.enabled:
-            return 200, {"stage": "ready", "challenge": ""}, None
+            return 200, {"stage": "ready"}, None
         tok = self.extract_token(cookie_header)
         now = time.monotonic()
         set_cookie: Optional[str] = None
@@ -163,17 +328,20 @@ class CabinAccessGate:
                 if len(self._sessions) >= self.MAX_SESSIONS:
                     return 429, {}, None
                 tok = secrets.token_urlsafe(32)
-                a, b = secrets.randbelow(8) + 2, secrets.randbelow(8) + 1
                 sess = {
                     "stage": "verify",
                     "expires": now + 600.0,
-                    "challenge": f"{a} + {b}",
-                    "answer": str(a + b),
+                    "slider": self._generate_slider_challenge(),
                     "tries": 0,
                 }
                 self._sessions[tok] = sess
                 set_cookie = self.format_cookie(tok, 600)
-            return 200, {"stage": sess["stage"], "challenge": sess.get("challenge", "")}, set_cookie
+            payload: Dict[str, Any] = {"stage": sess["stage"]}
+            if sess["stage"] == "verify":
+                slider_info = sess.get("slider") or self._generate_slider_challenge()
+                sess["slider"] = slider_info
+                payload["slider"] = dict(slider_info["public"])
+            return 200, payload, set_cookie
 
     def step_transition(self, path: str, cookie_header: str, value: str) -> Tuple[int, Dict[str, Any], Optional[str]]:
         tok = self.extract_token(cookie_header)
@@ -190,7 +358,7 @@ class CabinAccessGate:
                 return 401, {}, None
 
             if expected_stage == "verify":
-                valid = hmac.compare_digest(value.strip(), sess["answer"])
+                valid = self._verify_slider_payload(sess.get("slider", {}), value)
             else:
                 valid = self._check_password(value.strip())
 
@@ -199,6 +367,10 @@ class CabinAccessGate:
                 if sess["tries"] >= 5:
                     self._sessions.pop(tok, None)
                     return 429, {}, self.format_cookie("", 0)
+                if expected_stage == "verify":
+                    # 单次未对齐立即换用新的九宫格随机缺口，防止固定位置枚举试探
+                    sess["slider"] = self._generate_slider_challenge()
+                    return 403, {"slider": dict(sess["slider"]["public"])}, None
                 return 403, {}, None
 
             # 验证通过后立即销毁旧令牌并旋转新令牌（防会话固定）
