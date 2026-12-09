@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFile
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 try:
     import onnxruntime as ort
     ort.set_default_logger_severity(3)
@@ -1057,6 +1059,62 @@ class LocalV4L2CameraStream:
             threading.Thread(target=self._reader_loop, args=(self._proc,), daemon=True).start()
             threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
+    @staticmethod
+    def _extract_next_jpeg(buf: bytearray) -> Optional[bytes]:
+        """按 JPEG 段长度跳过 APP/EXIF 缩略图头后再定位 SOS 扫描区真 EOI，杜绝内嵌缩略图截断半帧。"""
+        while True:
+            soi = buf.find(b"\xff\xd8")
+            if soi < 0:
+                buf.clear()
+                return None
+            if soi > 0:
+                del buf[:soi]
+            n = len(buf)
+            if n < 4:
+                return None
+            pos = 2
+            corrupt = False
+            while pos < n:
+                if buf[pos] != 0xFF:
+                    eoi = buf.find(b"\xff\xd9", pos)
+                    if eoi < 0:
+                        return None
+                    jpg = bytes(buf[: eoi + 2])
+                    del buf[: eoi + 2]
+                    return jpg
+                while pos < n and buf[pos] == 0xFF:
+                    pos += 1
+                if pos >= n:
+                    return None
+                marker = buf[pos]
+                pos += 1
+                if marker == 0xD9:
+                    jpg = bytes(buf[:pos])
+                    del buf[:pos]
+                    return jpg
+                if marker in (0x00, 0x01, 0xD8) or (0xD0 <= marker <= 0xD7):
+                    continue
+                if pos + 2 > n:
+                    return None
+                seg_len = (buf[pos] << 8) | buf[pos + 1]
+                if seg_len < 2:
+                    corrupt = True
+                    break
+                if pos + seg_len > n:
+                    return None
+                pos += seg_len
+                if marker == 0xDA:
+                    eoi = buf.find(b"\xff\xd9", pos)
+                    if eoi < 0:
+                        return None
+                    jpg = bytes(buf[: eoi + 2])
+                    del buf[: eoi + 2]
+                    return jpg
+            if corrupt:
+                del buf[:2]
+                continue
+            return None
+
     def _reader_loop(self, proc: subprocess.Popen[bytes]) -> None:
         buf = bytearray()
         out = proc.stdout
@@ -1073,17 +1131,9 @@ class LocalV4L2CameraStream:
                 latest_in_batch: Optional[bytes] = None
                 frames_in_batch = 0
                 while True:
-                    soi = buf.find(b"\xff\xd8")
-                    if soi < 0:
-                        buf.clear()
+                    jpg = self._extract_next_jpeg(buf)
+                    if jpg is None:
                         break
-                    if soi > 0:
-                        del buf[:soi]
-                    eoi = buf.find(b"\xff\xd9", 2)
-                    if eoi < 0:
-                        break
-                    jpg = bytes(buf[: eoi + 2])
-                    del buf[: eoi + 2]
                     if len(jpg) > 1200:
                         latest_in_batch = jpg
                         frames_in_batch += 1
