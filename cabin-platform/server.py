@@ -557,7 +557,29 @@ class AppContext:
         if self.allowed_host:
             status["capture_enabled"] = False
             status["mjpeg_stream"] = False
+            status["sse_stream"] = False
+        else:
+            status["sse_stream"] = bool(
+                status.get("capture_enabled")
+                and self.pi_bridge.has_local_v4l2_camera()
+                and os.path.exists("/dev/video0")
+            )
+        status["active_backend"] = self.engine.accel.active_id
+        status["backend_label"] = self.engine.accel.active_spec()["label"]
+        status["backends"] = self.engine.accel.list_profiles()
         return status
+
+    def set_pi_infer_backend(self, profile_id: str, client_id: str = "") -> Dict[str, Any]:
+        norm_cid = (client_id or "").strip()[:64]
+        now = time.monotonic()
+        with self._live_meta_lock:
+            lease_active = self._live_owner_id is not None and (now - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC
+            if lease_active and norm_cid and self._live_owner_id != norm_cid:
+                raise DeviceBusyError("树莓派摄像头正在被另一会话占用中，无法切换推理后端")
+            if lease_active and not norm_cid:
+                raise DeviceBusyError("树莓派摄像头采集中，请传入当前会话标识切换后端")
+        with self._live_lock:
+            return self.engine.set_backend(profile_id)
 
     def can_open_live_stream(self, client_id: str) -> bool:
         """校验给定客户端是否持有或可合法取得当前实时摄像头租约（不抢占其他活跃会话）。"""
@@ -1017,6 +1039,52 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 pass
             return
 
+        if path == "/api/device/events":
+            if not CTX.is_capture_enabled() or not CTX.pi_bridge.has_local_v4l2_camera():
+                self._send_json({"ok": False, "capture_disabled": True}, 403)
+                return
+            qs_ev = urllib.parse.parse_qs(parsed.query)
+            cid = (qs_ev.get("client_id", [""])[0] or "").strip()[:64]
+            flip_ev = (qs_ev.get("flip", ["0"])[0] or "0") in ("1", "true", "yes")
+            if not CTX.can_open_live_stream(cid):
+                self._send_json({"ok": False, "busy": True, "error": "摄像头正在被另一会话占用中"}, 409)
+                return
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            try:
+                while CTX.is_live_stream_owner_active(cid):
+                    try:
+                        payload = CTX.capture_pi_live_frame(
+                            flip_seats=flip_ev,
+                            client_id=cid,
+                            omit_image=True,
+                        )
+                    except DeviceBusyError:
+                        time.sleep(0.025)
+                        continue
+                    except Exception as exc:
+                        err_pkt = json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, separators=(",", ":"))
+                        self.wfile.write(f"data: {err_pkt}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        time.sleep(0.25)
+                        continue
+                    if not CTX.is_live_stream_owner_active(cid):
+                        break
+                    msg = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    self.wfile.write(f"data: {msg}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+
         if path.startswith("/api/eval/clip/"):
             clip_id = urllib.parse.unquote(path[len("/api/eval/clip/"):])
             payload = CTX.repo.get_clip_payload(clip_id)
@@ -1209,6 +1277,30 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 return
             body = self._read_json_body(1024) or {}
             self._send_json(CTX.release_pi_camera(client_id=str(body.get("client_id", ""))))
+            return
+
+        if path == "/api/device/backend":
+            if not CTX.is_capture_enabled():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "capture_disabled": True,
+                        "error": "仅本地接入树莓派的终端开放推理后端切换",
+                    },
+                    403,
+                )
+                return
+            body = self._read_json_body(1024) or {}
+            try:
+                res = CTX.set_pi_infer_backend(
+                    profile_id=str(body.get("backend", "")),
+                    client_id=str(body.get("client_id", "")),
+                )
+                self._send_json(res)
+            except DeviceBusyError as exc:
+                self._send_json({"ok": False, "busy": True, "error": str(exc)}, 409)
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         self._send_json({}, 404)

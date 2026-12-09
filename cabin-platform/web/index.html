@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261209c" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261209g" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -168,15 +168,19 @@
       <section id="live-hw-strip" class="live-hw-strip" hidden aria-label="树莓派实时边缘性能遥测">
         <div class="hw-metrics-cluster">
           <div class="hw-gauge">
-            <span class="kpi-label">六模型单帧耗时 / 等效帧率</span>
+            <span class="kpi-label">实测平均帧率</span>
+            <strong id="hw-avg-fps" class="hw-val hw-val-highlight">-- FPS</strong>
+          </div>
+          <div class="hw-gauge">
+            <span class="kpi-label">单帧耗时 / 等效帧率</span>
             <strong id="hw-infer-fps" class="hw-val">-- ms · -- FPS</strong>
           </div>
           <div class="hw-gauge">
-            <span class="kpi-label">树莓派 5 核心温度 / 主频</span>
+            <span class="kpi-label">核心温度 / 主频</span>
             <strong id="hw-cpu-temp" class="hw-val">-- °C · -- GHz</strong>
           </div>
           <div class="hw-gauge">
-            <span class="kpi-label">边缘推理内存占用</span>
+            <span class="kpi-label">推理内存</span>
             <strong id="hw-rss-mb" class="hw-val">-- MB</strong>
           </div>
           <div class="hw-gauge">
@@ -185,6 +189,7 @@
           </div>
         </div>
         <div class="hw-ctrl-cluster">
+          <div id="hw-backend-switcher" class="backend-pill-group" role="group" aria-label="实时推理后端切换" hidden></div>
           <button id="btn-car-live-pause" type="button" class="ctrl-btn" data-accent="aurum">暂停定格</button>
           <button id="btn-car-live-snap" type="button" class="ctrl-btn">单帧重抓</button>
           <button id="btn-car-back-playback" type="button" class="ctrl-btn">切回基准回放</button>
@@ -529,8 +534,8 @@
   </div>
 
   <script src="/tanwei-prism.js"></script>
-  <script src="/js/stage.js?v=20261209f"></script>
-  <script src="/js/twin.js?v=20261209f"></script>
-  <script src="/js/app.js?v=20261209f"></script>
+  <script src="/js/stage.js?v=20261209g"></script>
+  <script src="/js/twin.js?v=20261209g"></script>
+  <script src="/js/app.js?v=20261209g"></script>
 </body>
 </html>

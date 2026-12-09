@@ -37,6 +37,7 @@ try:
 except ImportError:
     ort = None  # type: ignore[assignment]
 
+from .accel_backends import AccelBackendManager, resolve_accel_models_dir
 from .contract import extract_events_and_intervals, normalize_frame
 from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics
 
@@ -432,8 +433,10 @@ def _assign_deduped_front_seats(
 class SixModelCabinEngine:
     """惰性加载六模型 ONNX 会话，多核自适应低延迟运行。"""
 
-    def __init__(self, models_dir: Path) -> None:
+    def __init__(self, models_dir: Path, accel_dir: Optional[Path] = None) -> None:
         self.models_dir = models_dir
+        base_root = Path(__file__).resolve().parent.parent
+        self.accel = AccelBackendManager(accel_dir if accel_dir is not None else resolve_accel_models_dir(base_root))
         self._loaded = False
         self.det_sess: Optional[ort.InferenceSession] = None
         self.pose_sess: Optional[ort.InferenceSession] = None
@@ -443,6 +446,16 @@ class SixModelCabinEngine:
         self.gender_sess: Optional[ort.InferenceSession] = None
         self.reset_live_state()
 
+    def reset_fps_window(self) -> None:
+        self._live_frame_times: Deque[float] = collections.deque(maxlen=24)
+        self._live_infer_ms_hist: Deque[float] = collections.deque(maxlen=24)
+
+    def set_backend(self, profile_id: str) -> Dict[str, Any]:
+        res = self.accel.set_backend(profile_id)
+        self._live_belt_cache.clear()
+        self.reset_fps_window()
+        return res
+
     def reset_live_state(self) -> None:
         self._live_seq = 0
         self._live_cam_seq = -1
@@ -451,6 +464,7 @@ class SixModelCabinEngine:
             "driver": BeltWeightedVoter(5, 0.56),
             "codriver": BeltWeightedVoter(5, 0.56),
         }
+        self._live_belt_cache: Dict[str, Tuple[str, float, int]] = {}
         self._live_hand_tracker = DriverHandTracker(0.25)
         self._live_attr_cache: Dict[str, Tuple[str, str]] = {
             "driver": ("unknown", "unknown"),
@@ -463,6 +477,7 @@ class SixModelCabinEngine:
         self._live_prev_seat_boxes: Dict[str, Optional[List[int]]] = {"left": None, "right": None}
         self._live_prev_box_at: float = 0.0
         self._live_presence_streak: Dict[str, int] = {"driver": 0, "codriver": 0}
+        self.reset_fps_window()
 
     def available_models(self) -> Dict[str, bool]:
         paths = self._model_paths()
@@ -565,9 +580,13 @@ class SixModelCabinEngine:
         )
         arr = (np.asarray(crop, dtype=np.float32) - IMAGENET_MEAN) / IMAGENET_STD
         chw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...])
-        simcc_x, simcc_y = self.pose_sess.run(["simcc_x", "simcc_y"], {"input": chw})
-        sx = simcc_x[0]
-        sy = simcc_y[0]
+        accel_pose = self.accel.get_pose_runner()
+        if accel_pose is not None:
+            sx, sy = accel_pose.infer_simcc(chw[0])
+        else:
+            simcc_x, simcc_y = self.pose_sess.run(["simcc_x", "simcc_y"], {"input": chw})
+            sx = simcc_x[0]
+            sy = simcc_y[0]
         orig_w, orig_h = img_rgb.size
         pts: List[Optional[List[int]]] = []
         upper_scores: List[float] = []
@@ -595,8 +614,20 @@ class SixModelCabinEngine:
         pts, _ = self._run_rtmpose_with_conf(img_rgb, box, kp_th=kp_th)
         return pts
 
-    def _run_belt(self, img_rgb: Image.Image, box: List[int], kps: List[Optional[List[int]]]) -> Tuple[str, float]:
+    def _run_belt(
+        self,
+        img_rgb: Image.Image,
+        box: List[int],
+        kps: List[Optional[List[int]]],
+        role: str = "driver",
+        allow_cache: bool = False,
+    ) -> Tuple[str, float]:
         assert self.belt_sess is not None
+        if allow_cache and self.accel.active_id != "gpu_v3d_hetero":
+            cached = self._live_belt_cache.get(role)
+            if cached is not None and (self._live_seq - cached[2]) < 3:
+                return cached[0], cached[1]
+
         orig_w, orig_h = img_rgb.size
         shoulders = [kps[i] for i in (5, 6) if i < len(kps) and kps[i] is not None]
         hips = [kps[i] for i in (11, 12) if i < len(kps) and kps[i] is not None]
@@ -633,7 +664,14 @@ class SixModelCabinEngine:
 
         gray = img_rgb.crop(crop_box).convert("L").resize((96, 128), Image.BILINEAR)
         arr = (np.asarray(gray, dtype=np.float32) / 255.0 - 0.42) / 0.26
-        inp = np.ascontiguousarray(arr[None, None, ...])
+        arr_3d = np.ascontiguousarray(arr[None, ...])
+        accel_belt = self.accel.run_accel_belt(role, arr_3d)
+        if accel_belt is not None:
+            lbl, conf = accel_belt
+            self._live_belt_cache[role] = (lbl, conf, self._live_seq)
+            return lbl, conf
+
+        inp = arr_3d[None, ...]
         in_name = self.belt_sess.get_inputs()[0].name
         logits = self.belt_sess.run(None, {in_name: inp})[0][0]
         m = float(np.max(logits))
@@ -645,6 +683,7 @@ class SixModelCabinEngine:
         # 抑制深色衣物褶皱造成的低置信度假系带波动
         if lbl != "unfastened" and conf < 0.50:
             conf *= 0.65
+        self._live_belt_cache[role] = (lbl, conf, self._live_seq)
         return lbl, conf
 
     def _detect_faces(self, img_rgb: Image.Image, conf_th: float = 0.65) -> List[List[int]]:
@@ -1068,6 +1107,7 @@ class SixModelCabinEngine:
             if not cand:
                 self._live_presence_streak[role] = 0
                 self._live_attr_cache[role] = ("unknown", "unknown")
+                self._live_belt_cache.pop(role, None)
                 self._live_smoothers[role].reset()
                 info[role] = {"present": False, "belt": "unknown", "age": "unknown", "gender": "unknown"}
                 continue
@@ -1081,7 +1121,7 @@ class SixModelCabinEngine:
             pbox = cand["box"]
             raw_kps = cand.get("_kps") or self._run_rtmpose(img, pbox, kp_th=0.28)
             kps = self._live_smoothers[role].update(raw_kps, elapsed_t)
-            belt_raw, belt_prob = self._run_belt(img, pbox, kps)
+            belt_raw, belt_prob = self._run_belt(img, pbox, kps, role=role, allow_cache=True)
             belt_voted = self._live_belt_voters[role].update(belt_raw, belt_prob)
 
             age_lbl, gen_lbl = self._live_attr_cache[role]
@@ -1097,9 +1137,20 @@ class SixModelCabinEngine:
 
         drv_pts = front_pose["driver"]["points"] if front_pose["driver"] else []
         hand_now, hand_side = self._live_hand_tracker.update(drv_pts, elapsed_t)
+        done_mono = time.monotonic()
         infer_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         fps_equiv = round(1000.0 / max(infer_ms, 1.0), 1)
+        if self._live_frame_times and (done_mono - self._live_frame_times[-1]) > 1.8:
+            self.reset_fps_window()
+        self._live_frame_times.append(done_mono)
+        self._live_infer_ms_hist.append(infer_ms)
+        avg_infer_ms = round(sum(self._live_infer_ms_hist) / len(self._live_infer_ms_hist), 1)
+        if len(self._live_frame_times) >= 2 and (self._live_frame_times[-1] - self._live_frame_times[0]) >= 0.015:
+            avg_fps = round((len(self._live_frame_times) - 1) / (self._live_frame_times[-1] - self._live_frame_times[0]), 1)
+        else:
+            avg_fps = fps_equiv
 
+        active_spec = self.accel.active_spec()
         frame_obj = normalize_frame({
             "frame_id": self._live_seq,
             "sourceTime": elapsed_t,
@@ -1116,14 +1167,18 @@ class SixModelCabinEngine:
             "driver_hand_side": hand_side,
             "front_pose": front_pose,
             "detections": dets,
-        }, self._live_seq, fps_equiv, [w, h])
+        }, self._live_seq, avg_fps, [w, h])
 
         resp_payload: Dict[str, Any] = {
             "ok": True,
             "seq": self._live_seq,
             "source": source_desc,
+            "backend": self.accel.active_id,
+            "backend_label": active_spec["label"],
             "infer_ms": infer_ms,
+            "avg_infer_ms": avg_infer_ms,
             "fps_equiv": fps_equiv,
+            "avg_fps": avg_fps,
             "pose_size": [w, h],
             "hardware": read_local_hardware_metrics(),
             "frame": frame_obj,
