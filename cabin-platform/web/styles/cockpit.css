@@ -1129,32 +1129,123 @@ a.clean-git-hash:hover {
   color: var(--tanwei-color-aurum);
 }
 
-/* 六维评价指标体系对照表 */
+/* 六维评价指标体系对照表（香槟金外框 + 金色行列分割线 + 左侧类别合并高亮） */
 .spec-table-wrap {
   overflow-x: auto;
-  border-radius: var(--tanwei-radius-sm);
-  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 32%, transparent);
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 58%, transparent);
+  background: rgba(9, 13, 21, 0.78);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--tanwei-color-aurum-bright) 28%, transparent),
+    0 10px 26px rgba(0, 0, 0, 0.32);
 }
 
 .spec-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .spec-table th,
 .spec-table td {
-  padding: 9px 12px;
+  padding: 10px 14px;
   text-align: left;
-  border-bottom: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 70%, transparent);
+  border: 0;
   vertical-align: middle;
 }
 
-.spec-table th {
-  background: color-mix(in srgb, var(--tanwei-color-aurum) 12%, var(--tanwei-color-bg-elevated, #0d121c));
+/* 纵向金色列分割线 */
+.spec-table th:not(:last-child),
+.spec-table td:not(:last-child) {
+  border-right: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 30%, transparent);
+}
+
+/* 左侧第一列（合并类别列）强化金色竖线与暖金底色 */
+.spec-table thead th:first-child,
+.spec-table td[rowspan] {
+  border-right: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 52%, transparent);
+}
+
+.spec-table thead th {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--tanwei-color-aurum) 18%, var(--tanwei-color-bg-elevated, #0d121c)) 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 10%, var(--tanwei-color-bg-elevated, #0d121c)) 100%
+  );
   color: var(--tanwei-color-aurum-bright);
   font-weight: 600;
+  letter-spacing: 0.02em;
   white-space: nowrap;
+  border-bottom: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 62%, transparent);
+}
+
+/* 同类别内部子行：柔和金色细分割线 */
+.spec-table tbody tr:not(:first-child) > td {
+  border-top: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 24%, transparent);
+}
+
+/* 六大类别之间的分组边界：醒目贯穿金色横线 */
+.spec-table tbody tr.cat-group-start > td {
+  border-top: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 56%, transparent);
+}
+
+.spec-table td[rowspan] {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tanwei-color-aurum) 9%, rgba(13, 18, 28, 0.92)) 0%,
+    color-mix(in srgb, var(--tanwei-color-aurum) 4%, rgba(13, 18, 28, 0.78)) 100%
+  );
+  width: 23%;
+  min-width: 210px;
+}
+
+.spec-table td[rowspan] strong {
+  color: var(--tanwei-color-aurum-bright);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-block;
+  margin-bottom: 4px;
+}
+
+.spec-table td[rowspan] .time-readout {
+  display: block;
+  font-family: var(--tanwei-font-sans);
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--tanwei-color-text-secondary);
+}
+
+.spec-table td.spec-metric-col {
+  color: var(--tanwei-color-text-primary);
+  font-weight: 500;
+  width: 26%;
+  min-width: 220px;
+}
+
+#tool-panel-spec .spec-table td.spec-metric-col {
+  width: 22%;
+  min-width: 195px;
+}
+
+#tool-panel-spec .spec-table td:last-child {
+  white-space: nowrap;
+  color: var(--tanwei-color-text-secondary);
+}
+
+.spec-table tbody tr:hover > td:not([rowspan]) {
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 5%, transparent);
+}
+
+.spec-table code {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tanwei-color-aurum-bright);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 34%, transparent);
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
 .spec-tag {
