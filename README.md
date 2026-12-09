@@ -13,8 +13,12 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 # 树莓派车载屏纯净终端模式：python server.py --host 127.0.0.1 --port 18768 --car-screen
 ```
 
-- 团队四大板块代码领地分工、合并请求工作流与六维 16 项评价指标定义：[cabin-platform/研发协作分工与六维评价指标方案.md](cabin-platform/研发协作分工与六维评价指标方案.md)
-- 平台快速启动说明：[cabin-platform/README.md](cabin-platform/README.md)
+- 平台快速启动与四大板块具体任务说明：[cabin-platform/README.md](cabin-platform/README.md)
+  - [01 · 树莓派帧率与功耗任务指南](cabin-platform/README.md#module-01)（`engine/local_infer.py` · `engine/pi_bridge.py`）
+  - [02 · 测试与评价指标任务指南](cabin-platform/README.md#module-02)（`engine/metrics_eval.py` · `data/eval/`）
+  - [03 · 大模型态势介入任务指南](cabin-platform/README.md#module-03)（`engine/llm_copilot.py`）
+  - [04 · 前端视觉与交互任务指南](cabin-platform/README.md#module-04)（`web/index.html` · `web/js/` · `web/styles/`）
+- 团队六维 16 项评价指标完整定义：[cabin-platform/研发协作分工与六维评价指标方案.md](cabin-platform/研发协作分工与六维评价指标方案.md)
 
 ---
 

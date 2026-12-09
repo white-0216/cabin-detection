@@ -750,10 +750,37 @@ html, body {
   box-shadow: inset 0 2px 0 0 var(--tanwei-color-aurum-bright);
 }
 
+.module-tab-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .module-tab-title {
   font-size: 14.5px;
   font-weight: 600;
   color: var(--tanwei-color-text-primary);
+}
+
+.module-tab-gh {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--tanwei-color-aurum);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 36%, transparent);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 8%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.module-tab-gh:hover {
+  color: #0b0f17;
+  background: var(--tanwei-color-aurum-bright);
+  border-color: var(--tanwei-color-aurum-bright);
 }
 
 .module-tab-card[data-active="true"] .module-tab-title {
@@ -791,9 +818,43 @@ html, body {
 
 .focus-top-left {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 14px;
   flex-wrap: wrap;
+}
+
+.team-file-link {
+  color: var(--tanwei-color-aurum);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--tanwei-color-aurum) 45%, transparent);
+  text-underline-offset: 3px;
+  transition: color 0.14s ease;
+}
+
+.team-file-link:hover {
+  color: var(--tanwei-color-aurum-bright);
+  text-decoration-color: var(--tanwei-color-aurum-bright);
+}
+
+.gh-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--tanwei-radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--tanwei-color-aurum-bright);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 52%, transparent);
+  transition: all 0.15s ease;
+}
+
+.gh-guide-btn:hover {
+  color: #0b0f17;
+  background: var(--tanwei-color-aurum-bright);
+  border-color: var(--tanwei-color-aurum-bright);
 }
 
 .focus-module-name {
@@ -1005,6 +1066,12 @@ html, body {
   border-radius: 4px;
   background: rgba(78, 227, 212, 0.12);
   color: #4ee3d4;
+  text-decoration: none;
+}
+
+a.clean-git-hash:hover {
+  background: rgba(78, 227, 212, 0.24);
+  text-decoration: underline;
 }
 
 .clean-upd-metric {

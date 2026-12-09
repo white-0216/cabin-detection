@@ -17,12 +17,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 SCHEMA_VERSION = 4
+GITHUB_REPO_URL = "https://github.com/white-0216/cabin-detection"
+GITHUB_README_BASE = f"{GITHUB_REPO_URL}/blob/main/cabin-platform/README.md"
 
 DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
     {
         "id": "pi_fps",
         "title": "01 · 树莓派帧率与功耗",
         "files": "engine/local_infer.py · engine/pi_bridge.py",
+        "readme_url": f"{GITHUB_README_BASE}#module-01",
+        "file_links": [
+            {"label": "engine/local_infer.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/local_infer.py"},
+            {"label": "engine/pi_bridge.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/pi_bridge.py"},
+        ],
         "metric_value": "228 ms (~4.4 FPS) · 内存 188 MB",
         "done_items": [
             "树莓派 /dev/video0 硬件流直采已跑通",
@@ -50,6 +57,11 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "id": "testing",
         "title": "02 · 测试与评价指标",
         "files": "engine/metrics_eval.py · data/eval/",
+        "readme_url": f"{GITHUB_README_BASE}#module-02",
+        "file_links": [
+            {"label": "engine/metrics_eval.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/metrics_eval.py"},
+            {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
+        ],
         "metric_value": "5 段正视基准 · 检出 100% / 误报 0%",
         "done_items": [
             "内置 5 段车内正视基准视频与真值",
@@ -77,6 +89,10 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "id": "llm",
         "title": "03 · 大模型态势介入",
         "files": "engine/llm_copilot.py",
+        "readme_url": f"{GITHUB_README_BASE}#module-03",
+        "file_links": [
+            {"label": "engine/llm_copilot.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/llm_copilot.py"},
+        ],
         "metric_value": "本地规则兜底 (<2 ms) · 云端接口就绪",
         "done_items": [
             "前排帧级遥测与告警上下文已打通",
@@ -104,6 +120,12 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "id": "frontend",
         "title": "04 · 前端视觉与交互",
         "files": "web/index.html · web/js/ · web/styles/",
+        "readme_url": f"{GITHUB_README_BASE}#module-04",
+        "file_links": [
+            {"label": "web/index.html", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/web/index.html"},
+            {"label": "web/js/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/js"},
+            {"label": "web/styles/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/styles"},
+        ],
         "metric_value": "60Hz 双席孪生 · 1280×800 车载屏适配",
         "done_items": [
             "左实景原片与右双席数字孪生同步渲染",
@@ -264,9 +286,15 @@ class TeamProgressHub:
         with self._lock:
             data = self._read_raw()
         git_map = self._scan_git_commits()
+        default_meta = {d["id"]: d for d in DEFAULT_TEAM_GROUPS}
         groups_out: List[Dict[str, Any]] = []
         for g in data.get("groups", []):
             g_copy = json.loads(json.dumps(g, ensure_ascii=False))
+            d_meta = default_meta.get(g_copy.get("id"), {})
+            if "readme_url" in d_meta:
+                g_copy["readme_url"] = d_meta["readme_url"]
+            if "file_links" in d_meta:
+                g_copy["file_links"] = d_meta["file_links"]
             web_updates = g_copy.get("updates") or []
             git_updates = git_map.get(g_copy["id"]) or []
             seen_ids = {u.get("id") for u in web_updates}
@@ -281,6 +309,7 @@ class TeamProgressHub:
             "eval_clip_count": eval_clip_count,
             "defense_date": "2026-12-25",
             "repo_target": "white-0216/cabin-detection",
+            "github_url": GITHUB_REPO_URL,
         }
 
     def update_group(self, payload: Dict[str, Any]) -> Dict[str, Any]:
