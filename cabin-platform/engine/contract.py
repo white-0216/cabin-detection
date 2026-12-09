@@ -119,6 +119,8 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
     driver_present = bool(raw.get("driver_present", False))
     codriver_present = bool(raw.get("codriver_present", False))
     hand_raised = bool(raw.get("driver_hand_raised") is True)
+    raw_hand_side = raw.get("driver_hand_side")
+    hand_side = raw_hand_side if (hand_raised and raw_hand_side in ("left", "right", "both")) else None
     codriver_abnormal = bool(raw.get("codriver_abnormal", False))
 
     belt_warn = (
@@ -158,6 +160,7 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
         "codriver_age": raw.get("codriver_age") or "unknown",
         "codriver_gender": raw.get("codriver_gender") or "unknown",
         "driver_hand_raised": hand_raised,
+        "driver_hand_side": hand_side,
         "belt_warning": belt_warn,
         "front_pose": compact_pose,
     }

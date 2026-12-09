@@ -267,21 +267,39 @@
         ctx.restore();
       }
 
-      // 3. 左右双臂骨骼与离盘抬手脉冲告警高亮
-      const leftRaised = spec.handAlert && (!spec.handSide || spec.handSide === "left");
-      const rightRaised = spec.handAlert && (!spec.handSide || spec.handSide === "right");
-      // 若 handSide 未特指，高亮更高的一侧手腕
+      // 3. 左右双臂骨骼与单手/双手离盘抬手脉冲告警高亮（支持左右独立或双手同时变红）
+      const shSpanRef = (lSh && rSh) ? Math.hypot(lSh[0] - rSh[0], lSh[1] - rSh[1]) : 56;
+      const lArmRef = (lSh && lElb) ? Math.max(18, Math.hypot(lSh[0] - lElb[0], lSh[1] - lElb[1])) : Math.max(24, shSpanRef * 0.82);
+      const rArmRef = (rSh && rElb) ? Math.max(18, Math.hypot(rSh[0] - rElb[0], rSh[1] - rElb[1])) : Math.max(24, shSpanRef * 0.82);
+      const lGeomRaised =
+        (lSh && lWri && ((lSh[1] - lWri[1]) / lArmRef >= -0.15)) ||
+        (!lWri && lSh && lElb && ((lSh[1] - lElb[1]) / Math.max(24, shSpanRef * 0.82) >= 0.10));
+      const rGeomRaised =
+        (rSh && rWri && ((rSh[1] - rWri[1]) / rArmRef >= -0.15)) ||
+        (!rWri && rSh && rElb && ((rSh[1] - rElb[1]) / Math.max(24, shSpanRef * 0.82) >= 0.10));
+
       let highlightLeft = false;
       let highlightRight = false;
       if (spec.handAlert) {
-        if (spec.handSide === "left") highlightLeft = true;
-        else if (spec.handSide === "right") highlightRight = true;
-        else if (lWri && rWri) {
-          if (lWri[1] <= rWri[1]) highlightLeft = true;
-          else highlightRight = true;
+        if (spec.handSide === "both") {
+          highlightLeft = true;
+          highlightRight = true;
         } else {
-          highlightLeft = Boolean(lWri || leftRaised);
-          highlightRight = Boolean(rWri || rightRaised);
+          if (spec.handSide === "left" || lGeomRaised) highlightLeft = true;
+          if (spec.handSide === "right" || rGeomRaised) highlightRight = true;
+        }
+        if (!highlightLeft && !highlightRight) {
+          if (lWri && rWri) {
+            if (lWri[1] <= rWri[1]) highlightLeft = true;
+            if (rWri[1] <= lWri[1]) highlightRight = true;
+          } else {
+            highlightLeft = Boolean(lWri || lElb);
+            highlightRight = Boolean(rWri || rElb);
+          }
+          if (!highlightLeft && !highlightRight) {
+            highlightLeft = true;
+            highlightRight = true;
+          }
         }
       }
 
@@ -300,33 +318,50 @@
       drawJointNode(ctx, lWri, lArmColor, highlightLeft ? 4.8 : 3.8);
       drawJointNode(ctx, rWri, rArmColor, highlightRight ? 4.8 : 3.8);
 
-      // 危险抬手手腕脉冲靶圈
-      const alertWrist = highlightLeft ? lWri : (highlightRight ? rWri : null);
-      if (alertWrist) {
+      // 危险抬手手腕脉冲靶圈（双手同时抬起时双腕同步显示红色脉冲靶圈）
+      const alertWrists = [];
+      if (highlightLeft && (lWri || lElb)) alertWrists.push(lWri || lElb);
+      if (highlightRight && (rWri || rElb)) alertWrists.push(rWri || rElb);
+      if (alertWrists.length > 0) {
         const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.01);
         const rOuter = 11 + pulse * 5;
         ctx.save();
         ctx.strokeStyle = alertColor;
         ctx.lineWidth = 1.8;
         ctx.globalAlpha = 0.85 - pulse * 0.35;
-        ctx.beginPath();
-        ctx.arc(alertWrist[0], alertWrist[1], rOuter, 0, Math.PI * 2);
-        ctx.stroke();
-
+        for (const aw of alertWrists) {
+          ctx.beginPath();
+          ctx.arc(aw[0], aw[1], rOuter, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1.0;
         ctx.font = "600 11px 'AlimamaFangYuanTiVF', 'Plus Jakarta Sans', sans-serif";
-        const tag = "离盘告警";
-        const tw = ctx.measureText(tag).width;
-        const tx = Math.max(6, Math.min(spec.stageW - tw - 16, alertWrist[0] - tw * 0.5 - 5));
-        const ty = Math.max(20, alertWrist[1] - rOuter - 8);
-        ctx.fillStyle = "rgba(32, 8, 12, 0.84)";
-        ctx.strokeStyle = "rgba(255, 94, 98, 0.85)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(tx, ty - 13, tw + 10, 17, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#ff9ea1";
-        ctx.fillText(tag, tx + 5, ty - 1);
+        const drawAlertTag = (anchorPt, tagText) => {
+          const tw = ctx.measureText(tagText).width;
+          const tx = Math.max(6, Math.min(spec.stageW - tw - 16, anchorPt[0] - tw * 0.5 - 5));
+          const ty = Math.max(20, anchorPt[1] - rOuter - 8);
+          ctx.fillStyle = "rgba(32, 8, 12, 0.84)";
+          ctx.strokeStyle = "rgba(255, 94, 98, 0.85)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(tx, ty - 13, tw + 10, 17, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ff9ea1";
+          ctx.fillText(tagText, tx + 5, ty - 1);
+        };
+        if (alertWrists.length === 2 && Math.abs(alertWrists[0][0] - alertWrists[1][0]) < 92) {
+          const midPt = [
+            (alertWrists[0][0] + alertWrists[1][0]) * 0.5,
+            Math.min(alertWrists[0][1], alertWrists[1][1])
+          ];
+          drawAlertTag(midPt, "双手离盘告警");
+        } else if (alertWrists.length === 2) {
+          drawAlertTag(alertWrists[0], "离盘告警");
+          drawAlertTag(alertWrists[1], "离盘告警");
+        } else {
+          drawAlertTag(alertWrists[0], (highlightLeft && highlightRight) ? "双手离盘告警" : "离盘告警");
+        }
         ctx.restore();
       }
 

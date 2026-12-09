@@ -647,6 +647,73 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             server.capture_pi_camera_jpeg = orig_cap  # type: ignore[assignment]
             self.ctx.engine.infer_single_jpeg = orig_infer  # type: ignore[method-assign]
 
+    def test_dual_hand_off_wheel_warning_and_contract_side_preservation(self) -> None:
+        """单手/双手抬起告警：DriverHandTracker 支持 left/right/both，且 normalize_frame 保留 driver_hand_side 供双视口双臂变红。"""
+        from engine.contract import normalize_frame
+        from engine.local_infer import DriverHandTracker
+
+        # 构造标准前排主驾骨架（鼻 0，左肩肘腕 5/7/9，右肩肘腕 6/8/10）
+        base_pts = [None] * 17
+        base_pts[0] = [320, 110]
+        base_pts[5] = [370, 190]
+        base_pts[6] = [270, 190]
+        base_pts[7] = [405, 255]
+        base_pts[8] = [235, 255]
+
+        # 1. 正常双手握盘（手腕显著低于双肩）-> 不告警
+        trk = DriverHandTracker(0.25)
+        normal_pts = list(base_pts)
+        normal_pts[9] = [385, 295]
+        normal_pts[10] = [255, 295]
+        self.assertEqual(trk.update(normal_pts, 0.0), (False, None))
+        self.assertEqual(trk.update(normal_pts, 0.4), (False, None))
+
+        # 2. 仅单手（左手）抬起超过 0.25s -> (True, "left")
+        left_pts = list(normal_pts)
+        left_pts[7] = [415, 175]
+        left_pts[9] = [405, 115]
+        self.assertEqual(trk.update(left_pts, 1.0), (False, "left"))
+        self.assertEqual(trk.update(left_pts, 1.3), (True, "left"))
+
+        # 3. 双手同时抬起（即使一侧略高、另一侧在胸肩高度或一侧手腕越出顶边仅剩高抬肘部）-> (True, "both")
+        both_pts = list(left_pts)
+        both_pts[8] = [225, 180]
+        both_pts[10] = [235, 195]  # 锁骨胸肩高度离盘 (lift >= -0.12)
+        self.assertEqual(trk.update(both_pts, 1.4), (True, "both"))
+
+        clipped_top_both = list(left_pts)
+        clipped_top_both[8] = [225, 165]  # 右肘已高抬超过肩线，右腕越出 360px 顶边为 None
+        clipped_top_both[10] = None
+        self.assertEqual(trk.update(clipped_top_both, 1.5), (True, "both"))
+
+        # 4. normalize_frame 必须完整保留 driver_hand_side ("left" / "right" / "both")，未告警时置为 None
+        nf_both = normalize_frame(
+            {
+                "frame_id": 8,
+                "sourceTime": 1.5,
+                "driver_present": True,
+                "codriver_present": False,
+                "driver_belt_status": "fastened",
+                "driver_hand_raised": True,
+                "driver_hand_side": "both",
+                "front_pose": {"driver": {"box": [160, 40, 320, 300], "points": both_pts}, "codriver": None},
+            },
+            8,
+            25.0,
+            [640, 360],
+        )
+        self.assertTrue(nf_both["driver_hand_raised"])
+        self.assertEqual(nf_both["driver_hand_side"], "both")
+
+        nf_calm = normalize_frame(
+            {"frame_id": 9, "sourceTime": 1.6, "driver_present": True, "driver_hand_raised": False, "driver_hand_side": "both"},
+            9,
+            25.0,
+            [640, 360],
+        )
+        self.assertFalse(nf_calm["driver_hand_raised"])
+        self.assertIsNone(nf_calm["driver_hand_side"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
