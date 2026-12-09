@@ -123,7 +123,8 @@
       }
 
       let maxDelta = 0;
-      const alpha = 0.45;
+      const microDist = Math.max(3.0, srcW * 0.007);
+      const fastDist = Math.max(15.0, srcW * 0.028);
       for (let i = 0; i < Math.min(13, targetPts.length); i++) {
         const tp = targetPts[i];
         if (!Array.isArray(tp) || tp.length < 2) {
@@ -141,6 +142,9 @@
           cur[i] = [tx, ty];
           continue;
         }
+        // 微幅抖动保持阻尼平滑，主动挥手/转头自动拉高响应系数至 0.90 实现零拖尾紧贴实景
+        const ratio = dist <= microDist ? 0 : Math.min(1, (dist - microDist) / Math.max(1, fastDist - microDist));
+        const alpha = 0.48 + ratio * 0.42;
         cur[i][0] += (tx - cur[i][0]) * alpha;
         cur[i][1] += (ty - cur[i][1]) * alpha;
         if (dist > maxDelta) maxDelta = dist;

@@ -22,6 +22,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -671,6 +672,13 @@ RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)")
 class CabinHTTPHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write(f"[cabin] {self.address_string()} - {fmt % args}\n")
 
@@ -987,6 +995,9 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 return
             last_seq = -1
             try:
+                # 先发首边界，随后每帧尾部紧跟下一边界单包合并冲刷，使 Chromium 无需等下一帧到达即可立即解码渲染当前帧
+                self.wfile.write(b"--cabinframe\r\n")
+                self.wfile.flush()
                 while CTX.is_live_stream_owner_active(cid):
                     jpg, seq = grab_local_mjpeg_frame(last_seen_seq=last_seq, wait_sec=0.35)
                     if not CTX.is_live_stream_owner_active(cid):
@@ -994,14 +1005,13 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                     if not jpg or seq == last_seq:
                         continue
                     last_seq = seq
-                    part_hdr = (
-                        b"--cabinframe\r\n"
+                    frame_pkt = (
                         b"Content-Type: image/jpeg\r\n"
                         + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                        + jpg
+                        + b"\r\n--cabinframe\r\n"
                     )
-                    self.wfile.write(part_hdr)
-                    self.wfile.write(jpg)
-                    self.wfile.write(b"\r\n")
+                    self.wfile.write(frame_pkt)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
