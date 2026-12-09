@@ -476,6 +476,60 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         finally:
             st_csv.close()
 
+    def test_mjpeg_exif_thumbnail_parser_and_transient_capture_retry(self) -> None:
+        """UVC MJPEG 含内嵌 EXIF 缩略图时不提前截断半帧；单帧偶发损坏时服务端自动重试下一帧自愈。"""
+        from engine.local_infer import LocalV4L2CameraStream
+
+        inner_thumb = b"\xff\xd8\xff\xdb\x00\x04\x11\x22\xff\xda\x00\x04\x01\x00\xaa\xbb\xff\xd9"
+        app1_payload = b"Exif\x00\x00" + inner_thumb
+        app1_len = len(app1_payload) + 2
+        outer_jpg = (
+            b"\xff\xd8"
+            + b"\xff\xe1"
+            + app1_len.to_bytes(2, "big")
+            + app1_payload
+            + b"\xff\xdb\x00\x04\x33\x44"
+            + b"\xff\xda\x00\x04\x01\x00"
+            + (b"\x55" * 1300)
+            + b"\xff\xd9"
+        )
+        stream_buf = bytearray(b"\x00\x00" + outer_jpg + b"\xff\xd8\xff\xe0")
+        extracted = LocalV4L2CameraStream._extract_next_jpeg(stream_buf)
+        self.assertEqual(extracted, outer_jpg)
+        self.assertEqual(bytes(stream_buf), b"\xff\xd8\xff\xe0")
+
+        attempts = {"n": 0}
+
+        def flaky_capture(_bridge: object) -> tuple[bytes, str]:
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise OSError("transient UVC packet glitch")
+            return b"VALID_MOCK_JPG", "mock-v4l2"
+
+        self.ctx.pi_bridge.has_local_v4l2_camera = lambda: True  # type: ignore[method-assign]
+        self.ctx.pi_bridge.is_capture_enabled = lambda: True  # type: ignore[method-assign]
+        orig_cap = server.capture_pi_camera_jpeg
+        orig_infer = self.ctx.engine.infer_single_jpeg
+        try:
+            server.capture_pi_camera_jpeg = flaky_capture  # type: ignore[assignment]
+            self.ctx.engine.infer_single_jpeg = lambda raw, src, flip_seats=False, omit_image=False: {  # type: ignore[method-assign]
+                "ok": True,
+                "seq": 1,
+                "source": src,
+                "infer_ms": 62.5,
+                "fps_equiv": 16.0,
+                "pose_size": [640, 360],
+                "image_omitted": bool(omit_image),
+                "frame": {"target_count": 1},
+            }
+            st_ok, data_ok = self._post_json("/api/device/capture", {"client_id": "uvc-retry-client", "omit_image": True})
+            self.assertEqual(st_ok, 200)
+            self.assertTrue(data_ok.get("ok"))
+            self.assertEqual(attempts["n"], 2)
+        finally:
+            server.capture_pi_camera_jpeg = orig_cap  # type: ignore[assignment]
+            self.ctx.engine.infer_single_jpeg = orig_infer  # type: ignore[method-assign]
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

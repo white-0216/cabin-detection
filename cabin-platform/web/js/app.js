@@ -14,6 +14,7 @@
     captureEnabled: false,
     mjpegStreamAvailable: false,
     liveStreamActive: false,
+    lastLiveDataUrl: "",
     mayHoldCaptureLease: false,
     liveReleasePromise: null,
     liveRunning: false,
@@ -1259,23 +1260,33 @@
   }
 
   function detachLiveMjpegStream(freezeCurrentFrame = false) {
-    if (!state.liveStreamActive && !(liveImg.src && liveImg.src.includes("/api/device/stream.mjpg"))) {
+    const isMjpegSrc = Boolean(liveImg.src && liveImg.src.includes("/api/device/stream.mjpg"));
+    if (!state.liveStreamActive && !isMjpegSrc) {
       return;
     }
     state.liveStreamActive = false;
     liveImg.onload = null;
     liveImg.onerror = null;
-    if (freezeCurrentFrame && !liveImg.hidden && liveImg.naturalWidth > 0 && liveImg.naturalHeight > 0) {
+    const keepVisibleFrame = Boolean(freezeCurrentFrame || !liveImg.hidden);
+    if (keepVisibleFrame && liveImg.naturalWidth > 0 && liveImg.naturalHeight > 0) {
       try {
         const snap = document.createElement("canvas");
         snap.width = liveImg.naturalWidth;
         snap.height = liveImg.naturalHeight;
         snap.getContext("2d").drawImage(liveImg, 0, 0);
-        liveImg.src = snap.toDataURL("image/jpeg", 0.9);
-        return;
+        const dataUrl = snap.toDataURL("image/jpeg", 0.9);
+        if (dataUrl && dataUrl.length > 128) {
+          state.lastLiveDataUrl = dataUrl;
+          liveImg.src = dataUrl;
+          return;
+        }
       } catch (_) {}
     }
-    if (!freezeCurrentFrame) {
+    if (keepVisibleFrame && state.lastLiveDataUrl) {
+      liveImg.src = state.lastLiveDataUrl;
+      return;
+    }
+    if (!keepVisibleFrame) {
       liveImg.removeAttribute("src");
     }
   }
@@ -1289,18 +1300,24 @@
     };
     liveImg.onerror = () => {
       state.liveStreamActive = false;
+      if (state.lastLiveDataUrl && !liveImg.hidden) {
+        liveImg.src = state.lastLiveDataUrl;
+      }
     };
     liveImg.src = `/api/device/stream.mjpg?client_id=${encodeURIComponent(CLIENT_ID)}&t=${Date.now()}`;
   }
 
   function exitLiveSnapshotView() {
-    detachLiveMjpegStream(false);
     stageRenderer.resetSmoothing();
     if (!liveImg.hidden) {
       liveImg.hidden = true;
       video.hidden = false;
+      detachLiveMjpegStream(false);
+      liveImg.removeAttribute("src");
       state.liveFrame = null;
       renderActiveFrame();
+    } else {
+      detachLiveMjpegStream(false);
     }
   }
 
@@ -1445,14 +1462,26 @@
         return false;
       }
       if (!resp.ok || !data.ok) {
+        const hasFrame = !liveImg.hidden && Boolean(state.liveFrame || state.lastLiveDataUrl);
         const banner = el("hud-banner");
+        if (isLoop) {
+          // 连续巡检中偶发单帧 UVC 包异常时绝不终止循环或清空画面，保留最后画面并自动恢复下一帧
+          if (banner) {
+            banner.hidden = false;
+            banner.dataset.level = "warning";
+            banner.textContent = hasFrame ? "单帧采样波动 · 正在自动恢复…" : (data.error || "正在等待摄像头就绪…");
+          }
+          if (el("car-cam-source-text") && hasFrame) {
+            el("car-cam-source-text").textContent = "单帧采样波动 · 已保留画面并自动恢复下一帧…";
+          }
+          return false;
+        }
         if (banner) {
           banner.hidden = false;
-          banner.dataset.level = "danger";
-          banner.textContent = !liveImg.hidden ? "异常中断 · 最后一帧" : (data.error || "检测异常 · 未收到画面");
+          banner.dataset.level = "warning";
+          banner.textContent = hasFrame ? "抓拍失败，请重试 · 保留最后画面" : (data.error || "抓拍失败，请重试");
         }
         toast(data.error || "树莓派实拍未就绪", "warning");
-        stopLiveLoop(true, false);
         return false;
       }
 
@@ -1467,6 +1496,7 @@
             throw new Error("empty decoded image");
           }
           decodedSrc = decoded.src;
+          state.lastLiveDataUrl = decodedSrc;
         } catch (_) {
           if (state.liveRunEpoch !== callEpoch) return false;
           const hasFrame = !liveImg.hidden && Boolean(state.liveFrame);

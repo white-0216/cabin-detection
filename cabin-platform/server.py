@@ -604,10 +604,21 @@ class AppContext:
         try:
             if expired:
                 self.engine.reset_live_state()
-            raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
-            if omit_image:
-                return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, omit_image=True)
-            return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+            last_exc: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
+                    if omit_image:
+                        return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, omit_image=True)
+                    return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        time.sleep(0.035)
+                        continue
+                    raise
+            assert last_exc is not None
+            raise last_exc
         finally:
             with self._live_meta_lock:
                 self._live_capturing = False
