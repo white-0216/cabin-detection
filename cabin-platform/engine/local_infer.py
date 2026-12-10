@@ -37,9 +37,81 @@ try:
 except ImportError:
     ort = None  # type: ignore[assignment]
 
-from .accel_backends import AccelBackendManager, resolve_accel_models_dir
+from .accel_backends import AccelBackendManager, pin_current_thread_if_pi5, resolve_accel_models_dir
 from .contract import extract_events_and_intervals, normalize_frame
 from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics
+
+
+class _TurboJpegFastDecoder:
+    """利用树莓派系统内置 libturbojpeg.so.0 NEON SIMD 直解 640x360 MJPEG（~1.7ms vs PIL 4.3ms），无库环境自动无缝回退 PIL。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._tj: Any = None
+        self._handle: Any = None
+        self._init_attempted = False
+
+    def _ensure_lib(self) -> bool:
+        if self._init_attempted:
+            return self._handle is not None
+        self._init_attempted = True
+        if os.name == "nt":
+            return False
+        try:
+            import ctypes
+            for soname in ("/usr/lib/aarch64-linux-gnu/libturbojpeg.so.0", "libturbojpeg.so.0"):
+                try:
+                    lib = ctypes.CDLL(soname)
+                    break
+                except OSError:
+                    lib = None
+            if lib is None:
+                return False
+            lib.tjInitDecompress.restype = ctypes.c_void_p
+            lib.tjDecompressHeader3.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong,
+                ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+            ]
+            lib.tjDecompress2.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong,
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ]
+            handle = lib.tjInitDecompress()
+            if not handle:
+                return False
+            self._tj = lib
+            self._handle = handle
+            return True
+        except Exception:
+            return False
+
+    def decode_rgb(self, raw_jpg: bytes) -> Optional[np.ndarray]:
+        if not self._ensure_lib():
+            return None
+        import ctypes
+        w_c = ctypes.c_int()
+        h_c = ctypes.c_int()
+        subsamp = ctypes.c_int()
+        cs = ctypes.c_int()
+        n = len(raw_jpg)
+        with self._lock:
+            rc_h = self._tj.tjDecompressHeader3(
+                self._handle, raw_jpg, n, ctypes.byref(w_c), ctypes.byref(h_c), ctypes.byref(subsamp), ctypes.byref(cs)
+            )
+            w, h = int(w_c.value), int(h_c.value)
+            if rc_h != 0 or w <= 0 or h <= 0 or w > 4096 or h > 4096:
+                return None
+            out = np.empty((h, w, 3), dtype=np.uint8)
+            # TJPF_RGB = 0, TJFLAG_FASTDCT = 2048
+            rc_d = self._tj.tjDecompress2(self._handle, raw_jpg, n, out.ctypes.data, w, w * 3, h, 0, 2048)
+            if rc_d != 0:
+                return None
+            return out
+
+
+_TURBO_DECODER = _TurboJpegFastDecoder()
 
 IMAGENET_MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
 IMAGENET_STD = np.array([58.395, 57.12, 57.375], dtype=np.float32)
@@ -694,16 +766,26 @@ class SixModelCabinEngine:
         self.gender_sess = ort.InferenceSession(str(paths["gender"]), sess_options=opts, providers=providers)
         self._loaded = True
 
-    def _run_fastestdet(self, img_rgb: Image.Image, conf_th: float = 0.52) -> List[Dict[str, Any]]:
+    def _run_fastestdet(
+        self,
+        img_rgb: Image.Image,
+        conf_th: float = 0.52,
+        rgb_uint8: Optional[np.ndarray] = None,
+    ) -> List[Dict[str, Any]]:
         assert self.det_sess is not None
         orig_w, orig_h = img_rgb.size
-        resized = np.asarray(img_rgb.resize((352, 352), Image.BILINEAR), dtype=np.float32)
-        # C++ infer_fastestdet_onnx 使用 BGR 顺序除以 255.0
-        bgr = resized[:, :, ::-1] / 255.0
-        chw = np.ascontiguousarray(bgr.transpose(2, 0, 1)[None, ...])
-        in_name = self.det_sess.get_inputs()[0].name
-        out_name = self.det_sess.get_outputs()[0].name
-        feat = self.det_sess.run([out_name], {in_name: chw})[0][0]  # [8, 22, 22]
+        accel_det = self.accel.get_det_runner()
+        if accel_det is not None:
+            arr_u8 = rgb_uint8 if rgb_uint8 is not None else np.asarray(img_rgb, dtype=np.uint8)
+            feat = accel_det.infer_feat_from_rgb(arr_u8)
+        else:
+            resized = np.asarray(img_rgb.resize((352, 352), Image.BILINEAR), dtype=np.float32)
+            # C++ infer_fastestdet_onnx 使用 BGR 顺序除以 255.0
+            bgr = resized[:, :, ::-1] / 255.0
+            chw = np.ascontiguousarray(bgr.transpose(2, 0, 1)[None, ...])
+            in_name = self.det_sess.get_inputs()[0].name
+            out_name = self.det_sess.get_outputs()[0].name
+            feat = self.det_sess.run([out_name], {in_name: chw})[0][0]  # [8, 22, 22]
         _, H, W = feat.shape
         obj = feat[0]
         cls_map = feat[5:]  # [3, 22, 22]
@@ -735,39 +817,27 @@ class SixModelCabinEngine:
             })
         return _nms_boxes(dets, 0.45)
 
-    def _run_rtmpose_detailed(
-        self,
-        img_rgb: Image.Image,
-        box: List[int],
-        kp_th: float = 0.28,
-    ) -> Tuple[List[Optional[List[float]]], float, List[float]]:
-        assert self.pose_sess is not None
+    @staticmethod
+    def _pose_roi_params(box: List[int]) -> Tuple[float, float, float]:
         x1, y1, x2, y2 = box
         bw = max(1.0, float(x2 - x1))
         bh = max(1.0, float(y2 - y1))
         cx = x1 + bw * 0.5
         cy = y1 + bh * 0.5
-        in_w, in_h = 192, 256
-        pad = 1.5
-        scale = max((bw * pad) / in_w, (bh * pad) / in_h)
-        c_x = cx - (in_w * 0.5) * scale
-        c_y = cy - (in_h * 0.5) * scale
-        crop = img_rgb.transform(
-            (in_w, in_h),
-            Image.AFFINE,
-            (scale, 0.0, c_x, 0.0, scale, c_y),
-            resample=Image.BILINEAR,
-        )
-        arr = (np.asarray(crop, dtype=np.float32) - IMAGENET_MEAN) / IMAGENET_STD
-        chw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...])
-        accel_pose = self.accel.get_pose_runner()
-        if accel_pose is not None:
-            sx, sy = accel_pose.infer_simcc(chw[0])
-        else:
-            simcc_x, simcc_y = self.pose_sess.run(["simcc_x", "simcc_y"], {"input": chw})
-            sx = simcc_x[0]
-            sy = simcc_y[0]
-        orig_w, orig_h = img_rgb.size
+        scale = max((bw * 1.5) / 192.0, (bh * 1.5) / 256.0)
+        return cx - 96.0 * scale, cy - 128.0 * scale, scale
+
+    @staticmethod
+    def _decode_simcc_outputs(
+        sx: np.ndarray,
+        sy: np.ndarray,
+        c_x: float,
+        c_y: float,
+        scale: float,
+        orig_w: int,
+        orig_h: int,
+        kp_th: float,
+    ) -> Tuple[List[Optional[List[float]]], float, List[float]]:
         pts_sub: List[Optional[List[float]]] = []
         kp_scores: List[float] = []
         upper_scores: List[float] = []
@@ -796,6 +866,62 @@ class SixModelCabinEngine:
                 pts_sub.append(None)
         upper_mean = float(sum(upper_scores) / max(1, len(upper_scores)))
         return pts_sub, upper_mean, kp_scores
+
+    def _run_rtmpose_detailed(
+        self,
+        img_rgb: Image.Image,
+        box: List[int],
+        kp_th: float = 0.28,
+        rgb_uint8: Optional[np.ndarray] = None,
+    ) -> Tuple[List[Optional[List[float]]], float, List[float]]:
+        assert self.pose_sess is not None
+        c_x, c_y, scale = self._pose_roi_params(box)
+        orig_w, orig_h = img_rgb.size
+        accel_pose = self.accel.get_pose_runner()
+        sx: Optional[np.ndarray] = None
+        sy: Optional[np.ndarray] = None
+        if accel_pose is not None and rgb_uint8 is not None and hasattr(accel_pose, "infer_simcc_from_rgb"):
+            fast_res = accel_pose.infer_simcc_from_rgb(rgb_uint8, c_x, c_y, scale)
+            if fast_res is not None:
+                sx, sy = fast_res
+        if sx is None or sy is None:
+            crop = img_rgb.transform(
+                (192, 256),
+                Image.AFFINE,
+                (scale, 0.0, c_x, 0.0, scale, c_y),
+                resample=Image.BILINEAR,
+            )
+            arr = (np.asarray(crop, dtype=np.float32) - IMAGENET_MEAN) / IMAGENET_STD
+            chw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...])
+            if accel_pose is not None:
+                sx, sy = accel_pose.infer_simcc(chw[0])
+            else:
+                simcc_x, simcc_y = self.pose_sess.run(["simcc_x", "simcc_y"], {"input": chw})
+                sx = simcc_x[0]
+                sy = simcc_y[0]
+        return self._decode_simcc_outputs(sx, sy, c_x, c_y, scale, orig_w, orig_h, kp_th)
+
+    def _run_rtmpose_batch_detailed(
+        self,
+        img_rgb: Image.Image,
+        boxes: List[List[int]],
+        kp_th: float = 0.28,
+        rgb_uint8: Optional[np.ndarray] = None,
+    ) -> List[Tuple[List[Optional[List[float]]], float, List[float]]]:
+        if len(boxes) == 2 and rgb_uint8 is not None:
+            accel_pose = self.accel.get_pose_runner()
+            if accel_pose is not None and hasattr(accel_pose, "infer_pair_from_rgb"):
+                roi_a = self._pose_roi_params(boxes[0])
+                roi_b = self._pose_roi_params(boxes[1])
+                pair_out = accel_pose.infer_pair_from_rgb(rgb_uint8, roi_a, roi_b)
+                if pair_out is not None:
+                    orig_w, orig_h = img_rgb.size
+                    (sxa, sya), (sxb, syb) = pair_out
+                    return [
+                        self._decode_simcc_outputs(sxa, sya, roi_a[0], roi_a[1], roi_a[2], orig_w, orig_h, kp_th),
+                        self._decode_simcc_outputs(sxb, syb, roi_b[0], roi_b[1], roi_b[2], orig_w, orig_h, kp_th),
+                    ]
+        return [self._run_rtmpose_detailed(img_rgb, b, kp_th=kp_th, rgb_uint8=rgb_uint8) for b in boxes]
 
     def _run_rtmpose_with_conf(self, img_rgb: Image.Image, box: List[int], kp_th: float = 0.28) -> Tuple[List[Optional[List[int]]], float]:
         pts_sub, upper_mean, _ = self._run_rtmpose_detailed(img_rgb, box, kp_th=kp_th)
@@ -1201,26 +1327,31 @@ class SixModelCabinEngine:
         3. 静态人脸/年龄/性别属性在确认后改为低频（每 15 帧）刷新；
         4. 输出经 One-Euro 自适应滤波的上半身关键点（静止强防抖，快速抬手零拖影）。
         """
-        img = Image.open(io.BytesIO(raw_jpg)).convert("RGB")
+        t0 = time.perf_counter()
+        rgb_fast = _TURBO_DECODER.decode_rgb(raw_jpg)
+        if rgb_fast is not None:
+            img = Image.fromarray(rgb_fast, "RGB")
+        else:
+            img = Image.open(io.BytesIO(raw_jpg)).convert("RGB")
+            rgb_fast = np.asarray(img, dtype=np.uint8)
         w, h = img.size
         self.ensure_loaded()
-        t0 = time.perf_counter()
         now_mono = time.monotonic()
         elapsed_t = round(now_mono - self._live_t0, 3)
         self._live_seq += 1
 
-        # 若仍有在位席位尚未识别出年龄/性别，则每 4 帧探测一次；均已稳定后每 15 帧（~1s）刷新一次
+        # 若仍有在位席位尚未识别出年龄/性别，则每 4 帧探测一次；均已稳定后每 18 帧刷新一次
         need_fast_attr = any(
             self._live_prev_seat_boxes[side] is not None
             and self._live_attr_cache[role] == ("unknown", "unknown")
             for side, role in (("left", "codriver" if flip_seats else "driver"), ("right", "driver" if flip_seats else "codriver"))
         )
-        face_period = 4 if need_fast_attr else 15
+        face_period = 4 if need_fast_attr else 18
         run_face_this_tick = (self._live_seq <= 2) or (self._live_seq % face_period == 0)
 
-        # 乘员在位稳定期按 1:7 节拍复用跟踪框直推姿态（约每 0.25s 全图扫描新入座乘员，失跟当帧 0 延迟立即回退全图检测）
+        # 乘员在位稳定期按 1:9 节拍复用跟踪框直推姿态（约每 0.35s 扫描一次新入座乘员，失跟当帧 0 延迟立即回退全图检测）
         can_track_reuse = (
-            (self._live_seq % 8 != 1)
+            (self._live_seq % 10 != 1)
             and (now_mono - self._live_prev_box_at) < 0.55
             and (self._live_prev_seat_boxes["left"] is not None or self._live_prev_seat_boxes["right"] is not None)
         )
@@ -1232,11 +1363,13 @@ class SixModelCabinEngine:
         if can_track_reuse:
             track_failed = False
             tracked_valid: List[Dict[str, Any]] = []
-            for side_key in ("left", "right"):
-                tbox = self._live_prev_seat_boxes[side_key]
-                if tbox is None:
-                    continue
-                kps_sub_try, uconf_try, kps_sc_try = self._run_rtmpose_detailed(img, tbox, kp_th=0.28)
+            active_tboxes = [
+                tbox for side_key in ("left", "right")
+                for tbox in (self._live_prev_seat_boxes[side_key],)
+                if tbox is not None
+            ]
+            batch_res = self._run_rtmpose_batch_detailed(img, active_tboxes, kp_th=0.28, rgb_uint8=rgb_fast)
+            for tbox, (kps_sub_try, uconf_try, kps_sc_try) in zip(active_tboxes, batch_res):
                 kps_try: List[Optional[List[int]]] = [
                     [int(round(p[0])), int(round(p[1]))] if p is not None else None
                     for p in kps_sub_try
@@ -1262,7 +1395,7 @@ class SixModelCabinEngine:
                 lp, rp = _assign_deduped_front_seats(tracked_valid, w, self._live_prev_seat_boxes)
 
         if not can_track_reuse:
-            dets = self._run_fastestdet(img, conf_th=0.52)
+            dets = self._run_fastestdet(img, conf_th=0.52, rgb_uint8=rgb_fast)
             merged_cands = _merge_passenger_candidates(dets, w, h)
 
             # 选取最多 2 个水平间距合理（>= 0.22w）的前排候选执行 RTMPose，既省去同人碎框重复推理，又保留并排双人
@@ -1277,8 +1410,9 @@ class SixModelCabinEngine:
                         break
 
             valid_cands: List[Dict[str, Any]] = []
-            for rcand in picked_cands:
-                kps_sub_pre, upper_conf, kps_sc_pre = self._run_rtmpose_detailed(img, rcand["box"], kp_th=0.28)
+            picked_boxes = [rc["box"] for rc in picked_cands]
+            picked_pose_res = self._run_rtmpose_batch_detailed(img, picked_boxes, kp_th=0.28, rgb_uint8=rgb_fast)
+            for rcand, (kps_sub_pre, upper_conf, kps_sc_pre) in zip(picked_cands, picked_pose_res):
                 kps_pre: List[Optional[List[int]]] = [
                     [int(round(p[0])), int(round(p[1]))] if p is not None else None
                     for p in kps_sub_pre
@@ -1578,6 +1712,7 @@ class LocalV4L2CameraStream:
         import fcntl
         import select
 
+        pin_current_thread_if_pi5({0, 1})
         BufferCls = meta["BufferCls"]
         VIDIOC_DQBUF = meta["DQBUF"]
         VIDIOC_QBUF = meta["QBUF"]

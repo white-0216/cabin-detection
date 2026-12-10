@@ -364,6 +364,10 @@
     setFrame(frame, liveLowLatency = false) {
       this.frame = frame;
       if (!frame) return;
+      this._lastSetFrameTs = performance.now();
+      if (liveLowLatency) {
+        this.pulseClock += 0.14;
+      }
       const fp = frame.front_pose || {};
       const drvKey = this.flip ? "codriver" : "driver";
       const codKey = this.flip ? "driver" : "codriver";
@@ -379,21 +383,20 @@
       let lastDrawTs = 0;
       const step = (ts) => {
         if (this.frame && !document.hidden) {
-          const drvKey = this.flip ? "codriver" : "driver";
-          const codKey = this.flip ? "driver" : "codriver";
-          const needPulse =
-            Boolean(this.frame.driver_hand_raised) ||
-            this.frame[`${drvKey}_belt_status`] === "unfastened" ||
-            this.frame[`${drvKey}_belt_status`] === "waist_only" ||
-            this.frame[`${codKey}_belt_status`] === "unfastened" ||
-            this.frame[`${codKey}_belt_status`] === "waist_only" ||
-            !this.driverActive ||
-            !this.codriverActive;
-          // 静态无脉冲告警时暂停空转重绘，存在呼吸灯/闪烁警示时按 20FPS 节能刷新，大幅降低浏览器显卡负载
-          if (needPulse && ts - lastDrawTs >= 50) {
-            this.pulseClock += 0.14;
-            lastDrawTs = ts;
-            this.draw();
+          // 实时 SSE 连续推帧期间（<160ms）已由 setFrame 高频驱动重绘与呼吸相位，暂停环境循环消除双倍软件光栅开销
+          const liveDriving = (ts - (this._lastSetFrameTs || 0)) < 160;
+          if (!liveDriving) {
+            const drvKey = this.flip ? "codriver" : "driver";
+            const codKey = this.flip ? "driver" : "codriver";
+            const needPulse =
+              Boolean(this.frame.driver_hand_raised) ||
+              (this.driverActive && (this.frame[`${drvKey}_belt_status`] === "unfastened" || this.frame[`${drvKey}_belt_status`] === "waist_only")) ||
+              (this.codriverActive && (this.frame[`${codKey}_belt_status`] === "unfastened" || this.frame[`${codKey}_belt_status`] === "waist_only"));
+            if (needPulse && ts - lastDrawTs >= 65) {
+              this.pulseClock += 0.14;
+              lastDrawTs = ts;
+              this.draw();
+            }
           }
         }
         requestAnimationFrame(step);
