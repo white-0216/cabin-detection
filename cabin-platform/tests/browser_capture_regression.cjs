@@ -393,6 +393,28 @@ srv.serve_forever()
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), makeValidPayload(16, 53));
     await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
     assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
+
+    // 校验「感知时序定位」单帧耗时与帧率位数剧烈变化（8ms/9.4fps -> 32.4ms/26.5fps -> 108.6ms/14.2fps）时，后面的「CPU 高精」位置 0.0px 不抖动
+    const tagRects = [];
+    for (const [s, ms, avg] of [[17, 8, 9.4], [18, 32, 26.5], [19, 32.4, 29.8], [20, 108.6, 14.2]]) {
+      const p = Object.assign(makeValidPayload(s, ms), { avg_fps: avg, backend_label: "CPU 高精" });
+      await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), p);
+      await live.waitForFunction(seq => document.querySelector("#hw-seq-count").textContent.includes(String(seq).padStart(4, "0")), s);
+      const rect = await live.evaluate(() => {
+        const node = document.querySelector("#kpi-frame-sub .kpi-backend-tag");
+        if (!node) return null;
+        const r = node.getBoundingClientRect();
+        return { left: Math.round(r.left * 100) / 100, top: Math.round(r.top * 100) / 100 };
+      });
+      assert.ok(rect !== null, "kpi-backend-tag rendered");
+      tagRects.push(rect);
+    }
+    for (let i = 1; i < tagRects.length; i++) {
+      assert.ok(Math.abs(tagRects[i].left - tagRects[0].left) <= 0.05, `CPU 高精 shifted horizontally: ${JSON.stringify(tagRects)}`);
+      assert.ok(Math.abs(tagRects[i].top - tagRects[0].top) <= 0.05, `CPU 高精 wrapped vertically: ${JSON.stringify(tagRects)}`);
+    }
+    console.log(`[PASS] Perception Timing locked CPU 高精 at fixed coordinates (${tagRects[0].left}, ${tagRects[0].top}) across 1..3-digit ms/FPS changes`);
+
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");

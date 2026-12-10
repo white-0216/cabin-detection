@@ -211,8 +211,52 @@ html, body {
 
 .kpi-sub {
   font-family: var(--tanwei-font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--tanwei-text-xs);
   color: var(--tanwei-color-text-secondary);
+  white-space: nowrap;
+}
+
+.kpi-value-timing {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 8px;
+}
+
+.num-slot {
+  display: inline-block;
+  font-family: var(--tanwei-font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.num-fps {
+  width: 4.2ch;
+}
+
+.num-ms {
+  width: 5.2ch;
+}
+
+.num-temp {
+  width: 4.2ch;
+}
+
+.num-ghz {
+  width: 4.0ch;
+}
+
+.kpi-backend-tag {
+  display: inline-block;
+  color: var(--tanwei-color-aurum-bright);
+  font-weight: 600;
+}
+
+@media (max-width: 1360px) and (min-width: 1081px) {
+  .kpi-value-timing {
+    font-size: 16.5px;
+    gap: 6px;
+  }
 }
 
 /* 演示片库与极简开关条 */

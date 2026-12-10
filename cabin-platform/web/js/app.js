@@ -316,8 +316,11 @@
       el("kpi-gesture-sub").textContent = drvPresent ? `脊柱倾角 ${tiltDeg}°` : "静默巡检";
     }
 
-    el("kpi-fps").textContent = fpsLabel;
-    el("kpi-frame-sub").textContent = `帧 ${idx + 1} / ${totalFrames}`;
+    if (!preFlipped) {
+      const padW = Math.max(3, String(totalFrames).length);
+      el("kpi-fps").textContent = fpsLabel;
+      el("kpi-frame-sub").textContent = `帧 ${String(idx + 1).padStart(padW, "0")} / ${String(totalFrames).padStart(padW, "0")}`;
+    }
 
     // 视口边框与极简浮标
     const vp = el("viewport-frame");
@@ -1198,25 +1201,72 @@
   // =========================================================================
   // 树莓派 5 实机探活、流式直采与边缘硬件遥测仪表
   // =========================================================================
+  function setSlotContent(node, segments) {
+    if (!node) return;
+    node.textContent = "";
+    for (const seg of segments) {
+      if (typeof seg === "string") {
+        node.appendChild(document.createTextNode(seg));
+      } else if (seg && seg.text !== undefined) {
+        const sp = document.createElement("span");
+        if (seg.cls) sp.className = seg.cls;
+        sp.textContent = String(seg.text);
+        node.appendChild(sp);
+      }
+    }
+  }
+
   function updateHardwareGauges(hw, inferMs, fpsEquiv, seq, avgFps, backendLabel) {
     if (inferMs !== undefined && inferMs !== null && el("hw-infer-fps")) {
-      const eqTxt = fpsEquiv || (1000 / Math.max(inferMs, 1)).toFixed(1);
+      const eqNum = fpsEquiv ? Number(fpsEquiv) : (1000 / Math.max(Number(inferMs), 1));
+      const eqTxt = eqNum.toFixed(1);
       const avgTxt = (avgFps !== undefined && avgFps !== null) ? Number(avgFps).toFixed(1) : eqTxt;
+      const msFixed = Number(inferMs).toFixed(1);
       if (el("hw-avg-fps")) {
-        el("hw-avg-fps").textContent = `${avgTxt} FPS`;
+        setSlotContent(el("hw-avg-fps"), [
+          { cls: "num-slot num-fps", text: avgTxt },
+          " FPS"
+        ]);
       }
-      el("hw-infer-fps").textContent = `${inferMs} ms · ${eqTxt} FPS`;
-      el("kpi-fps").textContent = `平均 ${avgTxt} FPS`;
-      el("kpi-frame-sub").textContent = `单帧 ${inferMs} ms${backendLabel ? ` · ${backendLabel}` : ""}`;
+      setSlotContent(el("hw-infer-fps"), [
+        { cls: "num-slot num-ms", text: String(inferMs) },
+        " ms · ",
+        { cls: "num-slot num-fps", text: eqTxt },
+        " FPS"
+      ]);
+      setSlotContent(el("kpi-fps"), [
+        "平均 ",
+        { cls: "num-slot num-fps", text: avgTxt },
+        " FPS"
+      ]);
+      const subParts = [
+        "单帧 ",
+        { cls: "num-slot num-ms", text: msFixed },
+        " ms"
+      ];
+      if (backendLabel) {
+        subParts.push(" · ");
+        subParts.push({ cls: "kpi-backend-tag", text: backendLabel });
+      }
+      setSlotContent(el("kpi-frame-sub"), subParts);
     }
     if (hw) {
       if (el("hw-cpu-temp")) {
-        const t = hw.cpu_temp_c !== null && hw.cpu_temp_c !== undefined ? `${hw.cpu_temp_c} °C` : "-- °C";
-        const f = hw.cpu_freq_ghz !== null && hw.cpu_freq_ghz !== undefined ? `${hw.cpu_freq_ghz} GHz` : "-- GHz";
-        el("hw-cpu-temp").textContent = `${t} · ${f}`;
+        const tVal = hw.cpu_temp_c !== null && hw.cpu_temp_c !== undefined ? Number(hw.cpu_temp_c).toFixed(1) : "--";
+        const fVal = hw.cpu_freq_ghz !== null && hw.cpu_freq_ghz !== undefined ? Number(hw.cpu_freq_ghz).toFixed(1) : "--";
+        setSlotContent(el("hw-cpu-temp"), [
+          { cls: "num-slot num-temp", text: tVal },
+          " °C · ",
+          { cls: "num-slot num-ghz", text: fVal },
+          " GHz"
+        ]);
       }
       if (el("hw-rss-mb")) {
-        el("hw-rss-mb").textContent = hw.rss_mb !== null && hw.rss_mb !== undefined ? `${hw.rss_mb} MB` : "-- MB";
+        const rVal = hw.rss_mb !== null && hw.rss_mb !== undefined ? Number(hw.rss_mb).toFixed(1) : "--";
+        setSlotContent(el("hw-rss-mb"), [
+          { cls: "num-slot num-ms", text: rVal },
+          " MB"
+        ]);
       }
     }
     if (seq && el("hw-seq-count")) {
