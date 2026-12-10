@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import multiprocessing as mp
 import os
 import threading
 from pathlib import Path
@@ -151,138 +150,8 @@ def _build_ncnn_pose_mat_from_rgb(rgb_uint8: np.ndarray, c_x: float, c_y: float,
     return m_full
 
 
-def _pose_coworker_loop(conn: Any, param_str: str, bin_str: str) -> None:
-    """独立 Core 3 协处理子进程：突破 Python GIL 与 libgomp 全局锁，在双人并排时与主进程 Core 2 真多核并行跑 RTMPose。"""
-    os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
-    pin_current_thread_if_pi5({3})
-    try:
-        import ncnn as sub_ncnn  # type: ignore[import-not-found]
-        net = sub_ncnn.Net()
-        net.opt.use_vulkan_compute = False
-        net.opt.num_threads = 1
-        net.opt.lightmode = True
-        net.opt.use_winograd_convolution = True
-        net.opt.use_sgemm_convolution = True
-        net.opt.use_fp16_packed = True
-        net.opt.use_fp16_storage = True
-        net.opt.use_fp16_arithmetic = True
-        if net.load_param(param_str) != 0 or net.load_model(bin_str) != 0:
-            conn.send(("err", "load_failed"))
-            return
-        conn.send(("ready", None))
-        while True:
-            msg = conn.recv()
-            if msg is None:
-                break
-            kind, payload = msg
-            if kind == "rgb_roi":
-                sub_rgb, dw, dh, dy1, dx1 = payload
-                sh, sw = int(sub_rgb.shape[0]), int(sub_rgb.shape[1])
-                m_sub = sub_ncnn.Mat.from_pixels_resize(sub_rgb, sub_ncnn.Mat.PixelType.PIXEL_RGB, sw, sh, dw, dh)
-                if dx1 == 0 and dy1 == 0 and dw == 192 and dh == 256:
-                    m_in = m_sub
-                else:
-                    m_in = sub_ncnn.copy_make_border(
-                        m_sub, dy1, 256 - dy1 - dh, dx1, 192 - dx1 - dw, sub_ncnn.BorderType.BORDER_CONSTANT, 0.0
-                    )
-                m_in.substract_mean_normalize(NCNN_MEAN_LIST, NCNN_NORM_LIST)
-            else:
-                m_in = sub_ncnn.Mat(payload).clone()
-            with net.create_extractor() as ex:
-                ex.input("in0", m_in)
-                c0, y = ex.extract("out0")
-                c1, z = ex.extract("out1")
-                if c0 != 0 or c1 != 0:
-                    conn.send(("err", f"{c0},{c1}"))
-                else:
-                    conn.send(("ok", (np.array(y).reshape(17, -1), np.array(z).reshape(17, -1))))
-    except EOFError:
-        pass
-    except Exception as exc:
-        try:
-            conn.send(("err", str(exc)))
-        except Exception:
-            pass
-
-
-class NcnnPoseSubprocessWorker:
-    """管理绑定在 Core 3 的常驻单核 RTMPose 协处理进程（惰性按需拉起）。"""
-
-    def __init__(self, param_path: Path, bin_path: Path) -> None:
-        self.param_path = param_path
-        self.bin_path = bin_path
-        self._lock = threading.Lock()
-        self._proc: Optional[mp.Process] = None
-        self._conn: Optional[Any] = None
-        self._failed = False
-
-    def _ensure_ready(self) -> bool:
-        if self._failed:
-            return False
-        if self._proc is not None and self._proc.is_alive() and self._conn is not None:
-            return True
-        try:
-            ctx = mp.get_context("fork" if hasattr(os, "fork") else "spawn")
-            parent_conn, child_conn = ctx.Pipe(duplex=True)
-            proc = ctx.Process(
-                target=_pose_coworker_loop,
-                args=(child_conn, str(self.param_path), str(self.bin_path)),
-                daemon=True,
-            )
-            proc.start()
-            if not parent_conn.poll(4.0):
-                proc.terminate()
-                self._failed = True
-                return False
-            tag, _ = parent_conn.recv()
-            if tag != "ready":
-                proc.terminate()
-                self._failed = True
-                return False
-            self._proc = proc
-            self._conn = parent_conn
-            return True
-        except Exception:
-            self._failed = True
-            return False
-
-    def submit_rgb_roi(self, rgb_uint8: np.ndarray, c_x: float, c_y: float, scale: float) -> bool:
-        if not self._ensure_ready() or self._conn is None:
-            return False
-        H, W = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
-        rx1, ry1 = int(round(c_x)), int(round(c_y))
-        rw, rh = max(12, int(round(192.0 * scale))), max(16, int(round(256.0 * scale)))
-        sx1, sy1 = max(0, rx1), max(0, ry1)
-        sx2, sy2 = min(W, rx1 + rw), min(H, ry1 + rh)
-        if sx2 <= sx1 + 1 or sy2 <= sy1 + 1:
-            return False
-        dx1 = min(191, max(0, int(round((sx1 - rx1) * 192.0 / rw))))
-        dy1 = min(255, max(0, int(round((sy1 - ry1) * 256.0 / rh))))
-        dx2 = min(192, max(dx1 + 1, int(round((sx2 - rx1) * 192.0 / rw))))
-        dy2 = min(256, max(dy1 + 1, int(round((sy2 - ry1) * 256.0 / rh))))
-        sub_copy = np.ascontiguousarray(rgb_uint8[sy1:sy2, sx1:sx2])
-        try:
-            self._conn.send(("rgb_roi", (sub_copy, dx2 - dx1, dy2 - dy1, dy1, dx1)))
-            return True
-        except Exception:
-            self._proc = None
-            return False
-
-    def recv_result(self, timeout_sec: float = 1.5) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-        if self._conn is None:
-            return None
-        try:
-            if not self._conn.poll(timeout_sec):
-                return None
-            tag, data = self._conn.recv()
-            return data if tag == "ok" else None
-        except Exception:
-            self._proc = None
-            return None
-
-
 class NcnnCpuFp16PoseRunner:
-    """Cortex-A76 ARMv8.2 asimdhp 原生半精度算术 RTMPose 推理器（独享 CPU 2-3 大核域 + L2 lightmode 复用 + 双人双进程并行）。"""
+    """Cortex-A76 ARMv8.2 asimdhp 原生半精度算术 RTMPose 推理器（独享 CPU 2-3 大核域 + L2 lightmode 复用 + 双席同进程低延迟连续推理）。"""
 
     def __init__(self, param_path: Path, bin_path: Path, num_threads: int = 2) -> None:
         assert ncnn is not None
@@ -290,8 +159,6 @@ class NcnnCpuFp16PoseRunner:
         self._bin_path = bin_path
         self._lock = threading.Lock()
         self._net = self._make_net(max(1, num_threads))
-        self._net_1t: Optional[Any] = None
-        self._coworker: Optional[NcnnPoseSubprocessWorker] = None
 
     def _make_net(self, nth: int) -> Any:
         assert ncnn is not None
@@ -341,36 +208,27 @@ class NcnnCpuFp16PoseRunner:
         roi_a: Tuple[float, float, float],
         roi_b: Tuple[float, float, float],
     ) -> Optional[Tuple[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]]:
-        """双人同框真多核并行：Core 2 主进程 1T 推主席位，同时 Core 3 协处理进程 1T 推副席位，双人耗时直降 ~40%。"""
-        if not is_pi5_quad_core():
-            return None
+        """双席同框同进程双核（Cores 2,3）连续推理：消除 fork+OpenMP 4.1s 死锁与 spawn +102MB 内存开销，保持 L2 权重热缓存。"""
         with self._lock:
-            if self._coworker is None:
-                self._coworker = NcnnPoseSubprocessWorker(self._param_path, self._bin_path)
-            if self._net_1t is None:
-                self._net_1t = self._make_net(1)
-            sent = self._coworker.submit_rgb_roi(rgb_uint8, roi_b[0], roi_b[1], roi_b[2])
-            if not sent:
+            pin_current_thread_if_pi5({2, 3})
+            mat_a = _build_ncnn_pose_mat_from_rgb(rgb_uint8, roi_a[0], roi_a[1], roi_a[2])
+            mat_b = _build_ncnn_pose_mat_from_rgb(rgb_uint8, roi_b[0], roi_b[1], roi_b[2])
+            if mat_a is None or mat_b is None:
                 return None
-            try:
-                pin_current_thread_if_pi5({2})
-                mat_a = _build_ncnn_pose_mat_from_rgb(rgb_uint8, roi_a[0], roi_a[1], roi_a[2])
-                if mat_a is None:
-                    self._coworker.recv_result(0.5)
+            with self._net.create_extractor() as ex_a:
+                ex_a.input("in0", mat_a)
+                c0a, ya = ex_a.extract("out0")
+                c1a, za = ex_a.extract("out1")
+                if c0a != 0 or c1a != 0:
                     return None
-                with self._net_1t.create_extractor() as ex:
-                    ex.input("in0", mat_a)
-                    c0, ya = ex.extract("out0")
-                    c1, za = ex.extract("out1")
-                    if c0 != 0 or c1 != 0:
-                        self._coworker.recv_result(0.5)
-                        return None
-                    res_a = (np.array(ya).reshape(17, -1), np.array(za).reshape(17, -1))
-            finally:
-                pin_current_thread_if_pi5({2, 3})
-            res_b = self._coworker.recv_result(1.5)
-            if res_b is None:
-                return None
+                res_a = (np.array(ya).reshape(17, -1), np.array(za).reshape(17, -1))
+            with self._net.create_extractor() as ex_b:
+                ex_b.input("in0", mat_b)
+                c0b, yb = ex_b.extract("out0")
+                c1b, zb = ex_b.extract("out1")
+                if c0b != 0 or c1b != 0:
+                    return None
+                res_b = (np.array(yb).reshape(17, -1), np.array(zb).reshape(17, -1))
             return res_a, res_b
 
 
