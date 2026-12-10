@@ -734,6 +734,82 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertFalse(nf_calm["driver_hand_raised"])
         self.assertIsNone(nf_calm["driver_hand_side"])
 
+    def test_stationary_pose_lock_and_periodic_roi_anti_jump(self) -> None:
+        """静止姿态抗抖与周期重检防跳格：ROI 框不随帧单向外扩呼吸，施密特滞回消除腰腕闪烁，单帧飞点拦截且连续挥手零滞后。"""
+        import math
+        from engine.local_infer import SeatKeypointSmoother, SixModelCabinEngine
+
+        # 1. 稳定在位乘员的 ROI 框在多帧复用与周期 FastestDet 轻微框抖（±14px）下必须 100% 锁死不跳变
+        steady_box = [140, 60, 390, 345]
+        steady_kps: list = [None] * 17
+        steady_kps[0] = [265, 118]
+        steady_kps[1], steady_kps[2] = [254, 108], [276, 108]
+        steady_kps[5], steady_kps[6] = [315, 192], [215, 192]
+        steady_kps[7], steady_kps[8] = [342, 258], [188, 258]
+        steady_kps[9], steady_kps[10] = [328, 305], [202, 305]
+        steady_scores = [0.92, 0.94, 0.93, 0.72, 0.70, 0.78, 0.79, 0.71, 0.73, 0.68, 0.70, 0.41, 0.43] + [0.1] * 4
+
+        cur_box = list(steady_box)
+        for step_i in range(15):
+            if step_i == 10:
+                # 模拟第 11 帧周期重检时 FastestDet 框边缘轻微抖动，_anchor_det_box_to_prev 应保持稳定锚定框
+                jitter_det = [151, 66, 378, 340]
+                cur_box = SixModelCabinEngine._anchor_det_box_to_prev(jitter_det, [cur_box])
+            cur_box = SixModelCabinEngine._refine_track_box(cur_box, steady_kps, 640, 360, scores=steady_scores)
+            self.assertEqual(cur_box, steady_box)
+
+        # 2. 静止微噪（±3px）+ 腰髋阈值附近波动（0.40~0.44）+ 对侧弱置信度手腕跨体误吸（126px）+ 单帧 60px 毛刺
+        sm = SeatKeypointSmoother()
+        t = 0.0
+        sm.update(steady_kps, t, scores=steady_scores)
+
+        offsets = [(2, -1), (-2, 2), (3, -2), (-1, 1), (2, 2), (-3, -1)]
+        for idx_o, (ox, oy) in enumerate(offsets):
+            t += 0.036
+            noisy_kps = [([p[0] + ox, p[1] + oy] if p is not None else None) for p in steady_kps]
+            # 模拟腰髋点在旧单阈值 0.42 上下抖动（0.39 <-> 0.45），施密特上限 0.54 未触发前必须始终保持 None 不闪烁
+            noisy_kps[11] = [295, 338]
+            noisy_sc = list(steady_scores)
+            noisy_sc[11] = 0.45 if (idx_o % 2 == 0) else 0.39
+            out = sm.update(noisy_kps, t, scores=noisy_sc)
+            self.assertEqual(out[5], [315, 192])
+            self.assertEqual(out[9], [328, 305])
+            self.assertIsNone(out[11])
+
+        # 注入被遮挡左手腕 (idx=9, conf=0.43) 突然在热力图上误吸到右手腕 [203, 306] (conf=0.82) 的 125px 跨体伪峰
+        t += 0.036
+        alias_kps = [list(p) if p is not None else None for p in steady_kps]
+        alias_kps[9] = [203, 306]
+        alias_sc = list(steady_scores)
+        alias_sc[9] = 0.43
+        alias_sc[10] = 0.82
+        out_alias = sm.update(alias_kps, t, scores=alias_sc)
+        assert out_alias[9] is not None
+        self.assertLess(math.hypot(out_alias[9][0] - 328, out_alias[9][1] - 305), 4.0)
+
+        # 注入单帧孤立 55px 肘部噪点毛刺（conf=0.58），随后恢复原位：单帧偏移必须被严格压制在 <=4px 内
+        t += 0.036
+        spike_kps = [list(p) if p is not None else None for p in steady_kps]
+        spike_kps[7] = [342, 203]
+        spike_sc = list(steady_scores)
+        spike_sc[7] = 0.58
+        out_spike = sm.update(spike_kps, t, scores=spike_sc)
+        assert out_spike[7] is not None
+        self.assertLessEqual(math.hypot(out_spike[7][0] - 342, out_spike[7][1] - 258), 4.0)
+
+        # 3. 真实连续同向挥手抬腕（连续 3 帧向上抬升至 y=155）：第 2~3 帧即解锁高增益快速跟上
+        t += 0.036
+        sm.update(steady_kps, t, scores=steady_scores)
+        for target_y in (265, 210, 155):
+            t += 0.036
+            move_kps = [list(p) if p is not None else None for p in steady_kps]
+            move_kps[9] = [330, target_y]
+            move_sc = list(steady_scores)
+            move_sc[9] = 0.86
+            out_move = sm.update(move_kps, t, scores=move_sc)
+        assert out_move[9] is not None
+        self.assertLessEqual(abs(out_move[9][1] - 155), 14)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

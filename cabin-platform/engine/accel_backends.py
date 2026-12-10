@@ -118,14 +118,14 @@ def _find_v3d_gpu_index() -> int:
 
 
 def _build_ncnn_pose_mat_from_rgb(rgb_uint8: np.ndarray, c_x: float, c_y: float, scale: float) -> Optional[Any]:
-    """零拷贝 C++ ARM64 NEON 局部 ROI 双线性缩放 + 边界填充 + 均值方差归一化（耗时 ~2.7ms，替代 5.7ms PIL Affine + NumPy）。"""
+    """零拷贝 C++ ARM64 NEON 局部 ROI 双线性缩放 + 边界填充 + 均值方差归一化（配合 3:4 整数网格对齐消除裁剪舍入抖动）。"""
     if ncnn is None or not hasattr(ncnn.Mat, "from_pixels_roi_resize"):
         return None
     H, W = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
     rx1 = int(round(c_x))
     ry1 = int(round(c_y))
-    rw = max(2, int(round(192.0 * scale)))
-    rh = max(2, int(round(256.0 * scale)))
+    rw = max(12, int(round(192.0 * scale)))
+    rh = max(16, int(round(256.0 * scale)))
     sx1 = max(0, rx1)
     sy1 = max(0, ry1)
     sx2 = min(W, rx1 + rw)
@@ -251,7 +251,7 @@ class NcnnPoseSubprocessWorker:
             return False
         H, W = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
         rx1, ry1 = int(round(c_x)), int(round(c_y))
-        rw, rh = max(2, int(round(192.0 * scale))), max(2, int(round(256.0 * scale)))
+        rw, rh = max(12, int(round(192.0 * scale))), max(16, int(round(256.0 * scale)))
         sx1, sy1 = max(0, rx1), max(0, ry1)
         sx2, sy2 = min(W, rx1 + rw), min(H, ry1 + rh)
         if sx2 <= sx1 + 1 or sy2 <= sy1 + 1:

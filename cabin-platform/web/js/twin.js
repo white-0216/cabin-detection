@@ -60,6 +60,7 @@
       // 归一化数字孪生空间刚体姿态参数（以座椅躯干中心为基准）
       this.spineDeg = 0;       // 躯干侧倾角 [-20°, +20°]
       this.headTiltDeg = 0;    // 颈部头部偏摆角 [-22°, +22°]
+      this.hipMix = 0;         // 腰髋倾角连续融合权重（消除髋点闪烁导致脊柱左右抽动）
 
       // 左右手臂肘、腕平滑局部坐标（屏幕右侧肩为 L=5，屏幕左侧肩为 R=6）
       this.limbs = {
@@ -158,16 +159,23 @@
         this.refShY = obsShY;
         this.refSpan = obsSpan;
       } else if (liveLowLatency) {
-        // 实时流后端已完成死区抗抖：躯干主动位移直接 1:1 瞬时跟进，消除手臂相对参考系滞后
-        const moveRatio = Math.hypot(obsShX - this.refShX, obsShY - this.refShY) / Math.max(48, this.refSpan);
-        if (moveRatio > 0.015) {
-          this.refShX = obsShX;
-          this.refShY = obsShY;
+        // 实时流：静止死区强锁参考原点与肩宽尺度（杜绝归一化四肢随肩宽呼吸伸缩），大幅侧倾主动位移快速顺滑跟进
+        const curSpanRef = Math.max(48, this.refSpan);
+        const moveRatio = Math.hypot(obsShX - this.refShX, obsShY - this.refShY) / curSpanRef;
+        if (moveRatio <= 0.022) {
+          this.refShX += (obsShX - this.refShX) * 0.08;
+          this.refShY += (obsShY - this.refShY) * 0.08;
         } else {
-          this.refShX += (obsShX - this.refShX) * 0.58;
-          this.refShY += (obsShY - this.refShY) * 0.58;
+          const rAlpha = moveRatio >= 0.085 ? 0.86 : (0.22 + 0.64 * ((moveRatio - 0.022) / 0.063));
+          this.refShX += (obsShX - this.refShX) * rAlpha;
+          this.refShY += (obsShY - this.refShY) * rAlpha;
         }
-        this.refSpan += (obsSpan - this.refSpan) * ( Math.abs(obsSpan - this.refSpan) > this.refSpan * 0.04 ? 0.85 : 0.45 );
+        const spanDiffRatio = Math.abs(obsSpan - this.refSpan) / curSpanRef;
+        if (spanDiffRatio <= 0.038) {
+          this.refSpan += (obsSpan - this.refSpan) * 0.06;
+        } else {
+          this.refSpan = slewSmooth(this.refSpan, obsSpan, 0.26, curSpanRef * 0.055);
+        }
       } else {
         this.refShX = slewSmooth(this.refShX, obsShX, Math.min(0.52, 0.14 * dtFrames), this.refSpan * 0.045 * dtFrames);
         this.refShY = slewSmooth(this.refShY, obsShY, Math.min(0.52, 0.14 * dtFrames), this.refSpan * 0.04 * dtFrames);
@@ -176,34 +184,50 @@
 
       const span = Math.max(48, this.refSpan);
 
-      // 2. 躯干脊柱侧倾角（时间步自适应，实时大动作即时跟随）
+      // 2. 躯干脊柱侧倾角（双肩基准连续融合腰髋，彻底杜绝底边单髋闪烁引发的脊柱公式切换抽动）
       const p11 = pts[11];
       const p12 = pts[12];
-      let targetSpineDeg = this.spineDeg;
-      if (p11 && p12) {
+      let shSpineDeg = this.spineDeg;
+      if (p5 && p6) {
+        const sdx = Math.max(36, Math.abs(p5[0] - p6[0]));
+        const sdy = p5[1] - p6[1];
+        shSpineDeg = clamp(((Math.atan2(sdy, sdx) * 180) / Math.PI) * 0.85, -16, 16);
+      }
+      const validPelvis = Boolean(
+        p11 && p12 &&
+        ((p11[1] + p12[1]) * 0.5 - this.refShY) > span * 0.62 &&
+        Math.hypot(p11[0] - p12[0], p11[1] - p12[1]) >= span * 0.34
+      );
+      this.hipMix = (!this.initialized || timeJump)
+        ? (validPelvis ? 1 : 0)
+        : (this.hipMix + ((validPelvis ? 1 : 0) - this.hipMix) * 0.16);
+      let targetSpineDeg = shSpineDeg;
+      if (validPelvis && p11 && p12) {
         const hipX = (p11[0] + p12[0]) * 0.5;
         const hipY = (p11[1] + p12[1]) * 0.5;
         const dy = Math.max(36, hipY - this.refShY);
         const dx = this.refShX - hipX;
-        targetSpineDeg = clamp((Math.atan2(dx, dy) * 180) / Math.PI, -18, 18);
-      } else if (p5 && p6) {
-        const sdx = Math.max(36, Math.abs(p5[0] - p6[0]));
-        const sdy = p5[1] - p6[1];
-        targetSpineDeg = clamp(((Math.atan2(sdy, sdx) * 180) / Math.PI) * 0.85, -16, 16);
+        const hipSpineDeg = clamp((Math.atan2(dx, dy) * 180) / Math.PI, -18, 18);
+        targetSpineDeg = shSpineDeg * (1 - this.hipMix) + hipSpineDeg * this.hipMix;
       }
       if (!this.initialized || timeJump) {
         this.spineDeg = targetSpineDeg;
       } else if (liveLowLatency) {
-        const spDiff = targetSpineDeg - this.spineDeg;
-        this.spineDeg = Math.abs(spDiff) <= 0.55 ? (this.spineDeg + spDiff * 0.35) : targetSpineDeg;
+        const spDiff = Math.abs(targetSpineDeg - this.spineDeg);
+        if (spDiff > 0.35) {
+          const spAlpha = spDiff <= 1.1 ? 0.10 : (spDiff >= 5.5 ? 0.78 : (0.22 + 0.56 * ((spDiff - 1.1) / 4.4)));
+          this.spineDeg = slewSmooth(this.spineDeg, targetSpineDeg, spAlpha, 4.2);
+        }
       } else {
         this.spineDeg = slewSmooth(this.spineDeg, targetSpineDeg, Math.min(0.55, 0.16 * dtFrames), 0.95 * dtFrames);
       }
 
-      // 3. 五点头部刚体融合 -> 恒定颈长偏摆角
-      const headWeights = [1.4, 1.0, 1.0, 0.7, 0.7];
+      // 3. 头部刚体融合 -> 恒定颈长偏摆角（优先使用鼻+双眼稳定三角，免疫单耳掉点横向跳变）
+      const triadCount = [pts[0], pts[1], pts[2]].filter((hp) => hp && Number.isFinite(hp[0]) && Number.isFinite(hp[1])).length;
+      const maxHeadIdx = triadCount >= 2 ? 2 : 4;
+      const headWeights = [1.5, 1.0, 1.0, 0.65, 0.65];
       let sumW = 0, sumHx = 0, sumHy = 0;
-      for (let hi = 0; hi <= 4; hi++) {
+      for (let hi = 0; hi <= maxHeadIdx; hi++) {
         const hp = pts[hi];
         if (hp && Number.isFinite(hp[0]) && Number.isFinite(hp[1])) {
           const w = headWeights[hi];
@@ -222,14 +246,17 @@
         if (!this.initialized || timeJump) {
           this.headTiltDeg = obsHeadDeg;
         } else if (liveLowLatency) {
-          const hdDiff = obsHeadDeg - this.headTiltDeg;
-          this.headTiltDeg = Math.abs(hdDiff) <= 0.55 ? (this.headTiltDeg + hdDiff * 0.35) : obsHeadDeg;
+          const hdDiff = Math.abs(obsHeadDeg - this.headTiltDeg);
+          if (hdDiff > 0.35) {
+            const hdAlpha = hdDiff <= 1.2 ? 0.10 : (hdDiff >= 6.0 ? 0.82 : (0.24 + 0.58 * ((hdDiff - 1.2) / 4.8)));
+            this.headTiltDeg = slewSmooth(this.headTiltDeg, obsHeadDeg, hdAlpha, 5.0);
+          }
         } else {
           this.headTiltDeg = slewSmooth(this.headTiltDeg, obsHeadDeg, Math.min(0.58, 0.16 * dtFrames), 1.15 * dtFrames);
         }
       }
 
-      // 4. 左右手臂肘腕自适应跟手（实时模式后端已完成置信度毛刺拦截，前端死区外 1:1 零延迟直通消除二次首帧滞后）
+      // 4. 左右手臂肘腕自适应跟手（静止死区锁死消除微颤，大动作连续提增益 + 生理角速度限幅防飞点）
       const updateLimbJoint = (slot, rawPt, defX, defY, baseMaxStep) => {
         if (rawPt && Number.isFinite(rawPt[0]) && Number.isFinite(rawPt[1])) {
           const tx = clamp((rawPt[0] - this.refShX) / span, -1.25, 1.25);
@@ -239,12 +266,15 @@
             slot.y = ty;
           } else if (liveLowLatency) {
             const jDist = Math.hypot(tx - slot.x, ty - slot.y);
-            if (jDist <= 0.012) {
-              slot.x += (tx - slot.x) * 0.35;
-              slot.y += (ty - slot.y) * 0.35;
-            } else {
-              slot.x = tx;
-              slot.y = ty;
+            if (jDist > 0.008) {
+              if (jDist <= 0.026) {
+                slot.x += (tx - slot.x) * 0.09;
+                slot.y += (ty - slot.y) * 0.09;
+              } else {
+                const lAlpha = jDist >= 0.11 ? 0.88 : (0.22 + 0.66 * ((jDist - 0.026) / 0.084));
+                slot.x = slewSmooth(slot.x, tx, lAlpha, 0.42);
+                slot.y = slewSmooth(slot.y, ty, lAlpha, 0.42);
+              }
             }
           } else {
             const jDist = Math.hypot(tx - slot.x, ty - slot.y);
@@ -262,9 +292,9 @@
           slot.active = true;
           slot.alpha = 0.72;
         } else {
-          const decayStep = liveLowLatency ? 0.05 : (0.015 * dtFrames);
-          slot.x = slewSmooth(slot.x, defX, liveLowLatency ? 0.14 : 0.04 * dtFrames, decayStep);
-          slot.y = slewSmooth(slot.y, defY, liveLowLatency ? 0.14 : 0.04 * dtFrames, decayStep);
+          const decayStep = liveLowLatency ? 0.035 : (0.015 * dtFrames);
+          slot.x = slewSmooth(slot.x, defX, liveLowLatency ? 0.10 : 0.04 * dtFrames, decayStep);
+          slot.y = slewSmooth(slot.y, defY, liveLowLatency ? 0.10 : 0.04 * dtFrames, decayStep);
           slot.alpha = Math.max(0.55, slot.alpha * 0.96);
         }
       };
