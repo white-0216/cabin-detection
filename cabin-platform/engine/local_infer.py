@@ -202,67 +202,227 @@ class DriverHandTracker:
         return False, triggered_side
 
 
-class _OneEuroScalar:
-    """零运动相位滞后一欧元死区抗抖滤波器：静止微噪（<=2.2px）强抑抖，主动挥手/转头（>=9.5px）1:1 零延迟直通。"""
-
-    def __init__(self, min_cutoff: float = 2.8, beta: float = 0.38, d_cutoff: float = 4.0) -> None:
-        self.min_cutoff = min_cutoff
-        self.beta = beta
-        self.d_cutoff = d_cutoff
-        self.x_prev: Optional[float] = None
-        self.dx_prev: float = 0.0
-        self.t_prev: Optional[float] = None
-
-    @staticmethod
-    def _alpha(cutoff: float, dt: float) -> float:
-        tau = 1.0 / (2.0 * math.pi * max(cutoff, 1e-4))
-        return 1.0 / (1.0 + tau / max(dt, 1e-4))
-
-    def filter(self, x: float, t: float) -> float:
-        if self.x_prev is None or self.t_prev is None or (t - self.t_prev) > 0.55 or (t <= self.t_prev):
-            self.x_prev = x
-            self.dx_prev = 0.0
-            self.t_prev = t
-            return x
-        dt = max(t - self.t_prev, 1e-3)
-        self.t_prev = t
-        delta = abs(x - self.x_prev)
-        # 真实主动动作直接 1:1 瞬时直通，彻底消除多级低通串联带来的橡皮筋跟手延迟
-        if delta >= 9.5:
-            self.dx_prev = (x - self.x_prev) / dt
-            self.x_prev = x
-            return x
-        dx = (x - self.x_prev) / dt
-        a_d = self._alpha(self.d_cutoff, dt)
-        dx_hat = a_d * dx + (1.0 - a_d) * self.dx_prev
-        cutoff = self.min_cutoff + self.beta * abs(dx_hat)
-        a = self._alpha(cutoff, dt)
-        x_hat = a * x + (1.0 - a) * self.x_prev
-        self.x_prev = x_hat
-        self.dx_prev = dx_hat
-        return x_hat
+def _soft_argmax_1d(vec: np.ndarray, peak_idx: int, radius: int = 6, beta: float = 14.0) -> float:
+    """局部邻域软极大值（Local Soft-Argmax）亚像素解码：0ms 延迟消除 SimCC 平坦双峰离散跳格。"""
+    n = int(vec.shape[0])
+    lo = max(0, peak_idx - radius)
+    hi = min(n, peak_idx + radius + 1)
+    if hi - lo <= 1:
+        return float(peak_idx)
+    win = vec[lo:hi].astype(np.float64)
+    peak_val = float(vec[peak_idx])
+    weights = np.exp((win - peak_val) * beta)
+    denom = float(np.sum(weights))
+    if denom <= 1e-9:
+        return float(peak_idx)
+    indices = np.arange(lo, hi, dtype=np.float64)
+    return float(np.sum(weights * indices) / denom)
 
 
-class SeatKeypointSmoother:
-    """单席位上半身关键点（0..12）一欧元平滑器，自动屏蔽遮挡严重的下半身膝踝噪点（13..16）。"""
+class _KinematicJoint2D:
+    """
+    二维同向速度门控 + α-β 运动学前馈抗跳变追踪器：
+    1. 静止死区（<=2.6px）：强阻尼锁死，消除亚像素白噪声微颤；
+    2. 单帧孤立突跳/反向折返毛刺（>13px 且无前序同向速度）：按可疑毛刺限幅阻尼试探，拦截单帧乱飞；
+    3. 连续同向主动动作（相邻两帧速度方向一致）：启用 α-β 速度前馈预测 + 高增益锁定，补偿相位滞后保持极低跟手延迟；
+    4. 瞬时 1~2 帧遮挡掉点保持（<=0.10s），防止手腕边缘阈值闪烁导致前臂忽隐忽现。
+    """
 
     def __init__(self) -> None:
         self.reset()
 
     def reset(self) -> None:
-        self._fx = [_OneEuroScalar() for _ in range(13)]
-        self._fy = [_OneEuroScalar() for _ in range(13)]
+        self.x: Optional[float] = None
+        self.y: Optional[float] = None
+        self.vx: float = 0.0
+        self.vy: float = 0.0
+        self.last_raw_x: Optional[float] = None
+        self.last_raw_y: Optional[float] = None
+        self.prev_raw_dx: float = 0.0
+        self.prev_raw_dy: float = 0.0
+        self.t_prev: Optional[float] = None
+        self.missing_streak: int = 0
 
-    def update(self, pts: List[Optional[List[int]]], t_sec: float) -> List[Optional[List[int]]]:
-        out: List[Optional[List[int]]] = []
-        for idx in range(min(17, len(pts))):
-            pt = pts[idx]
-            if idx >= 13 or pt is None:
-                out.append(None)
+    def step_missing(self, t: float, allow_hold: bool) -> Optional[Tuple[float, float]]:
+        self.missing_streak += 1
+        if (
+            allow_hold
+            and self.x is not None
+            and self.y is not None
+            and self.t_prev is not None
+            and self.missing_streak <= 2
+            and 0.0 < (t - self.t_prev) <= 0.11
+        ):
+            dt = max(t - self.t_prev, 1e-3)
+            self.t_prev = t
+            self.vx *= 0.45
+            self.vy *= 0.45
+            self.x += self.vx * dt * 0.5
+            self.y += self.vy * dt * 0.5
+            return self.x, self.y
+        if self.missing_streak >= 3:
+            self.reset()
+        return None
+
+    def update(self, obs_x: float, obs_y: float, t: float, conf: float = 0.85) -> Tuple[float, float]:
+        self.missing_streak = 0
+        if (
+            self.x is None
+            or self.y is None
+            or self.t_prev is None
+            or self.last_raw_x is None
+            or self.last_raw_y is None
+            or (t - self.t_prev) > 0.55
+            or (t <= self.t_prev)
+        ):
+            self.x = obs_x
+            self.y = obs_y
+            self.vx = 0.0
+            self.vy = 0.0
+            self.last_raw_x = obs_x
+            self.last_raw_y = obs_y
+            self.prev_raw_dx = 0.0
+            self.prev_raw_dy = 0.0
+            self.t_prev = t
+            return obs_x, obs_y
+
+        dt = min(max(t - self.t_prev, 0.008), 0.25)
+        self.t_prev = t
+
+        conf_gain = min(1.0, max(0.32, (conf - 0.22) / 0.40))
+        raw_dx = obs_x - self.last_raw_x
+        raw_dy = obs_y - self.last_raw_y
+
+        # α-β 运动学速度前馈预测：连续运动中提前补偿滤波器相位滞后
+        pred_x = self.x + self.vx * dt * 0.72
+        pred_y = self.y + self.vy * dt * 0.72
+
+        dx_prev = obs_x - self.x
+        dy_prev = obs_y - self.y
+        dist_prev = math.hypot(dx_prev, dy_prev)
+        prev_step_mag = math.hypot(self.prev_raw_dx, self.prev_raw_dy)
+        speed_mag = math.hypot(self.vx, self.vy)
+
+        if dist_prev > 1e-4 and prev_step_mag >= 3.0:
+            cos_dir = (dx_prev * self.prev_raw_dx + dy_prev * self.prev_raw_dy) / (dist_prev * prev_step_mag)
+        else:
+            cos_dir = 0.0
+
+        if dist_prev <= 2.6 and speed_mag < 48.0:
+            # 1. 静止微噪死区：强阻尼稳住骨架
+            alpha = 0.18 * conf_gain
+            nx = self.x + alpha * dx_prev
+            ny = self.y + alpha * dy_prev
+            self.vx *= 0.25
+            self.vy *= 0.25
+        elif dist_prev > 13.5 and (prev_step_mag < 3.5 or cos_dir < 0.18):
+            # 2. 单帧孤立突跳或反向跳飞毛刺：首帧限幅阻尼试探，若为真动作下一帧进入同向高增益追平
+            alpha = 0.28 * conf_gain
+            step_x = alpha * dx_prev
+            step_y = alpha * dy_prev
+            step_mag = math.hypot(step_x, step_y)
+            max_probe = 10.5
+            if step_mag > max_probe:
+                scale_s = max_probe / step_mag
+                step_x *= scale_s
+                step_y *= scale_s
+            nx = self.x + step_x
+            ny = self.y + step_y
+            self.vx = 0.82 * self.vx + 0.18 * (step_x / dt)
+            self.vy = 0.82 * self.vy + 0.18 * (step_y / dt)
+        elif cos_dir >= 0.28 and prev_step_mag >= 3.0 and dist_prev >= 5.5:
+            # 3. 连续同向真实挥手/转头：速度前馈 + 高增益瞬时贴合，兼顾低延迟与平滑度
+            alpha = min(0.93, (0.76 + 0.18 * min(1.0, dist_prev / 24.0)) * max(0.68, conf_gain))
+            nx = pred_x + alpha * (obs_x - pred_x)
+            ny = pred_y + alpha * (obs_y - pred_y)
+            inst_vx = (nx - self.x) / dt
+            inst_vy = (ny - self.y) / dt
+            self.vx = 0.38 * self.vx + 0.62 * inst_vx
+            self.vy = 0.38 * self.vy + 0.62 * inst_vy
+        else:
+            # 4. 中小幅常规平滑移动过渡区
+            ratio = min(1.0, max(0.0, (dist_prev - 2.6) / 11.0))
+            alpha = (0.40 + 0.38 * ratio) * max(0.55, conf_gain)
+            nx = pred_x + alpha * (obs_x - pred_x)
+            ny = pred_y + alpha * (obs_y - pred_y)
+            inst_vx = (nx - self.x) / dt
+            inst_vy = (ny - self.y) / dt
+            self.vx = 0.58 * self.vx + 0.42 * inst_vx
+            self.vy = 0.58 * self.vy + 0.42 * inst_vy
+
+        # 限制极端速度累积防止停手过冲
+        vmax = 1800.0
+        vmag = math.hypot(self.vx, self.vy)
+        if vmag > vmax:
+            self.vx = (self.vx / vmag) * vmax
+            self.vy = (self.vy / vmag) * vmax
+
+        self.x = nx
+        self.y = ny
+        self.last_raw_x = obs_x
+        self.last_raw_y = obs_y
+        self.prev_raw_dx = raw_dx
+        self.prev_raw_dy = raw_dy
+        return nx, ny
+
+
+class SeatKeypointSmoother:
+    """单席位上半身关键点（0..12）运动学抗跳变平滑器（含解剖学臂长软约束与下半身遮挡噪点屏蔽）。"""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._joints = [_KinematicJoint2D() for _ in range(13)]
+
+    @staticmethod
+    def _clamp_bone_reach(anchor: List[float], target: List[float], max_len: float) -> List[float]:
+        dx = target[0] - anchor[0]
+        dy = target[1] - anchor[1]
+        d = math.hypot(dx, dy)
+        if d > max_len and d > 1e-4:
+            r = max_len / d
+            return [anchor[0] + dx * r, anchor[1] + dy * r]
+        return target
+
+    def update(
+        self,
+        pts: List[Optional[List[Any]]],
+        t_sec: float,
+        scores: Optional[List[float]] = None,
+    ) -> List[Optional[List[int]]]:
+        flt: List[Optional[List[float]]] = []
+        n_in = len(pts)
+        for idx in range(17):
+            if idx >= 13 or idx >= n_in:
+                flt.append(None)
                 continue
-            sx = int(round(self._fx[idx].filter(float(pt[0]), t_sec)))
-            sy = int(round(self._fy[idx].filter(float(pt[1]), t_sec)))
-            out.append([sx, sy])
+            pt = pts[idx]
+            if pt is None:
+                held = self._joints[idx].step_missing(t_sec, allow_hold=(idx <= 10))
+                flt.append([held[0], held[1]] if held is not None else None)
+                continue
+            conf = float(scores[idx]) if (scores is not None and idx < len(scores)) else 0.85
+            sx, sy = self._joints[idx].update(float(pt[0]), float(pt[1]), t_sec, conf=conf)
+            flt.append([sx, sy])
+
+        # 解剖学最大臂展软约束：2D 投影下上臂与前臂不可能超过肩宽的 1.32 倍，拦截背景远处误吸飞点
+        if flt[5] is not None and flt[6] is not None:
+            sh_span = math.hypot(flt[5][0] - flt[6][0], flt[5][1] - flt[6][1])
+            if sh_span >= 24.0:
+                max_seg = sh_span * 1.34
+                if flt[7] is not None:
+                    flt[7] = self._clamp_bone_reach(flt[5], flt[7], max_seg)
+                    if flt[9] is not None:
+                        flt[9] = self._clamp_bone_reach(flt[7], flt[9], max_seg)
+                if flt[8] is not None:
+                    flt[8] = self._clamp_bone_reach(flt[6], flt[8], max_seg)
+                    if flt[10] is not None:
+                        flt[10] = self._clamp_bone_reach(flt[8], flt[10], max_seg)
+
+        out: List[Optional[List[int]]] = []
+        for p in flt:
+            out.append([int(round(p[0])), int(round(p[1]))] if p is not None else None)
         return out
 
 
@@ -572,7 +732,12 @@ class SixModelCabinEngine:
             })
         return _nms_boxes(dets, 0.45)
 
-    def _run_rtmpose_with_conf(self, img_rgb: Image.Image, box: List[int], kp_th: float = 0.28) -> Tuple[List[Optional[List[int]]], float]:
+    def _run_rtmpose_detailed(
+        self,
+        img_rgb: Image.Image,
+        box: List[int],
+        kp_th: float = 0.28,
+    ) -> Tuple[List[Optional[List[float]]], float, List[float]]:
         assert self.pose_sess is not None
         x1, y1, x2, y2 = box
         bw = max(1.0, float(x2 - x1))
@@ -600,30 +765,42 @@ class SixModelCabinEngine:
             sx = simcc_x[0]
             sy = simcc_y[0]
         orig_w, orig_h = img_rgb.size
-        pts: List[Optional[List[int]]] = []
+        pts_sub: List[Optional[List[float]]] = []
+        kp_scores: List[float] = []
         upper_scores: List[float] = []
         for i in range(17):
             mx_idx = int(np.argmax(sx[i]))
             my_idx = int(np.argmax(sy[i]))
             sc = min(float(sx[i, mx_idx]), float(sy[i, my_idx]))
+            kp_scores.append(sc)
             if i < 7:
                 upper_scores.append(sc)
-            # 车内/桌面机位下半身膝踝（13..16）常年被遮挡易乱飘，仅保留可靠上半身与高置信度髋点
-            eff_th = 0.52 if i in (11, 12) else kp_th
+            # 车内/桌面机位下半身膝踝（13..16）常年被遮挡易乱飘，仅保留可靠上半身与髋点
+            eff_th = 0.42 if i in (11, 12) else kp_th
             if i < 13 and sc > eff_th:
-                px = int(round((mx_idx / 2.0) * scale + c_x))
-                py = int(round((my_idx / 2.0) * scale + c_y))
-                if 0 <= px < orig_w and 0 <= py < orig_h:
-                    pts.append([px, py])
-                elif i in (7, 8, 9, 10) and (-int(orig_w * 0.18) <= px < int(orig_w * 1.18)) and (-int(orig_h * 0.28) <= py < int(orig_h * 1.12)):
+                sub_mx = _soft_argmax_1d(sx[i], mx_idx)
+                sub_my = _soft_argmax_1d(sy[i], my_idx)
+                px_f = (sub_mx / 2.0) * scale + c_x
+                py_f = (sub_my / 2.0) * scale + c_y
+                if 0.0 <= px_f < orig_w and 0.0 <= py_f < orig_h:
+                    pts_sub.append([round(px_f, 2), round(py_f, 2)])
+                elif i in (7, 8, 9, 10) and (-orig_w * 0.18 <= px_f < orig_w * 1.18) and (-orig_h * 0.28 <= py_f < orig_h * 1.12):
                     # 高举双手贴近 16:9 画面顶边时，保留 1.5x 仿射框内高置信度肘腕并钳位至边缘，防止单手越界瞬时跌落回方向盘
-                    pts.append([min(max(0, px), orig_w - 1), min(max(0, py), orig_h - 1)])
+                    pts_sub.append([round(min(max(0.0, px_f), float(orig_w - 1)), 2), round(min(max(0.0, py_f), float(orig_h - 1)), 2)])
                 else:
-                    pts.append(None)
+                    pts_sub.append(None)
             else:
-                pts.append(None)
+                pts_sub.append(None)
         upper_mean = float(sum(upper_scores) / max(1, len(upper_scores)))
-        return pts, upper_mean
+        return pts_sub, upper_mean, kp_scores
+
+    def _run_rtmpose_with_conf(self, img_rgb: Image.Image, box: List[int], kp_th: float = 0.28) -> Tuple[List[Optional[List[int]]], float]:
+        pts_sub, upper_mean, _ = self._run_rtmpose_detailed(img_rgb, box, kp_th=kp_th)
+        pts_int: List[Optional[List[int]]] = [
+            [int(round(p[0])), int(round(p[1]))] if p is not None else None
+            for p in pts_sub
+        ]
+        return pts_int, upper_mean
 
     def _run_rtmpose(self, img_rgb: Image.Image, box: List[int], kp_th: float = 0.28) -> List[Optional[List[int]]]:
         pts, _ = self._run_rtmpose_with_conf(img_rgb, box, kp_th=kp_th)
@@ -1056,7 +1233,11 @@ class SixModelCabinEngine:
                 tbox = self._live_prev_seat_boxes[side_key]
                 if tbox is None:
                     continue
-                kps_try, uconf_try = self._run_rtmpose_with_conf(img, tbox, kp_th=0.28)
+                kps_sub_try, uconf_try, kps_sc_try = self._run_rtmpose_detailed(img, tbox, kp_th=0.28)
+                kps_try: List[Optional[List[int]]] = [
+                    [int(round(p[0])), int(round(p[1]))] if p is not None else None
+                    for p in kps_sub_try
+                ]
                 geom_try = _extract_valid_torso_geometry(kps_try, uconf_try, w, h)
                 if geom_try is None:
                     track_failed = True
@@ -1066,6 +1247,8 @@ class SixModelCabinEngine:
                     "score": 0.9,
                     "label": "passenger",
                     "_kps": kps_try,
+                    "_kps_sub": kps_sub_try,
+                    "_kp_scores": kps_sc_try,
                     "_upper_conf": uconf_try,
                     "_geom": geom_try,
                 })
@@ -1092,7 +1275,11 @@ class SixModelCabinEngine:
 
             valid_cands: List[Dict[str, Any]] = []
             for rcand in picked_cands:
-                kps_pre, upper_conf = self._run_rtmpose_with_conf(img, rcand["box"], kp_th=0.28)
+                kps_sub_pre, upper_conf, kps_sc_pre = self._run_rtmpose_detailed(img, rcand["box"], kp_th=0.28)
+                kps_pre: List[Optional[List[int]]] = [
+                    [int(round(p[0])), int(round(p[1]))] if p is not None else None
+                    for p in kps_sub_pre
+                ]
                 geom = _extract_valid_torso_geometry(kps_pre, upper_conf, w, h)
                 if geom is None:
                     continue
@@ -1101,6 +1288,8 @@ class SixModelCabinEngine:
                     **rcand,
                     "box": refined_box,
                     "_kps": kps_pre,
+                    "_kps_sub": kps_sub_pre,
+                    "_kp_scores": kps_sc_pre,
                     "_upper_conf": upper_conf,
                     "_geom": geom,
                 })
@@ -1134,8 +1323,8 @@ class SixModelCabinEngine:
                 continue
 
             pbox = cand["box"]
-            raw_kps = cand.get("_kps") or self._run_rtmpose(img, pbox, kp_th=0.28)
-            kps = self._live_smoothers[role].update(raw_kps, elapsed_t)
+            raw_kps = cand.get("_kps_sub") or cand.get("_kps") or self._run_rtmpose(img, pbox, kp_th=0.28)
+            kps = self._live_smoothers[role].update(raw_kps, elapsed_t, scores=cand.get("_kp_scores"))
             belt_raw, belt_prob = self._run_belt(img, pbox, kps, role=role, allow_cache=True)
             belt_voted = self._live_belt_voters[role].update(belt_raw, belt_prob)
 

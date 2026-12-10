@@ -28,15 +28,15 @@ BELT_LABELS = ["fastened", "unfastened", "waist_only"]
 
 PROFILE_SPECS: List[Dict[str, Any]] = [
     {
-        "id": "cpu_fp16_tiny",
-        "label": "CPU 极速",
-        "detail": "ARMv8.2 FP16 · RTMPose-Tiny",
-        "ui_visible": True,
-    },
-    {
         "id": "cpu_fp16_s",
         "label": "CPU 高精",
         "detail": "ARMv8.2 FP16 · RTMPose-S",
+        "ui_visible": True,
+    },
+    {
+        "id": "cpu_fp16_tiny",
+        "label": "CPU 极速",
+        "detail": "ARMv8.2 FP16 · RTMPose-Tiny",
         "ui_visible": True,
     },
     {
@@ -312,7 +312,7 @@ class AccelBackendManager:
         env_pref = os.environ.get("CABIN_INFER_BACKEND", "").strip()
         if env_pref and self.is_profile_available(env_pref):
             return env_pref
-        for candidate in ("cpu_fp16_tiny", "cpu_fp16_s", "cpu_ort_fp32"):
+        for candidate in ("cpu_fp16_s", "cpu_fp16_tiny", "cpu_ort_fp32"):
             if self.is_profile_available(candidate):
                 return candidate
         return "cpu_ort_fp32"

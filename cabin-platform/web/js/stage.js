@@ -123,7 +123,7 @@
       }
 
       let maxDelta = 0;
-      // 实时流（_preFlipped=true）后端已完成一欧元死区抗抖，前端对真实动作（>=3px）直接 1:1 零滞后贴合实景，消除串联滤波拖影
+      // 实时流（_preFlipped=true）后端已完成 Soft-Argmax 与运动学抗跳变前馈，前端仅对亚像素微颤（<2.2px）轻度阻尼，其余 1:1 零滞后贴合
       if (this._preFlipped) {
         const liveDeadzone = Math.max(2.0, srcW * 0.0035);
         for (let i = 0; i < Math.min(13, targetPts.length); i++) {
@@ -143,8 +143,8 @@
             cur[i][0] = tx;
             cur[i][1] = ty;
           } else {
-            cur[i][0] += (tx - cur[i][0]) * 0.62;
-            cur[i][1] += (ty - cur[i][1]) * 0.62;
+            cur[i][0] += (tx - cur[i][0]) * 0.36;
+            cur[i][1] += (ty - cur[i][1]) * 0.36;
           }
         }
         for (let i = 13; i < cur.length; i++) {
@@ -206,47 +206,68 @@
       const accent = spec.color;
       const alertColor = "#ff5e62";
 
-      // 1. 锁骨与躯干中心轴线（不依赖膝踝，仅绘出稳健上半身结构）
+      // 1. 完整上半身躯干梯形与脊柱中轴（当近景桌面/方向盘遮挡腰髋点时，按双肩几何与解剖比例自动补全稳固躯干骨架）
       let neckBase = null;
       if (lSh && rSh) {
-        drawGlowBone(ctx, lSh, rSh, accent, 2.5);
+        drawGlowBone(ctx, lSh, rSh, accent, 2.6);
         neckBase = [(lSh[0] + rSh[0]) * 0.5, (lSh[1] + rSh[1]) * 0.5];
-      } else if (lSh || rSh) {
-        neckBase = lSh || rSh;
-      }
 
-      if (lSh && lHip && lHip[1] > lSh[1] + 18) {
-        drawGlowBone(ctx, lSh, lHip, accent, 1.9);
-      }
-      if (rSh && rHip && rHip[1] > rSh[1] + 18) {
-        drawGlowBone(ctx, rSh, rHip, accent, 1.9);
-      }
-      if (lHip && rHip && neckBase && ((lHip[1] + rHip[1]) * 0.5 > neckBase[1] + 20)) {
-        const hipMid = [(lHip[0] + rHip[0]) * 0.5, (lHip[1] + rHip[1]) * 0.5];
-        drawGlowBone(ctx, lHip, rHip, accent, 1.8);
+        const sdx = lSh[0] - rSh[0];
+        const sdy = lSh[1] - rSh[1];
+        const shSpan = Math.max(26, Math.hypot(sdx, sdy));
+        const uSh = [sdx / shSpan, sdy / shSpan];
+        let downVec = [-uSh[1], uSh[0]];
+        if (downVec[1] < 0) {
+          downVec = [uSh[1], -uSh[0]];
+        }
+
+        const validLHip = Boolean(lHip && lHip[1] > lSh[1] + shSpan * 0.42);
+        const validRHip = Boolean(rHip && rHip[1] > rSh[1] + shSpan * 0.42);
+        const viewBot = spec.viewBottom || (neckBase[1] + shSpan * 1.25);
+        const maxVisLen = Math.max(shSpan * 0.48, (viewBot - 7 - neckBase[1]) / Math.max(0.35, downVec[1]));
+        const torsoLen = Math.min(shSpan * 1.14, maxVisLen);
+        const estHipMid = [neckBase[0] + downVec[0] * torsoLen, neckBase[1] + downVec[1] * torsoLen];
+        const hipHalf = shSpan * 0.37;
+
+        const effLHip = validLHip ? lHip : [estHipMid[0] + uSh[0] * hipHalf, estHipMid[1] + uSh[1] * hipHalf];
+        const effRHip = validRHip ? rHip : [estHipMid[0] - uSh[0] * hipHalf, estHipMid[1] - uSh[1] * hipHalf];
+        const hipMid = [(effLHip[0] + effRHip[0]) * 0.5, (effLHip[1] + effRHip[1]) * 0.5];
+        const chestMid = [neckBase[0] * 0.55 + hipMid[0] * 0.45, neckBase[1] * 0.55 + hipMid[1] * 0.45];
+
+        // 躯干微光填充面（增强实景躯干立体辨识度且不遮挡衣物安全带细节）
         ctx.save();
-        ctx.setLineDash([4, 4]);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = 0.08;
+        ctx.beginPath();
+        ctx.moveTo(lSh[0], lSh[1]);
+        ctx.lineTo(rSh[0], rSh[1]);
+        ctx.lineTo(effRHip[0], effRHip[1]);
+        ctx.lineTo(effLHip[0], effLHip[1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        drawGlowBone(ctx, lSh, effLHip, accent, 2.1);
+        drawGlowBone(ctx, rSh, effRHip, accent, 2.1);
+        drawGlowBone(ctx, effLHip, effRHip, accent, 1.9);
+
+        ctx.save();
+        ctx.setLineDash([5, 4]);
         ctx.strokeStyle = accent;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.9;
         ctx.beginPath();
         ctx.moveTo(neckBase[0], neckBase[1]);
         ctx.lineTo(hipMid[0], hipMid[1]);
         ctx.stroke();
         ctx.restore();
-      } else if (lSh && rSh && neckBase) {
-        // 下半身被方向盘/桌面遮挡时，绘制短促躯干中轴引导虚线
-        const shSpan = Math.max(24, Math.hypot(lSh[0] - rSh[0], lSh[1] - rSh[1]));
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = accent;
-        ctx.globalAlpha = 0.46;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(neckBase[0], neckBase[1]);
-        ctx.lineTo(neckBase[0], neckBase[1] + shSpan * 0.82);
-        ctx.stroke();
-        ctx.restore();
+
+        drawJointNode(ctx, neckBase, accent, 3.3);
+        drawJointNode(ctx, chestMid, accent, 2.7);
+        drawJointNode(ctx, effLHip, accent, 3.2);
+        drawJointNode(ctx, effRHip, accent, 3.2);
+      } else if (lSh || rSh) {
+        neckBase = lSh || rSh;
       }
 
       // 2. 头部融合定位环（替代杂乱五官三角线，既清晰展示头部朝向又不遮挡人脸表情）
@@ -452,7 +473,8 @@
           belt: frame[`${drvKey}_belt_status`] || "unknown",
           handAlert: Boolean(frame.driver_hand_raised),
           handSide: frame.driver_hand_side || null,
-          stageW: rect.width
+          stageW: rect.width,
+          viewBottom: oy + rh
         },
         {
           seatRole: "codriver",
@@ -464,7 +486,8 @@
           belt: frame[`${codKey}_belt_status`] || "unknown",
           handAlert: false,
           handSide: null,
-          stageW: rect.width
+          stageW: rect.width,
+          viewBottom: oy + rh
         }
       ];
 

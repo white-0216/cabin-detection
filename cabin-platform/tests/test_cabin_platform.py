@@ -205,17 +205,35 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
         self.assertEqual(left_box[1], 42)
 
         smoother = SeatKeypointSmoother()
-        raw_pts = [[100 + i, 120 + i] for i in range(17)]
-        filtered = smoother.update(raw_pts, 0.1)
+        raw_pts = [[100 + i * 20, 140] for i in range(17)]
+        raw_pts[5], raw_pts[6] = [280, 180], [180, 180]
+        raw_pts[7], raw_pts[8] = [310, 230], [150, 230]
+        raw_pts[9], raw_pts[10] = [305, 275], [155, 275]
+        filtered = smoother.update(raw_pts, 0.10)
         self.assertEqual(len(filtered), 17)
         self.assertIsNotNone(filtered[9])
         self.assertIsNone(filtered[13])
         self.assertIsNone(filtered[16])
-        # 验证快速挥手（位移 >= 10px）首帧 1:1 零滞后直通，消除多级低通拖影
-        fast_pts = [list(p) for p in raw_pts]
-        fast_pts[9] = [109, 60]
-        filtered_fast = smoother.update(fast_pts, 0.14)
-        self.assertEqual(filtered_fast[9], [109, 60])
+
+        # 1. 单帧孤立大毛刺（275 -> 195 -> 275）首帧必须被同向速度门控阻尼限幅，不直接乱飞到 195
+        spike_pts = [list(p) for p in raw_pts]
+        spike_pts[9] = [305, 195]
+        f_spike = smoother.update(spike_pts, 0.14)
+        self.assertGreater(f_spike[9][1], 255)
+        f_recover = smoother.update(raw_pts, 0.18)
+        self.assertGreaterEqual(f_recover[9][1], 266)
+
+        # 2. 连续同向真实快速抬手（275 -> 240 -> 195 -> 150）立即激活速度前馈与高增益紧贴手腕
+        m1 = [list(p) for p in raw_pts]
+        m1[9] = [305, 240]
+        smoother.update(m1, 0.22)
+        m2 = [list(p) for p in raw_pts]
+        m2[9] = [305, 195]
+        smoother.update(m2, 0.26)
+        m3 = [list(p) for p in raw_pts]
+        m3[9] = [305, 150]
+        f_fast = smoother.update(m3, 0.30)
+        self.assertLessEqual(abs(f_fast[9][1] - 150), 8)
 
         # 验证 client-A 持有租约期间，client-B 请求 /api/device/stream.mjpg 立即返回 409
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
