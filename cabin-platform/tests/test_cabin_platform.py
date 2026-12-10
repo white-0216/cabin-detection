@@ -810,6 +810,43 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         assert out_move[9] is not None
         self.assertLessEqual(abs(out_move[9][1] - 155), 14)
 
+    def test_wrist_step_requires_consecutive_reachable_observations(self) -> None:
+        from engine.local_infer import SeatKeypointSmoother
+
+        def sample(wrist, frame, y, *, elbow=True, score=0.70):
+            points = [None] * 17
+            points[5], points[6] = [180, 120], [100, 120]
+            x = 180 if wrist == 9 else 100
+            points[wrist - 2] = [x, 160] if elbow else None
+            points[wrist] = [x, y] if y is not None else None
+            scores = [0.85] * 17
+            scores[wrist] = score
+            return smoother.update(points, frame / 27, scores)[wrist]
+
+        for wrist in (9, 10):
+            with self.subTest(wrist=wrist):
+                smoother = SeatKeypointSmoother()
+                sample(wrist, 0, 200)
+                self.assertGreaterEqual(sample(wrist, 1, 140)[1], 196)
+                self.assertLessEqual(abs(sample(wrist, 2, 141)[1] - 141), 2)
+                self.assertLessEqual(abs(sample(wrist, 3, 140)[1] - 140), 2)
+
+        for interruption in ("spike", "missing", "elbow", "confidence", "time", "reach"):
+            with self.subTest(interruption=interruption):
+                smoother = SeatKeypointSmoother()
+                sample(9, 0, 200)
+                target = 45 if interruption == "reach" else 140
+                sample(9, 1, target, elbow=interruption != "elbow",
+                       score=0.46 if interruption == "confidence" else 0.70)
+                frame = 2
+                if interruption == "missing":
+                    sample(9, 2, None)
+                    frame = 3
+                elif interruption == "time":
+                    frame = 7
+                y = 200 if interruption == "spike" else target
+                self.assertGreaterEqual(sample(9, frame, y)[1], 192)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

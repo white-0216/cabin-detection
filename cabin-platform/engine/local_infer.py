@@ -312,11 +312,13 @@ class _KinematicJoint2D:
         self.vx: float = 0.0
         self.vy: float = 0.0
         self.raw_hist: Deque[Tuple[float, float]] = collections.deque(maxlen=3)
+        self.pending_wrist_step = False
         self.coherent_streak: int = 0
         self.t_prev: Optional[float] = None
         self.missing_streak: int = 0
 
     def step_missing(self, t: float, allow_hold: bool) -> Optional[Tuple[float, float]]:
+        self.pending_wrist_step = False
         self.missing_streak += 1
         self.coherent_streak = 0
         if (
@@ -340,7 +342,9 @@ class _KinematicJoint2D:
             self.reset()
         return None
 
-    def update(self, obs_x: float, obs_y: float, t: float, conf: float = 0.85) -> Tuple[float, float]:
+    def update(
+        self, obs_x: float, obs_y: float, t: float, conf: float = 0.85, *, reachable_wrist: bool = False,
+    ) -> Tuple[float, float]:
         self.missing_streak = 0
         if (
             self.x is None
@@ -357,12 +361,14 @@ class _KinematicJoint2D:
             self.vx = 0.0
             self.vy = 0.0
             self.raw_hist.clear()
+            self.pending_wrist_step = False
             self.raw_hist.append((obs_x, obs_y))
             self.coherent_streak = 0
             self.t_prev = t
             return float(self.emit_x), float(self.emit_y)
 
-        dt = min(max(t - self.t_prev, 0.008), 0.25)
+        elapsed = t - self.t_prev
+        dt = min(max(elapsed, 0.008), 0.25)
         self.t_prev = t
 
         conf_gain = min(1.0, max(0.30, (conf - 0.24) / 0.42))
@@ -399,7 +405,15 @@ class _KinematicJoint2D:
         else:
             self.coherent_streak = max(0, self.coherent_streak - 1)
 
-        if self.coherent_streak == 0 and dist_prev <= dead_r:
+        # 两次可靠观测都停在同一个新位置时，手腕已到位，不再按运动速度外推。
+        wrist_step = reachable_wrist and conf >= 0.60 and dist_prev >= 14.0 and self.coherent_streak == 0
+        settled = self.pending_wrist_step and wrist_step and elapsed <= 0.12 and mag1 <= dead_r
+        self.pending_wrist_step = wrist_step and not settled
+        if settled:
+            nx = (r1x + obs_x) * 0.5
+            ny = (r1y + obs_y) * 0.5
+            self.vx = self.vy = 0.0
+        elif self.coherent_streak == 0 and dist_prev <= dead_r:
             # 1. 静止锁死区：极强低通阻尼滤除传感器白噪声微颤
             alpha = 0.07 * conf_gain
             nx = self.x + alpha * dx_prev
@@ -473,6 +487,8 @@ class _KinematicJoint2D:
 class SeatKeypointSmoother:
     """单席位上半身关键点（0..12）施密特置信度滞回 + 解剖学飞点剔除 + 运动学抗跳变平滑器。"""
 
+    _MAX_SEGMENT_RATIO = 1.34
+
     # 按关节解剖稳定性分级的施密特触发阈值 (th_on, th_off)，彻底消除边缘置信度单阈值反复闪烁
     _HYST_THRESH: Tuple[Tuple[float, float], ...] = (
         (0.38, 0.26),  # 0 nose
@@ -537,10 +553,12 @@ class SeatKeypointSmoother:
         elif self._joints[6].x is not None and self._joints[6].y is not None:
             sh6 = (self._joints[6].x, self._joints[6].y)
 
+        max_forearm = 0.0
         if sh5 is not None and sh6 is not None:
             sh_span = math.hypot(sh5[0] - sh6[0], sh5[1] - sh6[1])
             sh_mid_y = 0.5 * (sh5[1] + sh6[1])
             if sh_span >= 24.0:
+                max_forearm = sh_span * self._MAX_SEGMENT_RATIO
                 # 1. 腰髋点必须位于双肩下方合理解剖区间，剔除贴近底边或飘到胸口扶手的伪髋点
                 for h_idx in (11, 12):
                     hp = cand_pts[h_idx]
@@ -587,14 +605,19 @@ class SeatKeypointSmoother:
                     flt.append(None)
                 continue
             self._vis[idx] = True
-            sx, sy = self._joints[idx].update(cp[0], cp[1], t_sec, conf=cp[2])
+            reachable_wrist = False
+            if idx in (9, 10) and max_forearm > 0:
+                elbow = cand_pts[idx - 2]
+                if elbow is not None and elbow[2] >= self._HYST_THRESH[idx - 2][0]:
+                    reachable_wrist = math.hypot(cp[0] - elbow[0], cp[1] - elbow[1]) <= max_forearm
+            sx, sy = self._joints[idx].update(cp[0], cp[1], t_sec, conf=cp[2], reachable_wrist=reachable_wrist)
             flt.append([sx, sy])
 
         # 解剖学最大臂展软约束：2D 投影下上臂与前臂不可能超过肩宽的 1.34 倍
         if flt[5] is not None and flt[6] is not None:
             sh_span_f = math.hypot(flt[5][0] - flt[6][0], flt[5][1] - flt[6][1])
             if sh_span_f >= 24.0:
-                max_seg = sh_span_f * 1.34
+                max_seg = sh_span_f * self._MAX_SEGMENT_RATIO
                 if flt[7] is not None:
                     flt[7] = self._clamp_bone_reach(flt[5], flt[7], max_seg)
                     if flt[9] is not None:
