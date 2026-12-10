@@ -193,18 +193,9 @@
       }
       if (!this.initialized || timeJump) {
         this.spineDeg = targetSpineDeg;
-        this._prevSpineStep = 0;
       } else if (liveLowLatency) {
         const spDiff = targetSpineDeg - this.spineDeg;
-        const spDelta = Math.abs(spDiff);
-        const sameSpDir = (spDiff * (this._prevSpineStep || 0)) > 0;
-        let spAlpha = 0.78;
-        if (spDelta <= 0.75) spAlpha = 0.25;
-        else if (spDelta > 5.5 && !sameSpDir) spAlpha = 0.38;
-        else if (sameSpDir) spAlpha = 0.90;
-        const step = spDiff * spAlpha;
-        this.spineDeg += step;
-        this._prevSpineStep = spDiff;
+        this.spineDeg = Math.abs(spDiff) <= 0.55 ? (this.spineDeg + spDiff * 0.35) : targetSpineDeg;
       } else {
         this.spineDeg = slewSmooth(this.spineDeg, targetSpineDeg, Math.min(0.55, 0.16 * dtFrames), 0.95 * dtFrames);
       }
@@ -230,23 +221,15 @@
         const obsHeadDeg = clamp((Math.atan2(neckDx, neckDy) * 180) / Math.PI, -22, 22);
         if (!this.initialized || timeJump) {
           this.headTiltDeg = obsHeadDeg;
-          this._prevHeadStep = 0;
         } else if (liveLowLatency) {
           const hdDiff = obsHeadDeg - this.headTiltDeg;
-          const hdDelta = Math.abs(hdDiff);
-          const sameHdDir = (hdDiff * (this._prevHeadStep || 0)) > 0;
-          let hdAlpha = 0.80;
-          if (hdDelta <= 0.75) hdAlpha = 0.26;
-          else if (hdDelta > 6.0 && !sameHdDir) hdAlpha = 0.40;
-          else if (sameHdDir) hdAlpha = 0.92;
-          this.headTiltDeg += hdDiff * hdAlpha;
-          this._prevHeadStep = hdDiff;
+          this.headTiltDeg = Math.abs(hdDiff) <= 0.55 ? (this.headTiltDeg + hdDiff * 0.35) : obsHeadDeg;
         } else {
           this.headTiltDeg = slewSmooth(this.headTiltDeg, obsHeadDeg, Math.min(0.58, 0.16 * dtFrames), 1.15 * dtFrames);
         }
       }
 
-      // 4. 左右手臂肘腕自适应跟手（实时模式采用同向速度门控：静止锁死、单帧反向毛刺限幅、连续同向挥手 0 滞后紧贴）
+      // 4. 左右手臂肘腕自适应跟手（实时模式后端已完成置信度毛刺拦截，前端死区外 1:1 零延迟直通消除二次首帧滞后）
       const updateLimbJoint = (slot, rawPt, defX, defY, baseMaxStep) => {
         if (rawPt && Number.isFinite(rawPt[0]) && Number.isFinite(rawPt[1])) {
           const tx = clamp((rawPt[0] - this.refShX) / span, -1.25, 1.25);
@@ -254,26 +237,15 @@
           if (!this.initialized || timeJump) {
             slot.x = tx;
             slot.y = ty;
-            slot.dx = 0;
-            slot.dy = 0;
           } else if (liveLowLatency) {
-            const ddx = tx - slot.x;
-            const ddy = ty - slot.y;
-            const jDist = Math.hypot(ddx, ddy);
-            const prevMag = Math.hypot(slot.dx || 0, slot.dy || 0);
-            const dot = (ddx * (slot.dx || 0) + ddy * (slot.dy || 0));
-            let lAlpha = 0.84;
-            if (jDist <= 0.015) {
-              lAlpha = 0.28;
-            } else if (jDist > 0.14 && (prevMag < 0.022 || dot <= 0)) {
-              lAlpha = 0.40;
-            } else if (dot > 0 && prevMag >= 0.020) {
-              lAlpha = 0.94;
+            const jDist = Math.hypot(tx - slot.x, ty - slot.y);
+            if (jDist <= 0.012) {
+              slot.x += (tx - slot.x) * 0.35;
+              slot.y += (ty - slot.y) * 0.35;
+            } else {
+              slot.x = tx;
+              slot.y = ty;
             }
-            slot.x += ddx * lAlpha;
-            slot.y += ddy * lAlpha;
-            slot.dx = ddx;
-            slot.dy = ddy;
           } else {
             const jDist = Math.hypot(tx - slot.x, ty - slot.y);
             const boost = jDist > 0.22 ? 1.8 : 1.0;

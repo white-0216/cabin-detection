@@ -215,25 +215,22 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
         self.assertIsNone(filtered[13])
         self.assertIsNone(filtered[16])
 
-        # 1. 单帧孤立大毛刺（275 -> 195 -> 275）首帧必须被同向速度门控阻尼限幅，不直接乱飞到 195
+        # 1. 低置信度（conf=0.38 < 0.54，半遮挡噪点）单帧孤立大毛刺（275 -> 195 -> 275）必须被限幅拦截
+        low_scores = [0.85] * 17
+        low_scores[9] = 0.38
         spike_pts = [list(p) for p in raw_pts]
         spike_pts[9] = [305, 195]
-        f_spike = smoother.update(spike_pts, 0.14)
+        f_spike = smoother.update(spike_pts, 0.14, scores=low_scores)
         self.assertGreater(f_spike[9][1], 255)
-        f_recover = smoother.update(raw_pts, 0.18)
-        self.assertGreaterEqual(f_recover[9][1], 266)
+        f_recover = smoother.update(raw_pts, 0.18, scores=[0.85] * 17)
+        self.assertGreaterEqual(f_recover[9][1], 270)
 
-        # 2. 连续同向真实快速抬手（275 -> 240 -> 195 -> 150）立即激活速度前馈与高增益紧贴手腕
+        # 2. 高置信度（conf=0.84 >= 0.54，清晰真实挥手）起手第 1 帧免除试探延迟，直接 90%+ 瞬时到位（省去 45ms 首帧等待）
+        hi_scores = [0.84] * 17
         m1 = [list(p) for p in raw_pts]
-        m1[9] = [305, 240]
-        smoother.update(m1, 0.22)
-        m2 = [list(p) for p in raw_pts]
-        m2[9] = [305, 195]
-        smoother.update(m2, 0.26)
-        m3 = [list(p) for p in raw_pts]
-        m3[9] = [305, 150]
-        f_fast = smoother.update(m3, 0.30)
-        self.assertLessEqual(abs(f_fast[9][1] - 150), 8)
+        m1[9] = [305, 195]
+        f_first = smoother.update(m1, 0.22, scores=hi_scores)
+        self.assertLessEqual(abs(f_first[9][1] - 195), 7)
 
         # 验证 client-A 持有租约期间，client-B 请求 /api/device/stream.mjpg 立即返回 409
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
