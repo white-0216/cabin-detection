@@ -9,10 +9,14 @@
 """
 from __future__ import annotations
 
+import multiprocessing as mp
 import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+# 必须在导入 ncnn (libgomp) 前声明 PASSIVE 等待策略，消除帧间 OpenMP 自旋空转抢核与发热
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 
 import numpy as np
 from PIL import Image
@@ -24,19 +28,51 @@ except ImportError:
 
 IMAGENET_MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
 IMAGENET_STD = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+NCNN_MEAN_LIST = [123.675, 116.28, 103.53]
+NCNN_NORM_LIST = [1.0 / 58.395, 1.0 / 57.12, 1.0 / 57.375]
 BELT_LABELS = ["fastened", "unfastened", "waist_only"]
 
+_IS_PI5_QUAD: Optional[bool] = None
+
+
+def is_pi5_quad_core() -> bool:
+    """仅在真实四核树莓派宿主机上启用物理核心隔离（CPU 0-1 渲染采集域 / CPU 2-3 专属 AI 域），不影响云端或 CI 虚拟机。"""
+    global _IS_PI5_QUAD
+    if _IS_PI5_QUAD is not None:
+        return _IS_PI5_QUAD
+    if os.name == "nt" or not hasattr(os, "sched_setaffinity") or (os.cpu_count() or 1) != 4:
+        _IS_PI5_QUAD = False
+        return False
+    for model_path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
+        try:
+            txt = Path(model_path).read_text("utf-8", errors="ignore").lower()
+            if "raspberry pi 5" in txt:
+                _IS_PI5_QUAD = True
+                return True
+        except OSError:
+            continue
+    _IS_PI5_QUAD = False
+    return False
+
+
+def pin_current_thread_if_pi5(cores: set[int]) -> None:
+    if is_pi5_quad_core():
+        try:
+            os.sched_setaffinity(0, cores)
+        except OSError:
+            pass
+
 PROFILE_SPECS: List[Dict[str, Any]] = [
-    {
-        "id": "cpu_fp16_tiny",
-        "label": "CPU 极速",
-        "detail": "ARMv8.2 FP16 · RTMPose-Tiny",
-        "ui_visible": True,
-    },
     {
         "id": "cpu_fp16_s",
         "label": "CPU 高精",
         "detail": "ARMv8.2 FP16 · RTMPose-S",
+        "ui_visible": True,
+    },
+    {
+        "id": "cpu_fp16_tiny",
+        "label": "CPU 极速",
+        "detail": "ARMv8.2 FP16 · RTMPose-Tiny",
         "ui_visible": True,
     },
     {
@@ -81,25 +117,202 @@ def _find_v3d_gpu_index() -> int:
     return -1
 
 
+def _build_ncnn_pose_mat_from_rgb(rgb_uint8: np.ndarray, c_x: float, c_y: float, scale: float) -> Optional[Any]:
+    """零拷贝 C++ ARM64 NEON 局部 ROI 双线性缩放 + 边界填充 + 均值方差归一化（配合 3:4 整数网格对齐消除裁剪舍入抖动）。"""
+    if ncnn is None or not hasattr(ncnn.Mat, "from_pixels_roi_resize"):
+        return None
+    H, W = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
+    rx1 = int(round(c_x))
+    ry1 = int(round(c_y))
+    rw = max(12, int(round(192.0 * scale)))
+    rh = max(16, int(round(256.0 * scale)))
+    sx1 = max(0, rx1)
+    sy1 = max(0, ry1)
+    sx2 = min(W, rx1 + rw)
+    sy2 = min(H, ry1 + rh)
+    if sx2 <= sx1 + 1 or sy2 <= sy1 + 1:
+        return None
+    dx1 = min(191, max(0, int(round((sx1 - rx1) * 192.0 / rw))))
+    dy1 = min(255, max(0, int(round((sy1 - ry1) * 256.0 / rh))))
+    dx2 = min(192, max(dx1 + 1, int(round((sx2 - rx1) * 192.0 / rw))))
+    dy2 = min(256, max(dy1 + 1, int(round((sy2 - ry1) * 256.0 / rh))))
+    dw = dx2 - dx1
+    dh = dy2 - dy1
+    m_sub = ncnn.Mat.from_pixels_roi_resize(
+        rgb_uint8, ncnn.Mat.PixelType.PIXEL_RGB, W, H, sx1, sy1, sx2 - sx1, sy2 - sy1, dw, dh
+    )
+    if dx1 == 0 and dy1 == 0 and dw == 192 and dh == 256:
+        m_full = m_sub
+    else:
+        m_full = ncnn.copy_make_border(
+            m_sub, dy1, 256 - dy1 - dh, dx1, 192 - dx1 - dw, ncnn.BorderType.BORDER_CONSTANT, 0.0
+        )
+    m_full.substract_mean_normalize(NCNN_MEAN_LIST, NCNN_NORM_LIST)
+    return m_full
+
+
+def _pose_coworker_loop(conn: Any, param_str: str, bin_str: str) -> None:
+    """独立 Core 3 协处理子进程：突破 Python GIL 与 libgomp 全局锁，在双人并排时与主进程 Core 2 真多核并行跑 RTMPose。"""
+    os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
+    pin_current_thread_if_pi5({3})
+    try:
+        import ncnn as sub_ncnn  # type: ignore[import-not-found]
+        net = sub_ncnn.Net()
+        net.opt.use_vulkan_compute = False
+        net.opt.num_threads = 1
+        net.opt.lightmode = True
+        net.opt.use_winograd_convolution = True
+        net.opt.use_sgemm_convolution = True
+        net.opt.use_fp16_packed = True
+        net.opt.use_fp16_storage = True
+        net.opt.use_fp16_arithmetic = True
+        if net.load_param(param_str) != 0 or net.load_model(bin_str) != 0:
+            conn.send(("err", "load_failed"))
+            return
+        conn.send(("ready", None))
+        while True:
+            msg = conn.recv()
+            if msg is None:
+                break
+            kind, payload = msg
+            if kind == "rgb_roi":
+                sub_rgb, dw, dh, dy1, dx1 = payload
+                sh, sw = int(sub_rgb.shape[0]), int(sub_rgb.shape[1])
+                m_sub = sub_ncnn.Mat.from_pixels_resize(sub_rgb, sub_ncnn.Mat.PixelType.PIXEL_RGB, sw, sh, dw, dh)
+                if dx1 == 0 and dy1 == 0 and dw == 192 and dh == 256:
+                    m_in = m_sub
+                else:
+                    m_in = sub_ncnn.copy_make_border(
+                        m_sub, dy1, 256 - dy1 - dh, dx1, 192 - dx1 - dw, sub_ncnn.BorderType.BORDER_CONSTANT, 0.0
+                    )
+                m_in.substract_mean_normalize(NCNN_MEAN_LIST, NCNN_NORM_LIST)
+            else:
+                m_in = sub_ncnn.Mat(payload).clone()
+            with net.create_extractor() as ex:
+                ex.input("in0", m_in)
+                c0, y = ex.extract("out0")
+                c1, z = ex.extract("out1")
+                if c0 != 0 or c1 != 0:
+                    conn.send(("err", f"{c0},{c1}"))
+                else:
+                    conn.send(("ok", (np.array(y).reshape(17, -1), np.array(z).reshape(17, -1))))
+    except EOFError:
+        pass
+    except Exception as exc:
+        try:
+            conn.send(("err", str(exc)))
+        except Exception:
+            pass
+
+
+class NcnnPoseSubprocessWorker:
+    """管理绑定在 Core 3 的常驻单核 RTMPose 协处理进程（惰性按需拉起）。"""
+
+    def __init__(self, param_path: Path, bin_path: Path) -> None:
+        self.param_path = param_path
+        self.bin_path = bin_path
+        self._lock = threading.Lock()
+        self._proc: Optional[mp.Process] = None
+        self._conn: Optional[Any] = None
+        self._failed = False
+
+    def _ensure_ready(self) -> bool:
+        if self._failed:
+            return False
+        if self._proc is not None and self._proc.is_alive() and self._conn is not None:
+            return True
+        try:
+            ctx = mp.get_context("fork" if hasattr(os, "fork") else "spawn")
+            parent_conn, child_conn = ctx.Pipe(duplex=True)
+            proc = ctx.Process(
+                target=_pose_coworker_loop,
+                args=(child_conn, str(self.param_path), str(self.bin_path)),
+                daemon=True,
+            )
+            proc.start()
+            if not parent_conn.poll(4.0):
+                proc.terminate()
+                self._failed = True
+                return False
+            tag, _ = parent_conn.recv()
+            if tag != "ready":
+                proc.terminate()
+                self._failed = True
+                return False
+            self._proc = proc
+            self._conn = parent_conn
+            return True
+        except Exception:
+            self._failed = True
+            return False
+
+    def submit_rgb_roi(self, rgb_uint8: np.ndarray, c_x: float, c_y: float, scale: float) -> bool:
+        if not self._ensure_ready() or self._conn is None:
+            return False
+        H, W = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
+        rx1, ry1 = int(round(c_x)), int(round(c_y))
+        rw, rh = max(12, int(round(192.0 * scale))), max(16, int(round(256.0 * scale)))
+        sx1, sy1 = max(0, rx1), max(0, ry1)
+        sx2, sy2 = min(W, rx1 + rw), min(H, ry1 + rh)
+        if sx2 <= sx1 + 1 or sy2 <= sy1 + 1:
+            return False
+        dx1 = min(191, max(0, int(round((sx1 - rx1) * 192.0 / rw))))
+        dy1 = min(255, max(0, int(round((sy1 - ry1) * 256.0 / rh))))
+        dx2 = min(192, max(dx1 + 1, int(round((sx2 - rx1) * 192.0 / rw))))
+        dy2 = min(256, max(dy1 + 1, int(round((sy2 - ry1) * 256.0 / rh))))
+        sub_copy = np.ascontiguousarray(rgb_uint8[sy1:sy2, sx1:sx2])
+        try:
+            self._conn.send(("rgb_roi", (sub_copy, dx2 - dx1, dy2 - dy1, dy1, dx1)))
+            return True
+        except Exception:
+            self._proc = None
+            return False
+
+    def recv_result(self, timeout_sec: float = 1.5) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        if self._conn is None:
+            return None
+        try:
+            if not self._conn.poll(timeout_sec):
+                return None
+            tag, data = self._conn.recv()
+            return data if tag == "ok" else None
+        except Exception:
+            self._proc = None
+            return None
+
+
 class NcnnCpuFp16PoseRunner:
-    """Cortex-A76 ARMv8.2 asimdhp 原生半精度算术 RTMPose 推理器（2 线程最优甜点）。"""
+    """Cortex-A76 ARMv8.2 asimdhp 原生半精度算术 RTMPose 推理器（独享 CPU 2-3 大核域 + L2 lightmode 复用 + 双人双进程并行）。"""
 
     def __init__(self, param_path: Path, bin_path: Path, num_threads: int = 2) -> None:
         assert ncnn is not None
+        self._param_path = param_path
+        self._bin_path = bin_path
         self._lock = threading.Lock()
-        self._net = ncnn.Net()
-        self._net.opt.use_vulkan_compute = False
-        self._net.opt.num_threads = max(1, num_threads)
-        self._net.opt.use_fp16_packed = True
-        self._net.opt.use_fp16_storage = True
-        self._net.opt.use_fp16_arithmetic = True
-        if self._net.load_param(str(param_path)) != 0:
-            raise RuntimeError(f"无法加载 ncnn param: {param_path}")
-        if self._net.load_model(str(bin_path)) != 0:
-            raise RuntimeError(f"无法加载 ncnn bin: {bin_path}")
+        self._net = self._make_net(max(1, num_threads))
+        self._net_1t: Optional[Any] = None
+        self._coworker: Optional[NcnnPoseSubprocessWorker] = None
+
+    def _make_net(self, nth: int) -> Any:
+        assert ncnn is not None
+        net = ncnn.Net()
+        net.opt.use_vulkan_compute = False
+        net.opt.num_threads = nth
+        net.opt.lightmode = True
+        net.opt.use_winograd_convolution = True
+        net.opt.use_sgemm_convolution = True
+        net.opt.use_fp16_packed = True
+        net.opt.use_fp16_storage = True
+        net.opt.use_fp16_arithmetic = True
+        if net.load_param(str(self._param_path)) != 0:
+            raise RuntimeError(f"无法加载 ncnn param: {self._param_path}")
+        if net.load_model(str(self._bin_path)) != 0:
+            raise RuntimeError(f"无法加载 ncnn bin: {self._bin_path}")
+        return net
 
     def infer_simcc(self, chw_float32: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         with self._lock:
+            pin_current_thread_if_pi5({2, 3})
             with self._net.create_extractor() as ex:
                 ex.input("in0", ncnn.Mat(chw_float32).clone())
                 c0, y = ex.extract("out0")
@@ -107,6 +320,93 @@ class NcnnCpuFp16PoseRunner:
                 if c0 != 0 or c1 != 0:
                     raise RuntimeError(f"ncnn pose extract failed ({c0}, {c1})")
                 return np.array(y).reshape(17, -1), np.array(z).reshape(17, -1)
+
+    def infer_simcc_from_rgb(self, rgb_uint8: np.ndarray, c_x: float, c_y: float, scale: float) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        with self._lock:
+            pin_current_thread_if_pi5({2, 3})
+            mat_in = _build_ncnn_pose_mat_from_rgb(rgb_uint8, c_x, c_y, scale)
+            if mat_in is None:
+                return None
+            with self._net.create_extractor() as ex:
+                ex.input("in0", mat_in)
+                c0, y = ex.extract("out0")
+                c1, z = ex.extract("out1")
+                if c0 != 0 or c1 != 0:
+                    raise RuntimeError(f"ncnn pose extract failed ({c0}, {c1})")
+                return np.array(y).reshape(17, -1), np.array(z).reshape(17, -1)
+
+    def infer_pair_from_rgb(
+        self,
+        rgb_uint8: np.ndarray,
+        roi_a: Tuple[float, float, float],
+        roi_b: Tuple[float, float, float],
+    ) -> Optional[Tuple[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]]:
+        """双人同框真多核并行：Core 2 主进程 1T 推主席位，同时 Core 3 协处理进程 1T 推副席位，双人耗时直降 ~40%。"""
+        if not is_pi5_quad_core():
+            return None
+        with self._lock:
+            if self._coworker is None:
+                self._coworker = NcnnPoseSubprocessWorker(self._param_path, self._bin_path)
+            if self._net_1t is None:
+                self._net_1t = self._make_net(1)
+            sent = self._coworker.submit_rgb_roi(rgb_uint8, roi_b[0], roi_b[1], roi_b[2])
+            if not sent:
+                return None
+            try:
+                pin_current_thread_if_pi5({2})
+                mat_a = _build_ncnn_pose_mat_from_rgb(rgb_uint8, roi_a[0], roi_a[1], roi_a[2])
+                if mat_a is None:
+                    self._coworker.recv_result(0.5)
+                    return None
+                with self._net_1t.create_extractor() as ex:
+                    ex.input("in0", mat_a)
+                    c0, ya = ex.extract("out0")
+                    c1, za = ex.extract("out1")
+                    if c0 != 0 or c1 != 0:
+                        self._coworker.recv_result(0.5)
+                        return None
+                    res_a = (np.array(ya).reshape(17, -1), np.array(za).reshape(17, -1))
+            finally:
+                pin_current_thread_if_pi5({2, 3})
+            res_b = self._coworker.recv_result(1.5)
+            if res_b is None:
+                return None
+            return res_a, res_b
+
+
+class NcnnCpuFp16DetRunner:
+    """Cortex-A76 ARMv8.2 asimdhp 原生半精度 FastestDet-352 全图检测器（含 NEON BGR 缩放归一化，~17ms vs ORT 33.5ms）。"""
+
+    def __init__(self, param_path: Path, bin_path: Path, num_threads: int = 2) -> None:
+        assert ncnn is not None
+        self._lock = threading.Lock()
+        self._net = ncnn.Net()
+        self._net.opt.use_vulkan_compute = False
+        self._net.opt.num_threads = max(1, num_threads)
+        self._net.opt.lightmode = True
+        self._net.opt.use_winograd_convolution = True
+        self._net.opt.use_sgemm_convolution = True
+        self._net.opt.use_fp16_packed = True
+        self._net.opt.use_fp16_storage = True
+        self._net.opt.use_fp16_arithmetic = True
+        if self._net.load_param(str(param_path)) != 0:
+            raise RuntimeError(f"无法加载 det param: {param_path}")
+        if self._net.load_model(str(bin_path)) != 0:
+            raise RuntimeError(f"无法加载 det bin: {bin_path}")
+
+    def infer_feat_from_rgb(self, rgb_uint8: np.ndarray) -> np.ndarray:
+        assert ncnn is not None
+        orig_h, orig_w = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
+        with self._lock:
+            pin_current_thread_if_pi5({2, 3})
+            mat = ncnn.Mat.from_pixels_resize(rgb_uint8, ncnn.Mat.PixelType.PIXEL_RGB2BGR, orig_w, orig_h, 352, 352)
+            mat.substract_mean_normalize([0.0, 0.0, 0.0], [1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0])
+            with self._net.create_extractor() as ex:
+                ex.input("in0", mat)
+                code, out = ex.extract("out0")
+                if code != 0:
+                    raise RuntimeError(f"ncnn fastestdet extract failed ({code})")
+                return np.array(out)
 
 
 class NcnnCpuFp16BeltRunner:
@@ -118,6 +418,9 @@ class NcnnCpuFp16BeltRunner:
         self._net = ncnn.Net()
         self._net.opt.use_vulkan_compute = False
         self._net.opt.num_threads = max(1, num_threads)
+        self._net.opt.lightmode = True
+        self._net.opt.use_winograd_convolution = True
+        self._net.opt.use_sgemm_convolution = True
         self._net.opt.use_fp16_packed = True
         self._net.opt.use_fp16_storage = True
         self._net.opt.use_fp16_arithmetic = True
@@ -128,6 +431,7 @@ class NcnnCpuFp16BeltRunner:
 
     def infer_logits(self, gray_1x128x96: np.ndarray) -> np.ndarray:
         with self._lock:
+            pin_current_thread_if_pi5({2, 3})
             with self._net.create_extractor() as ex:
                 ex.input("in0", ncnn.Mat(gray_1x128x96).clone())
                 code, out = ex.extract("out0")
@@ -282,10 +586,24 @@ class AccelBackendManager:
         self._gpu_idx = _find_v3d_gpu_index()
         self._pose_tiny: Optional[NcnnCpuFp16PoseRunner] = None
         self._pose_s: Optional[NcnnCpuFp16PoseRunner] = None
+        self._det_fp16: Optional[NcnnCpuFp16DetRunner] = None
         self._belt_fp16: Optional[NcnnCpuFp16BeltRunner] = None
         self._v3d_belt: Optional[NcnnV3dGpuBeltWorker] = None
         self._v3d_pose: Optional[NcnnV3dGpuPoseBackboneRunner] = None
         self.active_id: str = self._pick_default_backend()
+
+    def get_det_runner(self) -> Optional[NcnnCpuFp16DetRunner]:
+        if self.active_id == "cpu_ort_fp32" or ncnn is None:
+            return None
+        if not self._has_files("fastestdet.ncnn.param", "fastestdet.ncnn.bin"):
+            return None
+        with self._lock:
+            if self._det_fp16 is None:
+                self._det_fp16 = NcnnCpuFp16DetRunner(
+                    self.accel_dir / "fastestdet.ncnn.param",
+                    self.accel_dir / "fastestdet.ncnn.bin",
+                )
+            return self._det_fp16
 
     def _has_files(self, *names: str) -> bool:
         return all((self.accel_dir / n).is_file() for n in names)
@@ -312,7 +630,7 @@ class AccelBackendManager:
         env_pref = os.environ.get("CABIN_INFER_BACKEND", "").strip()
         if env_pref and self.is_profile_available(env_pref):
             return env_pref
-        for candidate in ("cpu_fp16_tiny", "cpu_fp16_s", "cpu_ort_fp32"):
+        for candidate in ("cpu_fp16_s", "cpu_fp16_tiny", "cpu_ort_fp32"):
             if self.is_profile_available(candidate):
                 return candidate
         return "cpu_ort_fp32"

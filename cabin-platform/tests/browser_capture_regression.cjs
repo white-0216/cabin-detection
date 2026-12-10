@@ -174,6 +174,7 @@ srv.serve_forever()
     await pageCarNoPi.goto(`${baseNoPiUrl}/?mode=car`);
     const highlighted = await pageCarNoPi.evaluate(() => {
       const ctx = document.createElement("canvas").getContext("2d");
+      const stageRenderer = new window.CabinStageRenderer(ctx.canvas);
       const seen = new Set();
       const lineTo = ctx.lineTo.bind(ctx);
       ctx.lineTo = (x, y) => {
@@ -191,8 +192,8 @@ srv.serve_forever()
       const pts = [null, null, null, null, null, rig.shL, rig.shR, rig.lElb, rig.rElb, rig.lWri, rig.rWri];
       return ["left", "right", "both", null].map(handSide => {
         seen.clear();
-        window.CabinStageRenderer.prototype._drawSeatSkeleton(ctx, pts, p => p, {
-          color: "#4ee3d4", handAlert: true, handSide, stageW: 200
+        stageRenderer._drawSeatSkeleton(ctx, pts, p => p, {
+          seatRole: "driver", color: "#4ee3d4", handAlert: true, handSide, stageW: 200
         });
         const stage = [...seen].sort();
         seen.clear();

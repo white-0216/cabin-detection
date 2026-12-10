@@ -257,17 +257,32 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
         self.assertEqual(left_box[1], 42)
 
         smoother = SeatKeypointSmoother()
-        raw_pts = [[100 + i, 120 + i] for i in range(17)]
-        filtered = smoother.update(raw_pts, 0.1)
+        raw_pts = [[100 + i * 20, 140] for i in range(17)]
+        raw_pts[5], raw_pts[6] = [280, 180], [180, 180]
+        raw_pts[7], raw_pts[8] = [310, 230], [150, 230]
+        raw_pts[9], raw_pts[10] = [305, 275], [155, 275]
+        filtered = smoother.update(raw_pts, 0.10)
         self.assertEqual(len(filtered), 17)
         self.assertIsNotNone(filtered[9])
         self.assertIsNone(filtered[13])
         self.assertIsNone(filtered[16])
-        # 验证快速挥手（位移 >= 10px）首帧 1:1 零滞后直通，消除多级低通拖影
-        fast_pts = [list(p) for p in raw_pts]
-        fast_pts[9] = [109, 60]
-        filtered_fast = smoother.update(fast_pts, 0.14)
-        self.assertEqual(filtered_fast[9], [109, 60])
+
+        # 1. 低置信度（conf=0.38 < 0.54，半遮挡噪点）单帧孤立大毛刺（275 -> 195 -> 275）必须被限幅拦截
+        low_scores = [0.85] * 17
+        low_scores[9] = 0.38
+        spike_pts = [list(p) for p in raw_pts]
+        spike_pts[9] = [305, 195]
+        f_spike = smoother.update(spike_pts, 0.14, scores=low_scores)
+        self.assertGreater(f_spike[9][1], 255)
+        f_recover = smoother.update(raw_pts, 0.18, scores=[0.85] * 17)
+        self.assertGreaterEqual(f_recover[9][1], 270)
+
+        # 2. 高置信度（conf=0.84 >= 0.54，清晰真实挥手）起手第 1 帧免除试探延迟，直接 90%+ 瞬时到位（省去 45ms 首帧等待）
+        hi_scores = [0.84] * 17
+        m1 = [list(p) for p in raw_pts]
+        m1[9] = [305, 195]
+        f_first = smoother.update(m1, 0.22, scores=hi_scores)
+        self.assertLessEqual(abs(f_first[9][1] - 195), 7)
 
         # 验证 client-A 持有租约期间，client-B 请求 /api/device/stream.mjpg 立即返回 409
         with patch.object(self.ctx.pi_bridge, "has_local_v4l2_camera", return_value=True):
@@ -778,6 +793,119 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         )
         self.assertFalse(nf_calm["driver_hand_raised"])
         self.assertIsNone(nf_calm["driver_hand_side"])
+
+    def test_stationary_pose_lock_and_periodic_roi_anti_jump(self) -> None:
+        """静止姿态抗抖与周期重检防跳格：ROI 框不随帧单向外扩呼吸，施密特滞回消除腰腕闪烁，单帧飞点拦截且连续挥手零滞后。"""
+        import math
+        from engine.local_infer import SeatKeypointSmoother, SixModelCabinEngine
+
+        # 1. 稳定在位乘员的 ROI 框在多帧复用与周期 FastestDet 轻微框抖（±14px）下必须 100% 锁死不跳变
+        steady_box = [140, 60, 390, 345]
+        steady_kps: list = [None] * 17
+        steady_kps[0] = [265, 118]
+        steady_kps[1], steady_kps[2] = [254, 108], [276, 108]
+        steady_kps[5], steady_kps[6] = [315, 192], [215, 192]
+        steady_kps[7], steady_kps[8] = [342, 258], [188, 258]
+        steady_kps[9], steady_kps[10] = [328, 305], [202, 305]
+        steady_scores = [0.92, 0.94, 0.93, 0.72, 0.70, 0.78, 0.79, 0.71, 0.73, 0.68, 0.70, 0.41, 0.43] + [0.1] * 4
+
+        cur_box = list(steady_box)
+        for step_i in range(15):
+            if step_i == 10:
+                # 模拟第 11 帧周期重检时 FastestDet 框边缘轻微抖动，_anchor_det_box_to_prev 应保持稳定锚定框
+                jitter_det = [151, 66, 378, 340]
+                cur_box = SixModelCabinEngine._anchor_det_box_to_prev(jitter_det, [cur_box])
+            cur_box = SixModelCabinEngine._refine_track_box(cur_box, steady_kps, 640, 360, scores=steady_scores)
+            self.assertEqual(cur_box, steady_box)
+
+        # 2. 静止微噪（±3px）+ 腰髋阈值附近波动（0.40~0.44）+ 对侧弱置信度手腕跨体误吸（126px）+ 单帧 60px 毛刺
+        sm = SeatKeypointSmoother()
+        t = 0.0
+        sm.update(steady_kps, t, scores=steady_scores)
+
+        offsets = [(2, -1), (-2, 2), (3, -2), (-1, 1), (2, 2), (-3, -1)]
+        for idx_o, (ox, oy) in enumerate(offsets):
+            t += 0.036
+            noisy_kps = [([p[0] + ox, p[1] + oy] if p is not None else None) for p in steady_kps]
+            # 模拟腰髋点在旧单阈值 0.42 上下抖动（0.39 <-> 0.45），施密特上限 0.54 未触发前必须始终保持 None 不闪烁
+            noisy_kps[11] = [295, 338]
+            noisy_sc = list(steady_scores)
+            noisy_sc[11] = 0.45 if (idx_o % 2 == 0) else 0.39
+            out = sm.update(noisy_kps, t, scores=noisy_sc)
+            self.assertEqual(out[5], [315, 192])
+            self.assertEqual(out[9], [328, 305])
+            self.assertIsNone(out[11])
+
+        # 注入被遮挡左手腕 (idx=9, conf=0.43) 突然在热力图上误吸到右手腕 [203, 306] (conf=0.82) 的 125px 跨体伪峰
+        t += 0.036
+        alias_kps = [list(p) if p is not None else None for p in steady_kps]
+        alias_kps[9] = [203, 306]
+        alias_sc = list(steady_scores)
+        alias_sc[9] = 0.43
+        alias_sc[10] = 0.82
+        out_alias = sm.update(alias_kps, t, scores=alias_sc)
+        assert out_alias[9] is not None
+        self.assertLess(math.hypot(out_alias[9][0] - 328, out_alias[9][1] - 305), 4.0)
+
+        # 注入单帧孤立 55px 肘部噪点毛刺（conf=0.58），随后恢复原位：单帧偏移必须被严格压制在 <=4px 内
+        t += 0.036
+        spike_kps = [list(p) if p is not None else None for p in steady_kps]
+        spike_kps[7] = [342, 203]
+        spike_sc = list(steady_scores)
+        spike_sc[7] = 0.58
+        out_spike = sm.update(spike_kps, t, scores=spike_sc)
+        assert out_spike[7] is not None
+        self.assertLessEqual(math.hypot(out_spike[7][0] - 342, out_spike[7][1] - 258), 4.0)
+
+        # 3. 真实连续同向挥手抬腕（连续 3 帧向上抬升至 y=155）：第 2~3 帧即解锁高增益快速跟上
+        t += 0.036
+        sm.update(steady_kps, t, scores=steady_scores)
+        for target_y in (265, 210, 155):
+            t += 0.036
+            move_kps = [list(p) if p is not None else None for p in steady_kps]
+            move_kps[9] = [330, target_y]
+            move_sc = list(steady_scores)
+            move_sc[9] = 0.86
+            out_move = sm.update(move_kps, t, scores=move_sc)
+        assert out_move[9] is not None
+        self.assertLessEqual(abs(out_move[9][1] - 155), 14)
+
+    def test_wrist_step_requires_consecutive_reachable_observations(self) -> None:
+        from engine.local_infer import SeatKeypointSmoother
+
+        def sample(wrist, frame, y, *, elbow=True, score=0.70):
+            points = [None] * 17
+            points[5], points[6] = [180, 120], [100, 120]
+            x = 180 if wrist == 9 else 100
+            points[wrist - 2] = [x, 160] if elbow else None
+            points[wrist] = [x, y] if y is not None else None
+            scores = [0.85] * 17
+            scores[wrist] = score
+            return smoother.update(points, frame / 27, scores)[wrist]
+
+        for wrist in (9, 10):
+            with self.subTest(wrist=wrist):
+                smoother = SeatKeypointSmoother()
+                sample(wrist, 0, 200)
+                self.assertGreaterEqual(sample(wrist, 1, 140)[1], 196)
+                self.assertLessEqual(abs(sample(wrist, 2, 141)[1] - 141), 2)
+                self.assertLessEqual(abs(sample(wrist, 3, 140)[1] - 140), 2)
+
+        for interruption in ("spike", "missing", "elbow", "confidence", "time", "reach"):
+            with self.subTest(interruption=interruption):
+                smoother = SeatKeypointSmoother()
+                sample(9, 0, 200)
+                target = 45 if interruption == "reach" else 140
+                sample(9, 1, target, elbow=interruption != "elbow",
+                       score=0.46 if interruption == "confidence" else 0.70)
+                frame = 2
+                if interruption == "missing":
+                    sample(9, 2, None)
+                    frame = 3
+                elif interruption == "time":
+                    frame = 7
+                y = 200 if interruption == "spike" else target
+                self.assertGreaterEqual(sample(9, frame, y)[1], 192)
 
 
 if __name__ == "__main__":

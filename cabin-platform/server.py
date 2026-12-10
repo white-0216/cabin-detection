@@ -46,6 +46,7 @@ JOBS_DIR = DATA_DIR / "jobs"
 for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
+from engine.accel_backends import pin_current_thread_if_pi5
 from engine.contract import ShowcaseRepository
 from engine.llm_copilot import analyze_cockpit_context
 from engine.local_infer import (
@@ -1015,6 +1016,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self.end_headers()
             if self.command == "HEAD":
                 return
+            pin_current_thread_if_pi5({0, 1})
             last_seq = -1
             try:
                 # 先发首边界，随后每帧尾部紧跟下一边界单包合并冲刷，使 Chromium 无需等下一帧到达即可立即解码渲染当前帧

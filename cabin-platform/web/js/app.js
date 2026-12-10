@@ -2010,6 +2010,12 @@
       switchCarMode("camera");
     }
   });
+  window.addEventListener("keydown", (ev) => {
+    // 离线车载屏模式下拦截 F1，防止 Chromium 弹出外网谷歌帮助页遮挡全屏座舱
+    if (ev.key === "F1" && state.terminalMode === "car_screen") {
+      ev.preventDefault();
+    }
+  });
   window.addEventListener("pagehide", () => {
     detachLiveMjpegStream(false);
     stopLiveLoop(false, false);
