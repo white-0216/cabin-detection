@@ -227,7 +227,7 @@ class DriverHandTracker:
 
     def __init__(self, hold_sec: float = 0.25) -> None:
         self.hold_sec = hold_sec
-        self.since: Optional[float] = None
+        self.since: Dict[str, float] = {}
 
     @staticmethod
     def _dist(a: List[float], b: List[float]) -> float:
@@ -235,7 +235,7 @@ class DriverHandTracker:
 
     def update(self, points: List[Optional[List[int]]], t_sec: float) -> Tuple[bool, Optional[str]]:
         if not points or len(points) < 11:
-            self.since = None
+            self.since.clear()
             return False, None
         nose = points[0]
         sh_l, sh_r = points[5], points[6]
@@ -263,15 +263,11 @@ class DriverHandTracker:
                 # 高举双手贴近画面顶边时手腕可能越出视口，肘部本身已抬至肩线以上同样计入离盘侧
                 triggered_sides.append(side_name)
 
+        self.since = {side: self.since.get(side, t_sec) for side in triggered_sides}
         if not triggered_sides:
-            self.since = None
             return False, None
         triggered_side = "both" if len(triggered_sides) >= 2 else triggered_sides[0]
-        if self.since is None:
-            self.since = t_sec
-        if (t_sec - self.since) >= self.hold_sec:
-            return True, triggered_side
-        return False, triggered_side
+        return any(t_sec - start >= self.hold_sec for start in self.since.values()), triggered_side
 
 
 def _soft_argmax_1d(vec: np.ndarray, peak_idx: int, radius: int = 6, beta: float = 14.0) -> float:
@@ -312,11 +308,13 @@ class _KinematicJoint2D:
         self.vx: float = 0.0
         self.vy: float = 0.0
         self.raw_hist: Deque[Tuple[float, float]] = collections.deque(maxlen=3)
+        self.pending_wrist_step = False
         self.coherent_streak: int = 0
         self.t_prev: Optional[float] = None
         self.missing_streak: int = 0
 
     def step_missing(self, t: float, allow_hold: bool) -> Optional[Tuple[float, float]]:
+        self.pending_wrist_step = False
         self.missing_streak += 1
         self.coherent_streak = 0
         if (
@@ -340,7 +338,9 @@ class _KinematicJoint2D:
             self.reset()
         return None
 
-    def update(self, obs_x: float, obs_y: float, t: float, conf: float = 0.85) -> Tuple[float, float]:
+    def update(
+        self, obs_x: float, obs_y: float, t: float, conf: float = 0.85, *, reachable_wrist: bool = False,
+    ) -> Tuple[float, float]:
         self.missing_streak = 0
         if (
             self.x is None
@@ -357,12 +357,14 @@ class _KinematicJoint2D:
             self.vx = 0.0
             self.vy = 0.0
             self.raw_hist.clear()
+            self.pending_wrist_step = False
             self.raw_hist.append((obs_x, obs_y))
             self.coherent_streak = 0
             self.t_prev = t
             return float(self.emit_x), float(self.emit_y)
 
-        dt = min(max(t - self.t_prev, 0.008), 0.25)
+        elapsed = t - self.t_prev
+        dt = min(max(elapsed, 0.008), 0.25)
         self.t_prev = t
 
         conf_gain = min(1.0, max(0.30, (conf - 0.24) / 0.42))
@@ -399,7 +401,15 @@ class _KinematicJoint2D:
         else:
             self.coherent_streak = max(0, self.coherent_streak - 1)
 
-        if self.coherent_streak == 0 and dist_prev <= dead_r:
+        # 两次可靠观测都停在同一个新位置时，手腕已到位，不再按运动速度外推。
+        wrist_step = reachable_wrist and conf >= 0.60 and dist_prev >= 14.0 and self.coherent_streak == 0
+        settled = self.pending_wrist_step and wrist_step and elapsed <= 0.12 and mag1 <= dead_r
+        self.pending_wrist_step = wrist_step and not settled
+        if settled:
+            nx = (r1x + obs_x) * 0.5
+            ny = (r1y + obs_y) * 0.5
+            self.vx = self.vy = 0.0
+        elif self.coherent_streak == 0 and dist_prev <= dead_r:
             # 1. 静止锁死区：极强低通阻尼滤除传感器白噪声微颤
             alpha = 0.07 * conf_gain
             nx = self.x + alpha * dx_prev
@@ -473,6 +483,8 @@ class _KinematicJoint2D:
 class SeatKeypointSmoother:
     """单席位上半身关键点（0..12）施密特置信度滞回 + 解剖学飞点剔除 + 运动学抗跳变平滑器。"""
 
+    _MAX_SEGMENT_RATIO = 1.34
+
     # 按关节解剖稳定性分级的施密特触发阈值 (th_on, th_off)，彻底消除边缘置信度单阈值反复闪烁
     _HYST_THRESH: Tuple[Tuple[float, float], ...] = (
         (0.38, 0.26),  # 0 nose
@@ -537,10 +549,12 @@ class SeatKeypointSmoother:
         elif self._joints[6].x is not None and self._joints[6].y is not None:
             sh6 = (self._joints[6].x, self._joints[6].y)
 
+        max_forearm = 0.0
         if sh5 is not None and sh6 is not None:
             sh_span = math.hypot(sh5[0] - sh6[0], sh5[1] - sh6[1])
             sh_mid_y = 0.5 * (sh5[1] + sh6[1])
             if sh_span >= 24.0:
+                max_forearm = sh_span * self._MAX_SEGMENT_RATIO
                 # 1. 腰髋点必须位于双肩下方合理解剖区间，剔除贴近底边或飘到胸口扶手的伪髋点
                 for h_idx in (11, 12):
                     hp = cand_pts[h_idx]
@@ -587,14 +601,19 @@ class SeatKeypointSmoother:
                     flt.append(None)
                 continue
             self._vis[idx] = True
-            sx, sy = self._joints[idx].update(cp[0], cp[1], t_sec, conf=cp[2])
+            reachable_wrist = False
+            if idx in (9, 10) and max_forearm > 0:
+                elbow = cand_pts[idx - 2]
+                if elbow is not None and elbow[2] >= self._HYST_THRESH[idx - 2][0]:
+                    reachable_wrist = math.hypot(cp[0] - elbow[0], cp[1] - elbow[1]) <= max_forearm
+            sx, sy = self._joints[idx].update(cp[0], cp[1], t_sec, conf=cp[2], reachable_wrist=reachable_wrist)
             flt.append([sx, sy])
 
         # 解剖学最大臂展软约束：2D 投影下上臂与前臂不可能超过肩宽的 1.34 倍
         if flt[5] is not None and flt[6] is not None:
             sh_span_f = math.hypot(flt[5][0] - flt[6][0], flt[5][1] - flt[6][1])
             if sh_span_f >= 24.0:
-                max_seg = sh_span_f * 1.34
+                max_seg = sh_span_f * self._MAX_SEGMENT_RATIO
                 if flt[7] is not None:
                     flt[7] = self._clamp_bone_reach(flt[5], flt[7], max_seg)
                     if flt[9] is not None:
@@ -971,9 +990,9 @@ class SixModelCabinEngine:
                 py_f = (sub_my / 2.0) * scale + c_y
                 if 0.0 <= px_f < orig_w and 0.0 <= py_f < orig_h:
                     pts_sub.append([round(px_f, 2), round(py_f, 2)])
-                elif i in (7, 8, 9, 10) and (-orig_w * 0.18 <= px_f < orig_w * 1.18) and (-orig_h * 0.28 <= py_f < orig_h * 1.12):
+                elif i in (7, 8, 9, 10) and sc > 0.52 and 0 <= px_f < orig_w and -orig_h * 0.28 <= py_f < 0:
                     # 高举双手贴近 16:9 画面顶边时，保留 1.5x 仿射框内高置信度肘腕并钳位至边缘，防止单手越界瞬时跌落回方向盘
-                    pts_sub.append([round(min(max(0.0, px_f), float(orig_w - 1)), 2), round(min(max(0.0, py_f), float(orig_h - 1)), 2)])
+                    pts_sub.append([round(min(px_f, orig_w - 1), 2), 0.0])
                 else:
                     pts_sub.append(None)
             else:
@@ -1228,6 +1247,7 @@ class SixModelCabinEngine:
         gender_trackers = {"driver": GenderStabilityTracker(45), "codriver": GenderStabilityTracker(45)}
         age_memory = {"driver": "unknown", "codriver": "unknown"}
         hand_tracker = DriverHandTracker(0.25)
+        codriver_hand_tracker = DriverHandTracker(0.25)
 
         ffmpeg_cmd = [
             "ffmpeg", "-v", "error",
@@ -1345,7 +1365,7 @@ class SixModelCabinEngine:
                 hand_raised, hand_side = hand_tracker.update(drv_pts, t_sec)
 
                 codrv_pts = front_pose["codriver"]["points"] if front_pose["codriver"] else []
-                codrv_hand, _ = DriverHandTracker(0.0).update(codrv_pts, t_sec)
+                codrv_hand, codrv_side = codriver_hand_tracker.update(codrv_pts, t_sec)
 
                 raw_record = {
                     "frame_id": idx,
@@ -1367,6 +1387,7 @@ class SixModelCabinEngine:
                     "driver_hand_raised": hand_raised,
                     "driver_hand_side": hand_side,
                     "codriver_hand_raised": codrv_hand,
+                    "codriver_hand_side": codrv_side,
                     "codriver_babyseat_present": babyseat_present,
                     "seat_regions": {
                         "driver": [0.52, 0.16, 0.44, 0.80] if flip_seats else [0.04, 0.16, 0.44, 0.80],
@@ -1785,9 +1806,9 @@ class SixModelCabinEngine:
 class LocalV4L2CameraStream:
     """
     树莓派本机 /dev/video0 常驻零缓冲 30fps 硬件 MJPEG 拉帧器：
-    - 优先采用 Linux 原生 V4L2 ioctl + mmap(count=2) 双缓冲直采（消除 FFmpeg mjpeg_parser 等待下一帧 SOI 的 33.3ms 固有滞后与跨进程管道拷贝，曝光结束 <0.2ms 直达内存）；
+    - 优先采用 Linux V4L2 mmap，申请两个缓冲区，按驱动返回的数量读取就绪帧；
     - 若运行在非 V4L2/模拟环境则自动回退 FFmpeg 低延迟管道；
-    - 同时向前端 MJPEG 实时画面流（30 FPS 零拷贝）与后台异步六模型推理提供微秒级最新帧。
+    - 前端 MJPEG 流和后台推理共享最近一次完整采集的 JPEG。
     """
 
     def __init__(self, idle_timeout_sec: float = 10.0) -> None:
@@ -1796,6 +1817,7 @@ class LocalV4L2CameraStream:
         self._cond = threading.Condition(self._lock)
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._mmap_stop: Optional[threading.Event] = None
+        self._mmap_retry_at = 0.0
         self._mmap_closed: Optional[threading.Event] = None
         self._latest_jpg: Optional[bytes] = None
         self._seq = 0
@@ -1832,10 +1854,11 @@ class LocalV4L2CameraStream:
             ]
 
         class _FmtU(ctypes.Union):
-            _fields_ = [("pix", _PixFmt), ("raw_data", ctypes.c_ubyte * 200)]
+            # v4l2_window 含指针，内核按本机 ABI 对齐此 union。
+            _fields_ = [("pix", _PixFmt), ("raw_data", ctypes.c_ubyte * 200), ("_align", ctypes.c_void_p)]
 
         class _V4L2Format(ctypes.Structure):
-            _fields_ = [("type", ctypes.c_uint32), ("_pad", ctypes.c_uint32), ("fmt", _FmtU)]
+            _fields_ = [("type", ctypes.c_uint32), ("fmt", _FmtU)]
 
         class _Fract(ctypes.Structure):
             _fields_ = [("numerator", ctypes.c_uint32), ("denominator", ctypes.c_uint32)]
@@ -1969,8 +1992,11 @@ class LocalV4L2CameraStream:
         VIDIOC_QBUF = meta["QBUF"]
         VIDIOC_STREAMOFF = meta["STREAMOFF"]
         btype = meta["btype"]
+        last_frame_at = time.monotonic()
         try:
             while not stop_evt.is_set():
+                if time.monotonic() - last_frame_at > 2.0:
+                    break
                 rlist, _, _ = select.select([fd], [], [], 0.045)
                 if stop_evt.is_set():
                     break
@@ -1978,7 +2004,7 @@ class LocalV4L2CameraStream:
                     continue
                 latest_jpg: Optional[bytes] = None
                 drained = 0
-                while True:
+                while drained < len(mmaps) and not stop_evt.is_set():
                     b = BufferCls(type=1, memory=1)
                     try:
                         fcntl.ioctl(fd, VIDIOC_DQBUF, b)
@@ -1987,20 +2013,24 @@ class LocalV4L2CameraStream:
                             break
                         raise
                     try:
+                        drained += 1
+                        buf = mmaps[int(b.index)]
                         nbytes = int(b.bytesused)
-                        if nbytes > 1200:
-                            raw = mmaps[int(b.index)][:nbytes]
-                            if raw[:2] == b"\xff\xd8":
-                                eoi = raw.rfind(b"\xff\xd9")
-                                if eoi > 1200:
-                                    latest_jpg = raw[: eoi + 2]
-                                    drained += 1
+                        if not (b.flags & 0x0040) and 1200 < nbytes <= len(buf):  # V4L2_BUF_FLAG_ERROR
+                            raw = buf[:nbytes]
+                            if raw.startswith(b"\xff\xd8"):
+                                jpg = self._extract_next_jpeg(bytearray(raw))
+                                if jpg is not None and len(jpg) > 1200:
+                                    latest_jpg = jpg
                     finally:
                         fcntl.ioctl(fd, VIDIOC_QBUF, b)
                 if latest_jpg is not None:
                     with self._cond:
+                        if stop_evt.is_set() or self._mmap_stop is not stop_evt:
+                            break
+                        last_frame_at = time.monotonic()
                         self._latest_jpg = latest_jpg
-                        self._seq += drained
+                        self._seq += 1
                         self._cond.notify_all()
         except Exception:
             pass
@@ -2021,11 +2051,12 @@ class LocalV4L2CameraStream:
             closed_evt.set()
             with self._cond:
                 if self._mmap_stop is stop_evt:
+                    if not stop_evt.is_set():
+                        self._mmap_retry_at = time.monotonic() + 6.0
                     self._running = False
                 self._cond.notify_all()
 
     def _ensure_started(self) -> None:
-        prev_closed: Optional[threading.Event] = None
         with self._lock:
             self._last_access = time.monotonic()
             if self._running:
@@ -2034,15 +2065,15 @@ class LocalV4L2CameraStream:
                 if self._proc is not None and self._proc.poll() is None:
                     return
             prev_closed = self._stop_locked()
-
-        if prev_closed is not None:
-            prev_closed.wait(timeout=0.45)
-
-        with self._lock:
-            self._last_access = time.monotonic()
-            if self._running:
+            # 未确认旧 fd 已关闭时保留屏障，禁止另一个调用抢开同一台相机。
+            if prev_closed is not None and not self._cond.wait_for(prev_closed.is_set, timeout=0.45):
                 return
-            opened = self._open_v4l2_mmap_device("/dev/video0", 640, 360, 30)
+            if self._running or self._mmap_closed is not prev_closed:
+                return
+            self._mmap_closed = None
+            opened = None
+            if time.monotonic() >= self._mmap_retry_at:
+                opened = self._open_v4l2_mmap_device("/dev/video0", 640, 360, 30)
             if opened is not None:
                 fd, mmaps, meta = opened
                 stop_evt = threading.Event()
@@ -2055,7 +2086,7 @@ class LocalV4L2CameraStream:
                     args=(fd, mmaps, meta, stop_evt, closed_evt),
                     daemon=True,
                 ).start()
-                threading.Thread(target=self._watchdog_loop, daemon=True).start()
+                threading.Thread(target=self._watchdog_loop, args=(stop_evt,), daemon=True).start()
                 return
 
             cmd = [
@@ -2076,7 +2107,7 @@ class LocalV4L2CameraStream:
             )
             self._running = True
             threading.Thread(target=self._reader_loop, args=(self._proc,), daemon=True).start()
-            threading.Thread(target=self._watchdog_loop, daemon=True).start()
+            threading.Thread(target=self._watchdog_loop, args=(self._proc,), daemon=True).start()
 
     @staticmethod
     def _extract_next_jpeg(buf: bytearray) -> Optional[bytes]:
@@ -2158,6 +2189,8 @@ class LocalV4L2CameraStream:
                         frames_in_batch += 1
                 if latest_in_batch is not None:
                     with self._cond:
+                        if self._proc is not proc:
+                            break
                         self._latest_jpg = latest_in_batch
                         self._seq += frames_in_batch
                         self._cond.notify_all()
@@ -2169,11 +2202,11 @@ class LocalV4L2CameraStream:
                     self._running = False
                 self._cond.notify_all()
 
-    def _watchdog_loop(self) -> None:
+    def _watchdog_loop(self, owner: Any) -> None:
         while True:
             time.sleep(2.0)
             with self._lock:
-                if not self._running:
+                if not self._running or (owner is not self._proc and owner is not self._mmap_stop):
                     return
                 if (time.monotonic() - self._last_access) > self.idle_timeout_sec:
                     self._stop_locked()
@@ -2187,7 +2220,6 @@ class LocalV4L2CameraStream:
         if self._mmap_stop is not None:
             self._mmap_stop.set()
             self._mmap_stop = None
-            self._mmap_closed = None
         if self._proc is not None:
             p = self._proc
             self._proc = None
@@ -2218,6 +2250,8 @@ class LocalV4L2CameraStream:
                     break
                 self._cond.wait(timeout=min(rem, 0.2))
             self._last_access = time.monotonic()
+            if not self._running or self._seq == last_seen_seq:
+                return None, self._seq
             return self._latest_jpg, self._seq
 
     def grab_for_inference(self, wait_sec: float = 1.8) -> Optional[bytes]:
@@ -2225,6 +2259,8 @@ class LocalV4L2CameraStream:
             prev_seq = self._last_infer_seq
         jpg, seq = self.grab_jpeg_with_seq(last_seen_seq=prev_seq, wait_sec=wait_sec)
         with self._lock:
+            if jpg is None and (self._running or (self._mmap_closed and not self._mmap_closed.is_set())):
+                raise RuntimeError("摄像头尚未返回新帧，请重试")
             self._last_infer_seq = seq
         return jpg
 

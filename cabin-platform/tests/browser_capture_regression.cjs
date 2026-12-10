@@ -172,6 +172,40 @@ srv.serve_forever()
       if (req.url().endsWith("/api/device/capture")) captureReqsNoPi += 1;
     });
     await pageCarNoPi.goto(`${baseNoPiUrl}/?mode=car`);
+    const highlighted = await pageCarNoPi.evaluate(() => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      const stageRenderer = new window.CabinStageRenderer(ctx.canvas);
+      const seen = new Set();
+      const lineTo = ctx.lineTo.bind(ctx);
+      ctx.lineTo = (x, y) => {
+        if (ctx.strokeStyle === "#ff5e62" || ctx.strokeStyle === "#ff5d6c") {
+          if (x === 80 && y === 40) seen.add("left");
+          if (x === 20 && y === 40) seen.add("right");
+        }
+        lineTo(x, y);
+      };
+      const rig = {
+        shL: [70, 80], shR: [30, 80], hipL: [70, 110], hipR: [30, 110],
+        lElb: [85, 60], rElb: [15, 60], lWri: [80, 40], rWri: [20, 40],
+        neck: [50, 78], pelvis: [50, 110], head: [50, 55], headRad: 0
+      };
+      const pts = [null, null, null, null, null, rig.shL, rig.shR, rig.lElb, rig.rElb, rig.lWri, rig.rWri];
+      return ["left", "right", "both", null].map(handSide => {
+        seen.clear();
+        stageRenderer._drawSeatSkeleton(ctx, pts, p => p, {
+          seatRole: "driver", color: "#4ee3d4", handAlert: true, handSide, stageW: 200
+        });
+        const stage = [...seen].sort();
+        seen.clear();
+        window.CabinDigitalTwinRenderer.prototype._drawRiggedOccupant(
+          ctx, 0, 0, 1, "#4ee3d4", {}, rig, true, handSide, false
+        );
+        return [stage, [...seen].sort()];
+      });
+    });
+    const expectedArms = [["left"], ["right"], ["left", "right"], ["left", "right"]];
+    assert.deepEqual(highlighted, expectedArms.map(arms => [arms, arms]));
+    console.log("[PASS] Both canvases honor left/right/both and legacy geometry fallback");
     await pageCarNoPi.waitForTimeout(900);
     assert.equal(await pageCarNoPi.locator('[data-car-mode="camera"]').isHidden(), true, "camera button hidden when capture_enabled=false");
     assert.equal(captureReqsNoPi, 0, "?mode=car without Pi must trigger 0 captures");
@@ -337,6 +371,30 @@ srv.serve_forever()
     console.log(`[PASS TIMEOUT] Half-open stalled stream timed out in ${elapsed}ms and recovered to #0010`);
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+    const live = await ctx.newPage();
+    await live.addInitScript(() => {
+      window.EventSource = class {
+        constructor() { window.testEvents = this; }
+        close() {}
+      };
+    });
+    await live.route("**/api/device/status", route => route.fulfill({
+      json: { capture_enabled: true, sse_stream: true, mjpeg_stream: false, terminal_mode: "car_screen" }
+    }));
+    await live.route("**/api/device/capture", route => route.fulfill({ json: makeValidPayload(1, 88) }));
+    await live.goto(basePiUrl + "/?mode=car#camera");
+    await live.waitForFunction(() => typeof window.testEvents?.onmessage === "function");
+    await live.evaluate(payload => {
+      window.testEvents.onmessage({ data: JSON.stringify(payload) });
+      window.testEvents.onmessage({ data: JSON.stringify({ ok: false, error: "camera offline" }) });
+    }, makeValidPayload(15, 55));
+    await live.waitForFunction(() => document.querySelector("#hud-banner").textContent === "camera offline");
+    assert.ok((await live.locator("#hw-seq-count").textContent()).includes("#1"));
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), makeValidPayload(16, 53));
+    await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
+    assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
+    await live.close();
+    console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");
   } finally {
     if (browser) await browser.close();

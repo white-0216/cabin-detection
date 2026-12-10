@@ -625,8 +625,9 @@
       // 3. 躯干外框与单侧/双侧抬手高亮骨骼（融合后端 handSide="left"|"right"|"both" 与相对肩高离盘几何判定）
       const lOffWheel = (rig.lWri[1] - rig.shL[1]) < 0.36 || (rig.lElb[1] - rig.shL[1]) < 0.12;
       const rOffWheel = (rig.rWri[1] - rig.shR[1]) < 0.36 || (rig.rElb[1] - rig.shR[1]) < 0.12;
-      const lRaised = handAlert && (handSide === "both" || handSide === "left" || lOffWheel);
-      const rRaised = handAlert && (handSide === "both" || handSide === "right" || rOffWheel);
+      const hasSide = ["left", "right", "both"].includes(handSide);
+      const lRaised = handAlert && (hasSide ? handSide !== "right" : lOffWheel);
+      const rRaised = handAlert && (hasSide ? handSide !== "left" : rOffWheel);
       const fallbackAlert = handAlert && !lRaised && !rRaised;
 
       const drawBone = (a, b, isAlert) => {
@@ -768,8 +769,8 @@
           belt: frame[`${drvKey}_belt_status`] || "unknown",
           age: frame[`${drvKey}_age`] || "unknown",
           gender: frame[`${drvKey}_gender`] || "unknown",
-          handAlert: Boolean(frame.driver_hand_raised),
-          handSide: (!this.flip ? frame.driver_hand_side : null) || null,
+          handAlert: Boolean(frame[`${drvKey}_hand_raised`]),
+          handSide: frame[`${drvKey}_hand_side`] || null,
           isOuterLeft: true,
           isDriver: true
         },

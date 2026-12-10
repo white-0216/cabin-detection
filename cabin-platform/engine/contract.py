@@ -121,7 +121,8 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
     hand_raised = bool(raw.get("driver_hand_raised") is True)
     raw_hand_side = raw.get("driver_hand_side")
     hand_side = raw_hand_side if (hand_raised and raw_hand_side in ("left", "right", "both")) else None
-    codriver_abnormal = bool(raw.get("codriver_abnormal", False))
+    codriver_raised = raw.get("codriver_hand_raised") is True
+    codriver_side = raw.get("codriver_hand_side")
 
     belt_warn = (
         (driver_present and driver_belt in ("unfastened", "waist_only"))
@@ -161,6 +162,8 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
         "codriver_gender": raw.get("codriver_gender") or "unknown",
         "driver_hand_raised": hand_raised,
         "driver_hand_side": hand_side,
+        "codriver_hand_raised": codriver_raised,
+        "codriver_hand_side": codriver_side if codriver_raised and codriver_side in ("left", "right", "both") else None,
         "belt_warning": belt_warn,
         "front_pose": compact_pose,
     }
@@ -419,12 +422,14 @@ class ShowcaseRepository:
                 belt_win = max(15, int(round(fps * 1.25)))
                 drv_voter = BeltWeightedVoter(belt_win, 0.68)
                 cod_voter = BeltWeightedVoter(belt_win, 0.68)
-                hand_trk = DriverHandTracker(0.25)
+                trackers = {role: DriverHandTracker(0.25) for role in ("driver", "codriver")}
                 for rf, nf in zip(raw_frames, norm_frames):
-                    drv_pose = (nf.get("front_pose") or {}).get("driver") or {}
-                    raised, side = hand_trk.update(drv_pose.get("points") or [], nf["time"])
-                    nf["driver_hand_raised"] = bool(rf.get("driver_hand_raised") is True) or raised
-                    nf["driver_hand_side"] = side
+                    for role, tracker in trackers.items():
+                        pose = nf["front_pose"].get(role) or {}
+                        raised, side = tracker.update(pose.get("points") or [], nf["time"])
+                        if raised:
+                            nf[f"{role}_hand_raised"] = True
+                            nf[f"{role}_hand_side"] = nf[f"{role}_hand_side"] or side
 
                     if "driver_belt_raw" not in rf:
                         nf["driver_belt_raw"] = nf["driver_belt_status"]
