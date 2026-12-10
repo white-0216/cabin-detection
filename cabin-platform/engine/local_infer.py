@@ -308,20 +308,20 @@ class _KinematicJoint2D:
         else:
             cos_dir = 0.0
 
-        if dist_prev <= 2.6 and speed_mag < 48.0:
+        if dist_prev <= 2.4 and speed_mag < 45.0:
             # 1. 静止微噪死区：强阻尼稳住骨架
-            alpha = 0.18 * conf_gain
+            alpha = 0.20 * conf_gain
             nx = self.x + alpha * dx_prev
             ny = self.y + alpha * dy_prev
             self.vx *= 0.25
             self.vy *= 0.25
-        elif dist_prev > 13.5 and (prev_step_mag < 3.5 or cos_dir < 0.18):
-            # 2. 单帧孤立突跳或反向跳飞毛刺：首帧限幅阻尼试探，若为真动作下一帧进入同向高增益追平
-            alpha = 0.28 * conf_gain
+        elif conf < 0.54 and dist_prev > 13.5 and (prev_step_mag < 3.5 or cos_dir < 0.18):
+            # 2. 仅对低置信度（<0.54，半遮挡/边缘噪点）的单帧孤立突跳做限幅阻尼试探；高置信度清晰挥手首帧免拦直通
+            alpha = 0.26 * conf_gain
             step_x = alpha * dx_prev
             step_y = alpha * dy_prev
             step_mag = math.hypot(step_x, step_y)
-            max_probe = 10.5
+            max_probe = 10.0
             if step_mag > max_probe:
                 scale_s = max_probe / step_mag
                 step_x *= scale_s
@@ -330,25 +330,28 @@ class _KinematicJoint2D:
             ny = self.y + step_y
             self.vx = 0.82 * self.vx + 0.18 * (step_x / dt)
             self.vy = 0.82 * self.vy + 0.18 * (step_y / dt)
-        elif cos_dir >= 0.28 and prev_step_mag >= 3.0 and dist_prev >= 5.5:
-            # 3. 连续同向真实挥手/转头：速度前馈 + 高增益瞬时贴合，兼顾低延迟与平滑度
-            alpha = min(0.93, (0.76 + 0.18 * min(1.0, dist_prev / 24.0)) * max(0.68, conf_gain))
-            nx = pred_x + alpha * (obs_x - pred_x)
-            ny = pred_y + alpha * (obs_y - pred_y)
+        elif (conf >= 0.54 and dist_prev >= 5.5) or (cos_dir >= 0.28 and prev_step_mag >= 3.0 and dist_prev >= 5.5):
+            # 3. 高置信度清晰起手首帧或连续同向挥手/转头：首帧即 92%~96% 瞬时到位 + 适度速度前馈，砍掉 45ms 起手等待
+            ff = 0.45 if (cos_dir >= 0.28 and prev_step_mag >= 3.0) else 0.0
+            eff_pred_x = self.x + self.vx * dt * ff
+            eff_pred_y = self.y + self.vy * dt * ff
+            alpha = min(0.96, 0.88 + 0.08 * min(1.0, max(0.0, conf - 0.54) / 0.30))
+            nx = eff_pred_x + alpha * (obs_x - eff_pred_x)
+            ny = eff_pred_y + alpha * (obs_y - eff_pred_y)
             inst_vx = (nx - self.x) / dt
             inst_vy = (ny - self.y) / dt
-            self.vx = 0.38 * self.vx + 0.62 * inst_vx
-            self.vy = 0.38 * self.vy + 0.62 * inst_vy
+            self.vx = 0.35 * self.vx + 0.65 * inst_vx
+            self.vy = 0.35 * self.vy + 0.65 * inst_vy
         else:
-            # 4. 中小幅常规平滑移动过渡区
-            ratio = min(1.0, max(0.0, (dist_prev - 2.6) / 11.0))
-            alpha = (0.40 + 0.38 * ratio) * max(0.55, conf_gain)
-            nx = pred_x + alpha * (obs_x - pred_x)
-            ny = pred_y + alpha * (obs_y - pred_y)
+            # 4. 微幅缓慢移动过渡区（2.4 ~ 5.5 px）
+            ratio = min(1.0, max(0.0, (dist_prev - 2.4) / 3.2))
+            alpha = (0.48 + 0.40 * ratio) * max(0.55, conf_gain)
+            nx = self.x + alpha * dx_prev
+            ny = self.y + alpha * dy_prev
             inst_vx = (nx - self.x) / dt
             inst_vy = (ny - self.y) / dt
-            self.vx = 0.58 * self.vx + 0.42 * inst_vx
-            self.vy = 0.58 * self.vy + 0.42 * inst_vy
+            self.vx = 0.55 * self.vx + 0.45 * inst_vx
+            self.vy = 0.55 * self.vy + 0.45 * inst_vy
 
         # 限制极端速度累积防止停手过冲
         vmax = 1800.0
