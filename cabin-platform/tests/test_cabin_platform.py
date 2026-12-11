@@ -539,7 +539,11 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(st_board, 200)
         self.assertTrue(board_data.get("ok"))
         self.assertTrue((self.ctx.data_dir / "team_progress.json").is_file())
-        self.assertEqual(board_data["schema_version"], 5)
+        self.assertEqual(board_data["schema_version"], 6)
+        self.assertEqual(
+            {g["id"]: g["discuss_num"] for g in board_data["groups"]},
+            {"pi_fps": 26, "testing": 27, "llm": 28, "frontend": 29},
+        )
 
         # 验证从旧版 schema_version=4 自动升级时，刷新最新里程碑指标的同时完整保留组员既有计划与手动登记记录
         from engine.team_hub import TeamProgressHub
@@ -567,9 +571,10 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
                 encoding="utf-8",
             )
             upgraded_board = TeamProgressHub(lp, lp).get_board()
-            self.assertEqual(upgraded_board["schema_version"], 5)
+            self.assertEqual(upgraded_board["schema_version"], 6)
             pi_grp = next(g for g in upgraded_board["groups"] if g["id"] == "pi_fps")
             self.assertIn("30 FPS", pi_grp["metric_value"])
+            self.assertTrue(pi_grp["discuss_url"].endswith("/issues/26"))
             self.assertEqual([p["id"] for p in pi_grp["custom_plans"]], ["plan_keep1"])
             upd_ids = {u["id"] for u in pi_grp["updates"]}
             self.assertIn("upd_user1", upd_ids)

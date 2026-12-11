@@ -1,0 +1,29 @@
+name: "💬 跨板块接口联调与问题交流"
+description: "涉及两个及以上板块的字段对齐、评测口径商议、真机复现问题或方案讨论"
+title: "[联调交流] 简述需要沟通的接口或问题"
+labels: ["进展同步"]
+body:
+  - type: checkboxes
+    id: modules
+    attributes:
+      label: "涉及的协作板块（可多选）"
+      options:
+        - label: "01 · 树莓派帧率与功耗（#26）"
+        - label: "02 · 测试与评价指标（#27）"
+        - label: "03 · 大模型态势介入（#28）"
+        - label: "04 · 前端视觉与交互（#29）"
+
+  - type: textarea
+    id: context
+    attributes:
+      label: "联调背景或问题描述"
+      description: "写清楚当前遇到的问题、涉及的文件/接口（如 `engine/contract.py`、`/api/copilot/analyze`）或复现步骤"
+      placeholder: "描述需要讨论的具体问题、期望的数据格式或复现截图…"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "初步建议方案（选填）"
+      placeholder: "如果有初步接口草案或修改思路，可以先列在这里供大家拍板…"
