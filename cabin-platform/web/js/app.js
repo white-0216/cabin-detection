@@ -728,9 +728,12 @@
 
   const GITHUB_REPO_BASE = "https://github.com/white-0216/cabin-detection";
   const GITHUB_README_URL = `${GITHUB_REPO_BASE}/blob/main/cabin-platform/README.md`;
+  const GITHUB_PROGRESS_FORM_URL = `${GITHUB_REPO_BASE}/issues/new?template=01-progress-update.yml`;
   const MODULE_GITHUB_FALLBACK = {
     pi_fps: {
       readmeUrl: `${GITHUB_README_URL}#module-01`,
+      discussNum: 26,
+      discussUrl: `${GITHUB_REPO_BASE}/issues/26`,
       fileLinks: [
         { label: "engine/local_infer.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/local_infer.py` },
         { label: "engine/accel_backends.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/accel_backends.py` },
@@ -739,6 +742,8 @@
     },
     testing: {
       readmeUrl: `${GITHUB_README_URL}#module-02`,
+      discussNum: 27,
+      discussUrl: `${GITHUB_REPO_BASE}/issues/27`,
       fileLinks: [
         { label: "engine/metrics_eval.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/metrics_eval.py` },
         { label: "data/eval/", url: `${GITHUB_REPO_BASE}/tree/main/cabin-platform/data/eval` },
@@ -747,12 +752,16 @@
     },
     llm: {
       readmeUrl: `${GITHUB_README_URL}#module-03`,
+      discussNum: 28,
+      discussUrl: `${GITHUB_REPO_BASE}/issues/28`,
       fileLinks: [
         { label: "engine/llm_copilot.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/llm_copilot.py` }
       ]
     },
     frontend: {
       readmeUrl: `${GITHUB_README_URL}#module-04`,
+      discussNum: 29,
+      discussUrl: `${GITHUB_REPO_BASE}/issues/29`,
       fileLinks: [
         { label: "web/index.html", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/web/index.html` },
         { label: "web/js/", url: `${GITHUB_REPO_BASE}/tree/main/cabin-platform/web/js` },
@@ -767,14 +776,22 @@
   }
 
   function resolveModuleGithubMeta(g) {
-    const fb = MODULE_GITHUB_FALLBACK[g.id] || { readmeUrl: GITHUB_README_URL, fileLinks: [] };
+    const fb = MODULE_GITHUB_FALLBACK[g.id] || {
+      readmeUrl: GITHUB_README_URL,
+      discussNum: 0,
+      discussUrl: `${GITHUB_REPO_BASE}/issues`,
+      fileLinks: []
+    };
     const readmeUrl = safeGithubUrl(g.readme_url, fb.readmeUrl);
+    const discussUrl = safeGithubUrl(g.discuss_url, fb.discussUrl);
+    const discussNum = Number(g.discuss_num || fb.discussNum || 0);
+    const progressFormUrl = safeGithubUrl(g.progress_form_url, GITHUB_PROGRESS_FORM_URL);
     const rawLinks = Array.isArray(g.file_links) && g.file_links.length ? g.file_links : fb.fileLinks;
     const fileLinks = rawLinks.map((item) => ({
       label: String(item.label || ""),
       url: safeGithubUrl(item.url, GITHUB_REPO_BASE)
     }));
-    return { readmeUrl, fileLinks };
+    return { readmeUrl, discussUrl, discussNum, progressFormUrl, fileLinks };
   }
     state.teamGroups.forEach((g) => {
       const isAct = g.id === state.activeModuleId;
@@ -973,9 +990,12 @@
         <div class="focus-top-left">
           <h2 class="focus-module-name">${escHtml(g.title)}</h2>
           <span class="team-files">代码目录：${fileLinksHtml}</span>
-          <a class="gh-guide-btn" href="${escHtml(activeMeta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块初步参考思路（可按调研自主修改）">
+          <a class="gh-guide-btn" href="${escHtml(activeMeta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块初步参考思路与完整更新记录表">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
             <span>GitHub 初步思路 ↗</span>
+          </a>
+          <a class="gh-guide-btn" href="${escHtml(activeMeta.discussUrl)}" target="_blank" rel="noopener noreferrer" title="进入 GitHub 本板块交流专帖，评论同步实验数据、上传图表或 @ 队友讨论">
+            <span>💬 GitHub 交流帖${activeMeta.discussNum ? ` #${activeMeta.discussNum}` : ""} ↗</span>
           </a>
         </div>
         <div class="focus-top-right">
@@ -1015,7 +1035,10 @@
         <div class="focus-col">
           <div class="focus-sec-head">
             <span class="focus-sec-title">每次更新记录</span>
-            <button type="button" class="ctrl-btn btn-toggle-upd" data-accent="aurum">${state.loggingUpdate ? "收起" : "+ 记录更新"}</button>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <a class="ctrl-btn" href="${escHtml(activeMeta.progressFormUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" title="在 GitHub 填写结构化实验进展表单，方便成员间评论与附图交流">GitHub 登记交流 ↗</a>
+              <button type="button" class="ctrl-btn btn-toggle-upd" data-accent="aurum">${state.loggingUpdate ? "收起" : "+ 记录更新"}</button>
+            </div>
           </div>
           ${
             state.loggingUpdate

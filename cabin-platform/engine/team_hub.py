@@ -16,9 +16,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 GITHUB_REPO_URL = "https://github.com/white-0216/cabin-detection"
 GITHUB_README_BASE = f"{GITHUB_REPO_URL}/blob/main/cabin-platform/README.md"
+GITHUB_PROGRESS_FORM_URL = f"{GITHUB_REPO_URL}/issues/new?template=01-progress-update.yml"
 
 DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
     {
@@ -26,6 +27,9 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "title": "01 · 树莓派帧率与功耗",
         "files": "engine/local_infer.py · engine/accel_backends.py · engine/pi_bridge.py",
         "readme_url": f"{GITHUB_README_BASE}#module-01",
+        "discuss_num": 26,
+        "discuss_url": f"{GITHUB_REPO_URL}/issues/26",
+        "progress_form_url": GITHUB_PROGRESS_FORM_URL,
         "file_links": [
             {"label": "engine/local_infer.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/local_infer.py"},
             {"label": "engine/accel_backends.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/accel_backends.py"},
@@ -116,6 +120,9 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "title": "02 · 测试与评价指标",
         "files": "engine/metrics_eval.py · data/eval/ · docs/validation/",
         "readme_url": f"{GITHUB_README_BASE}#module-02",
+        "discuss_num": 27,
+        "discuss_url": f"{GITHUB_REPO_URL}/issues/27",
+        "progress_form_url": GITHUB_PROGRESS_FORM_URL,
         "file_links": [
             {"label": "engine/metrics_eval.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/metrics_eval.py"},
             {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
@@ -168,11 +175,12 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "git",
             },
             {
-                "id": "ms_test_gov",
+                "id": "git_53b18bb",
                 "time": "2026-12-09 10:30",
+                "ref": "git:53b18bb",
                 "metric": "测试防冗余规范上线",
                 "summary": "建立仓库开发治理与测试归并规范（docs/development.md）及六类评价指标初步构想参考体系",
-                "source": "web",
+                "source": "git",
             },
             {
                 "id": "init_test_v4",
@@ -189,6 +197,9 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "title": "03 · 大模型态势介入",
         "files": "engine/llm_copilot.py",
         "readme_url": f"{GITHUB_README_BASE}#module-03",
+        "discuss_num": 28,
+        "discuss_url": f"{GITHUB_REPO_URL}/issues/28",
+        "progress_form_url": GITHUB_PROGRESS_FORM_URL,
         "file_links": [
             {"label": "engine/llm_copilot.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/llm_copilot.py"},
         ],
@@ -228,6 +239,9 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "title": "04 · 前端视觉与交互",
         "files": "web/index.html · web/js/ · web/styles/",
         "readme_url": f"{GITHUB_README_BASE}#module-04",
+        "discuss_num": 29,
+        "discuss_url": f"{GITHUB_REPO_URL}/issues/29",
+        "progress_form_url": GITHUB_PROGRESS_FORM_URL,
         "file_links": [
             {"label": "web/index.html", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/web/index.html"},
             {"label": "web/js/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/js"},
@@ -296,11 +310,12 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "git",
             },
             {
-                "id": "ms_fe_puzzle",
+                "id": "git_80c3eb5",
                 "time": "2026-12-09 09:50",
+                "ref": "git:80c3eb5",
                 "metric": "滑块拼图防扫门禁",
                 "summary": "上线公网西电吉祥物缺失块拖动拼图防扫安全验证与合并单元格金色分割线六维指标参考表",
-                "source": "web",
+                "source": "git",
             },
             {
                 "id": "init_fe_v4",
@@ -461,10 +476,9 @@ class TeamProgressHub:
         for g in data.get("groups", []):
             g_copy = json.loads(json.dumps(g, ensure_ascii=False))
             d_meta = default_meta.get(g_copy.get("id"), {})
-            if "readme_url" in d_meta:
-                g_copy["readme_url"] = d_meta["readme_url"]
-            if "file_links" in d_meta:
-                g_copy["file_links"] = d_meta["file_links"]
+            for k in ("readme_url", "file_links", "discuss_num", "discuss_url", "progress_form_url"):
+                if k in d_meta:
+                    g_copy[k] = d_meta[k]
             web_updates = g_copy.get("updates") or []
             git_updates = git_map.get(g_copy["id"]) or []
             seen_ids = {u.get("id") for u in web_updates}

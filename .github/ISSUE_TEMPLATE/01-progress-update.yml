@@ -1,0 +1,49 @@
+name: "📊 登记板块阶段进展 / 实验记录"
+description: "在 GitHub 登记本板块最新实验数据、阶段进展、对比结论或下一步分工（方便全组查阅与讨论）"
+title: "[进展同步] 0X板块：简述本次实验或优化结果"
+labels: ["进展同步"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 💡 **提示**：如果只是日常简短同步或贴单次图表，也可以直接前往对应板块主帖下方评论：
+        > [#26 树莓派帧率与功耗](https://github.com/white-0216/cabin-detection/issues/26) · [#27 测试与评价指标](https://github.com/white-0216/cabin-detection/issues/27) · [#28 大模型态势介入](https://github.com/white-0216/cabin-detection/issues/28) · [#29 前端视觉与交互](https://github.com/white-0216/cabin-detection/issues/29)
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: "所属协作板块"
+      description: "选择本次进展对应的研发板块"
+      options:
+        - "01 · 树莓派帧率与功耗（关联主帖 #26）"
+        - "02 · 测试与评价指标（关联主帖 #27）"
+        - "03 · 大模型态势介入（关联主帖 #28）"
+        - "04 · 前端视觉与交互（关联主帖 #29）"
+    validations:
+      required: true
+
+  - type: input
+    id: metric
+    attributes:
+      label: "最新核心指标 / 阶段量化结果"
+      description: "例如：单人 29.8 FPS / 整机功耗 5.4 W / 夜间红外检出率 96.5% / 首字响应 380 ms"
+      placeholder: "填写本次实测的关键数值指标（选填）"
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: "本次更新内容与实验结论"
+      description: "说明做了什么改动或测试、与上一版基线相比有哪些变化（可直接粘贴 Markdown 表格或拖拽上传截图）"
+      placeholder: |
+        1. 实验/改动内容：
+        2. 对比数据或现象：
+        3. 关联分支或 Commit / PR（如有）：
+    validations:
+      required: true
+
+  - type: textarea
+    id: next_and_collab
+    attributes:
+      label: "下一步计划 / 需要其他板块配合事项（选填）"
+      description: "如需其他组员配合（例如新增 JSON 字段、补充测试视频、前端联调展示），可在此说明并 @ 对应队友"
+      placeholder: "例如：下一步准备补测 15 分钟连续满载温升；需要 @队友 协助核对 CSV 导出新增列…"

@@ -26,33 +26,53 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 ---
 
-## 二、四大板块代码领地与初步构想参考（零合并冲突架构）
+## 二、四大板块代码领地、协作互动与初步构想参考（零合并冲突架构）
 
 > **重要说明**：以下四个板块列出的研究切入点与六类评价指标均属于**初步构想**，仅用于为大家提供起步参考思路，**并非固定或硬性任务要求**。实际推进中，各板块同学完全可以根据自己的文献调研、行业方案对比与实验结果自主拟定路线，自由修改或增删具体方案与指标。
 
+### 成员如何在 GitHub 同步进展与互动交流？
+
+1. **在板块专帖直接评论互动**：点击下方对应板块的 **GitHub 交流专帖（`#26` ~ `#29`）**，直接在评论区贴实测数据、对比表格、截图、认领下一步计划或 `@` 队友讨论。
+2. **用表单结构化登记实验记录**：点击 **[📊 登记板块阶段进展表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)** 或 **[💬 发起跨板块接口联调](https://github.com/white-0216/cabin-detection/issues/new?template=02-cross-module-sync.yml)**，按引导下拉填写即可。
+3. **代码 PR 自动挂入时间线**：提交 Pull Request 时勾选 PR 模板中的板块并保留 `Ref #26`~`#29`，GitHub 会自动将 PR 挂载到该板块交流帖的时间线中，同时也可在[线上研发协作与评测台](https://cabin.twzz.top/)同步查看。
+
 `server.py` 与 `engine/contract.py` 已解耦为公共宿主底座，四个协作板块日常仅需在各自代码目录内迭代，并行提交 Pull Request 互不冲突：
 
-| 协作板块 | 建议代码目录与文件 | 初步思路参考跳转 |
-| :--- | :--- | :--- |
-| **01 · 树莓派帧率与功耗** | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py) | [查看 01 板块初步思路 ↓](#module-01) |
-| **02 · 测试与评价指标** | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块初步思路与六类指标构想表 ↓](#module-02) |
-| **03 · 大模型态势介入** | [`engine/llm_copilot.py`](./engine/llm_copilot.py) | [查看 03 板块初步思路 ↓](#module-03) |
-| **04 · 前端视觉与交互** | [`web/index.html`](./web/index.html)、[`web/js/`](./web/js/)、[`web/styles/cockpit.css`](./web/styles/cockpit.css) | [查看 04 板块初步思路 ↓](#module-04) |
+| 协作板块 | 当前已达标核心指标 | 建议代码目录与文件 | 指南与更新记录 | GitHub 交流专帖 |
+| :--- | :--- | :--- | :--- | :--- |
+| **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py) | [查看 01 板块详情 ↓](#module-01) | [💬 进入 #26 交流帖](https://github.com/white-0216/cabin-detection/issues/26) |
+| **02 · 测试与评价指标** | `34 项单测 + 10 项浏览器回归 · 检出 100%` | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块详情 ↓](#module-02) | [💬 进入 #27 交流帖](https://github.com/white-0216/cabin-detection/issues/27) |
+| **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | [`engine/llm_copilot.py`](./engine/llm_copilot.py) | [查看 03 板块详情 ↓](#module-03) | [💬 进入 #28 交流帖](https://github.com/white-0216/cabin-detection/issues/28) |
+| **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | [`web/index.html`](./web/index.html)、[`web/js/`](./web/js/)、[`web/styles/cockpit.css`](./web/styles/cockpit.css) | [查看 04 板块详情 ↓](#module-04) | [💬 进入 #29 交流帖](https://github.com/white-0216/cabin-detection/issues/29) |
 
 ---
 
 <a id="module-01"></a>
 ### 01 · 树莓派帧率与功耗
 
+- **成员互动与进度登记**：[💬 进入 01 板块 GitHub 交流专帖（#26，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/26) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py)、[`deploy/`](./deploy/)（特性分支可参考：`feat/pi-fps-xxx`）
 - **目前已打通的基础能力**：
   - 树莓派 5 本机 `/dev/video0` Linux 原生 `V4L2 ioctl + mmap` 双缓冲零拷贝直采（`< 0.2 ms` 帧缓冲滞后）、`libturbojpeg` NEON SIMD 硬解与严格主机公钥网线直连抓拍已跑通；
   - Cortex-A76 ARMv8.2 原生 FP16 多后端热切换（`CPU 高精` `RTMPose-S` 单人 `~30 FPS` / 同进程双席 `~16 FPS`、首次双人切换 `69.5 ms`、总内存 `~235 MB`）、`CPU 0-1` 采集渲染域与 `CPU 2-3` 推理域物理隔离已上线；
   - 3:4 整数像素网格死区锁死 ROI 锚定、分级施密特置信度滞回、跨中线单人去重与同向运动学滤波（静止 `0.0 px` 零周期跳格、主动挥手 `~10.8 ms` 等效相位延迟）及片上温度/主频/内存遥测已接入。
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
-  - *连续流推理提速探索*：例如围绕 `SixModelCabinEngine.infer_single_jpeg()` 尝试人脸/年龄/性别等低频变化属性的隔帧缓存、ROI 复用或 ONNX Runtime 线程亲和度调优，观察端到端帧率（`FPS`）与 `P95` 尾部延迟的变化。
-  - *轻量化与精度权衡对比*：可结合文献调研尝试不同输入分辨率或更轻量模型配置，对比提速收益与关键点/检出精度保持情况。
-  - *边缘端功耗与温升实测*：可在树莓派 5 实机测试连续运行下的整机功率（瓦）、能效比（`FPS/W`）、内存峰值与 15 分钟温升表现。
+  - *边缘端整机功耗与温升实测*：可在树莓派 5 实机测量连续满载 15 分钟下的整机运行功率（瓦）、能效比（`FPS/W`）、内存峰值与核心温升曲线。
+  - *多乘员姿态与检测推理进一步优化*：可围绕 `engine/local_infer.py` 与 `engine/accel_backends.py` 探索双席并发下的特征复用、属性动态隔帧策略或输入尺度权衡。
+  - *关键点精度与加速消融对比*：可配合测试组统计不同后端（`CPU 高精` vs `CPU 极速`）在 `PCK@0.2`、帧率与 `P95` 尾部延迟上的量化权衡表。
+- **历次更新记录（每次更新内容）**：
+
+  | 更新时间 | 阶段核心指标 | 提交记录 | 更新内容摘要 |
+  | :--- | :--- | :--- | :--- |
+  | `2026-12-10 19:34` | `双人冷切 69.5 ms (-98%)` | [`83016f3`](https://github.com/white-0216/cabin-detection/commit/83016f3) | 树莓派实测切换为主进程双线程串行姿态推理，消除 `fork+OpenMP` 首帧 `4.14 s` 超时并省内存 `21~102 MB` |
+  | `2026-12-10 16:54` | `快挥急停 2 帧收敛` | [`7e892a8`](https://github.com/white-0216/cabin-detection/commit/7e892a8) | 补充手腕快挥急停双帧确认吸附、左右腕独立离盘计时与 V4L2 句柄关闭屏障保护 |
+  | `2026-12-10 16:07` | `静止跳变 0.0 px (-93%)` | [`ffb5b78`](https://github.com/white-0216/cabin-detection/commit/ffb5b78) | 引入 `3:4` 整数网格死区锁死 ROI 与分级施密特置信度滞回，根除每 10 帧重检周期跳格与遮挡腕飞点 |
+  | `2026-12-10 15:30` | `单人 29.8 FPS · 54°C` | [`fb36a06`](https://github.com/white-0216/cabin-detection/commit/fb36a06) | 落地 `libturbojpeg` 解码、`ncnn` NEON ROI 裁剪、`OMP_WAIT_POLICY=PASSIVE` 与四核物理分区隔离 |
+  | `2026-12-09 18:03` | `采集滞后 <0.2 ms` | [`ad753d9`](https://github.com/white-0216/cabin-detection/commit/ad753d9) | 用 Linux 原生 V4L2 `ioctl+mmap` 双缓冲替代 FFmpeg 管道，消除 `33.3 ms` 帧尾等待延迟 |
+  | `2026-12-09 17:12` | `四路线热切换 + SSE` | [`8d7846c`](https://github.com/white-0216/cabin-detection/commit/8d7846c) | 上线 ARMv8.2 FP16 高精/极速与 V3D Vulkan 异构多后端热切换、SSE 实时推送及实测平均帧率统计 |
+  | `2026-12-09 16:00` | `单人跨中线零重影` | [`09807e8`](https://github.com/white-0216/cabin-detection/commit/09807e8) | 完成跨中线同人碎框合并与上半身解剖几何门控，消除近景单人双框假人与椅背误检 |
+  | `2026-12-08 18:00` | `228 ms · 188 MB` | 基线初始化 | 打通树莓派本机摄像头零重编码实时流与车载硬件遥测初始基线 |
+
 - **本地运行参考**：
   ```bash
   # 免树莓派运行离线接口与回归单测
@@ -65,15 +85,27 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 <a id="module-02"></a>
 ### 02 · 测试与评价指标
 
-- **相关代码目录**：[`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)（特性分支可参考：`feat/eval-metrics-xxx`）
+- **成员互动与进度登记**：[💬 进入 02 板块 GitHub 交流专帖（#27，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/27) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
+- **相关代码目录**：[`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/)（特性分支可参考：`feat/eval-metrics-xxx`）
 - **目前已打通的基础能力**：
-  - 内置 5 段车内正视广角基准片库及示例真值文件（`data/eval/*_gt.json`）；
-  - 网页端「免硬件视频上传推理」与时间轴区间打标已就绪，无需树莓派即可对 MP4 片段跑推理并核算指标；
-  - `MetricsEvaluator` 已内置一套基础自动核算与 `CSV` 导出逻辑，可供直接复用、改造或扩展。
+  - 内置 5 段车内正视广角基准片库及示例真值文件（`data/eval/*_gt.json`），支持十项核心指标自动核算与 `CSV` 导出；
+  - 沉淀树莓派 5 CPU FP16 与 V3D Vulkan GPU 精度/延迟实测对比报告（[`../docs/validation/pi-inference-comparison.md`](../docs/validation/pi-inference-comparison.md)）；
+  - 建立防冗余工程开发测试规范，覆盖 34 项离线单测与 10 项无头 Edge 浏览器端到端回归，网页端免硬件 MP4 上传与区间真值打标已就绪。
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
   - *完善指标体系定义*：可结合行业标准（如 Euro NCAP、GB 47955）与课程要求调研，对下方初步构想的六类指标进行筛选、修订或补充（例如补充宏平均 `F1`、`mAP@0.5`、`PCK@0.2` 等脚本）。
   - *构建边界场景测试集*：可按需收集或拍摄强逆光、夜间红外、戴墨镜/口罩、冬衣与安全带同色遮挡等边界视频片段，通过平台上传打标分析鲁棒性。
   - *消融与对比实验分析*：可围绕滑窗投票/骨骼防抖前后、或推理加速前后的指标变化整理实验对照数据。
+- **历次更新记录（每次更新内容）**：
+
+  | 更新时间 | 阶段核心指标 | 提交记录 | 更新内容摘要 |
+  | :--- | :--- | :--- | :--- |
+  | `2026-12-10 20:03` | `10 项 Edge 回归全绿` | [`3b05691`](https://github.com/white-0216/cabin-detection/commit/3b05691) | 新增跨位数耗时/帧率跳变下前端遥测徽标 `0.00 px` 屏幕坐标锁定无头浏览器回归断言 |
+  | `2026-12-10 16:54` | `34 项 Python 单测通过` | [`7e892a8`](https://github.com/white-0216/cabin-detection/commit/7e892a8) | 补充 V4L2 `mmap` 关闭竞态、截断 EXIF 丢弃、双视口左右臂告警高亮与手腕阶跃收敛单测 |
+  | `2026-12-10 16:07` | `抗抖与周期防跳单测` | [`ffb5b78`](https://github.com/white-0216/cabin-detection/commit/ffb5b78) | 新增 ROI 周期重检零漂移、施密特滞回抗闪烁与 `125 px` 跨体伪峰拦截量化回归用例 |
+  | `2026-12-09 17:18` | `CPU vs GPU 评测归档` | [`41da261`](https://github.com/white-0216/cabin-detection/commit/41da261) | 在 `docs/validation/` 归档树莓派 5 CPU FP16 与 VideoCore VII Vulkan 精度及帧率实验报告 |
+  | `2026-12-09 10:30` | `统一 check.py 门禁` | [`53b18bb`](https://github.com/white-0216/cabin-detection/commit/53b18bb) | 制定开发与测试防冗余治理规范（`docs/development.md`），收口根级 `scripts/check.py` 门禁 |
+  | `2026-12-09 09:20` | `六类产品级指标表` | [`fb2dfe4`](https://github.com/white-0216/cabin-detection/commit/fb2dfe4) | 补充六类产品级评价指标初步构想参考表，对齐网页评测台与仓库文档展示 |
+  | `2026-12-08 18:00` | `10 项指标自动核算` | 基线初始化 | 上线骨架防抖抑制率、时间交并比 `tIoU` 与常态误报率 `FAR` 自动核算基线 |
 
 #### 附：六类评价指标初步构想表（仅作起步参考思路，可按调研结果自由修改）
 
@@ -164,14 +196,22 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 <a id="module-03"></a>
 ### 03 · 大模型态势介入
 
+- **成员互动与进度登记**：[💬 进入 03 板块 GitHub 交流专帖（#28，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/28) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`engine/llm_copilot.py`](./engine/llm_copilot.py)（消费接口 `POST /api/copilot/analyze`，特性分支可参考：`feat/llm-copilot-xxx`）
 - **目前已打通的基础能力**：
-  - 前端已支持组装前排结构化遥测（主副驾在位、安全带三态、离盘手势、年龄性别、脊柱倾角及近期告警事件）发送至 `analyze_cockpit_context(payload)`；
+  - 前端已支持组装前排结构化遥测（主副驾在位、安全带三态、离盘手势、年龄性别、脊柱倾角及近期告警事件）发送至 `analyze_cockpit_context(payload)`，并在实时 SSE 流发生入座、安全带变化或离盘告警跃迁时自动触发；
   - 无 API 密钥或断网超时下的本地毫秒级规则兜底（`< 2 ms`）已就绪，并预留了 OpenAI 兼容环境变量入口（`CABIN_LLM_API_KEY`、`CABIN_LLM_BASE_URL`、`CABIN_LLM_MODEL`）。
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
   - *大模型接入与提示词探索*：可在 `engine/llm_copilot.py` 中尝试接入云端或本地端侧模型，自主设计 Prompt 与输出结构，提高播报话术与底层遥测信号的契合度。
   - *触发节流与个性化关怀策略*：可探索状态跃迁触发、冷却节流或结合乘员属性（儿童/成人、主副驾、持续时长）的差异化语音劝导方案。
   - *研判效果评估*：可参考上表第六类指标（如遥测证据一致性、越界幻觉率、静默不打扰率、首字延迟与断网兜底切换耗时等，也可按调研自行定义指标）开展对比测试。
+- **历次更新记录（每次更新内容）**：
+
+  | 更新时间 | 阶段核心指标 | 提交记录 | 更新内容摘要 |
+  | :--- | :--- | :--- | :--- |
+  | `2026-12-09 16:22` | `跃迁 0ms 触发 + 36 帧节流` | [`aa6cdfa`](https://github.com/white-0216/cabin-detection/commit/aa6cdfa) | 优化实时流主动关怀触发策略：风险状态跃迁即时研判，稳态改为每 36 帧低频保活避免争抢推理算力 |
+  | `2026-12-08 18:00` | `本地兜底 <2 ms` | 基线初始化 | 确立 `/api/copilot/analyze` 遥测输入契约与分级主动语音播报基线 |
+
 - **本地运行参考**：
   ```bash
   python server.py --host 127.0.0.1 --port 18768 --local-open
@@ -183,6 +223,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 <a id="module-04"></a>
 ### 04 · 前端视觉与交互
 
+- **成员互动与进度登记**：[💬 进入 04 板块 GitHub 交流专帖（#29，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/29) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`web/index.html`](./web/index.html)、[`web/js/app.js`](./web/js/app.js)、[`web/js/stage.js`](./web/js/stage.js)、[`web/js/twin.js`](./web/js/twin.js)、[`web/styles/cockpit.css`](./web/styles/cockpit.css)（特性分支可参考：`feat/ui-cockpit-xxx`）
 - **目前已打通的基础能力**：
   - 「座舱感知演示台」与「研发协作与评测台」一级分屏及公网滑块拼图防扫门禁已上线；
@@ -192,6 +233,19 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
   - *多模态语音播报与交互反馈*：例如可尝试结合浏览器 `Web Speech API` 实现主动关怀话术真人语音播报、静音开关或分级告警动效。
   - *可视化可解释性增强*：例如尝试增加“防抖滤波前 vs 滤波后骨骼对比开关”或更直观的现场答辩演示交互方式。
   - *多终端与车载触控体验优化*：可针对桌面端与 `1280×800` 车载触控屏进一步打磨视觉细节与交互流畅度（修改静态脚本后同步更新 `web/index.html` 中 `?v=` 版本号即可生效）。
+- **历次更新记录（每次更新内容）**：
+
+  | 更新时间 | 阶段核心指标 | 提交记录 | 更新内容摘要 |
+  | :--- | :--- | :--- | :--- |
+  | `2026-12-10 20:03` | `定宽槽位 0.00 px 零抖动` | [`3b05691`](https://github.com/white-0216/cabin-detection/commit/3b05691) | 为感知时序定位与硬件遥测条引入等宽右对齐定宽槽位（`.num-slot`），彻底消除耗时位数跳变引发的 `CPU 高精` 抖动 |
+  | `2026-12-10 19:34` | `SSE 故障合并自愈` | [`83016f3`](https://github.com/white-0216/cabin-detection/commit/83016f3) | 优化 SSE 连续错误事件单槽合并渲染，收到下一帧有效推理后自动清除断线横幅恢复跟手画面 |
+  | `2026-12-10 16:07` | `双视口鼻眼刚体 + 躯干融合` | [`ffb5b78`](https://github.com/white-0216/cabin-detection/commit/ffb5b78) | 头环与颈部摆角锁定鼻+双眼刚体三角，腰髋与双肩躯干改为连续权重融合并锁稳孪生肩宽基准 |
+  | `2026-12-10 15:30` | `Kiosk 渲染减负 + CPU 绑核` | [`fb36a06`](https://github.com/white-0216/cabin-detection/commit/fb36a06) | 实时推流期间自动挂起后台 20Hz 环境呼吸重绘循环，配合车载屏浏览器 `CPU 0-1` 亲和隔离 |
+  | `2026-12-10 14:58` | `实景完整上半身躯干补全` | [`a738d25`](https://github.com/white-0216/cabin-detection/commit/a738d25) | 近景遮挡腰髋时按双肩解剖几何自动补全实景 AR 躯干梯形与脊柱中轴，并拦截车载屏 F1 离线帮助弹窗 |
+  | `2026-12-09 18:03` | `VSync 单槽合帧渲染` | [`ad753d9`](https://github.com/white-0216/cabin-detection/commit/ad753d9) | 前端 SSE 引入 `requestAnimationFrame` 单槽最新帧合并与多后端一键切换胶囊，消除画面滞后积压 |
+  | `2026-12-09 17:44` | `单/双手离盘双视口标红` | [`ab8b358`](https://github.com/white-0216/cabin-detection/commit/ab8b358) | 支持主驾单手与双手同时抬起离盘识别，左右视口对应单臂或双臂同步变红并叠加手腕脉冲告警圈 |
+  | `2026-12-09 09:50` | `滑块拼图防扫门禁` | [`80c3eb5`](https://github.com/white-0216/cabin-detection/commit/80c3eb5) | 上线公网西电吉祥物缺失块拖动拼图防扫安全验证与合并单元格金色分割线六维指标参考表 |
+  | `2026-12-08 18:00` | `1280×800 零裁切` | 基线初始化 | 完成树莓派车载纯净终端模式与四板块切换极简协作界面 |
 - **本地运行参考**：
   ```bash
   node --check web/js/app.js

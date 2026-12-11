@@ -27,16 +27,32 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 浏览器打开 <http://127.0.0.1:18768/>。日常开发使用 `cabin-platform/`，其中 `server.py` 提供 HTTP 服务，`engine/` 负责分析和评测，`web/` 存放浏览器界面。树莓派车载屏的启动方式和网线直连配置见[主平台使用指南](cabin-platform/README.md)。
 
-## 小组开发从哪里开始
+## 四大板块当前进展与成员协作交流
 
-按自己要解决的问题进入对应板块。每个板块的指南都列出了相关代码、已有功能和可选研究方向。
+各板块同学可直接在 GitHub 对应专帖下方评论同步实验结果、贴对比表格/截图或 `@` 队友联调，提交 Pull Request 时关联对应专帖编号（如 `Ref #26`）即可自动汇总到板块时间线：
 
-- 想让树莓派的画面更流畅，或测量帧率、温度与功耗？看[树莓派帧率与功耗](cabin-platform/README.md#module-01)。
-- 想判断检测结果有多准，或比较不同模型？看[测试与评价指标](cabin-platform/README.md#module-02)。
-- 想根据检测到的事件生成风险提示或语音提醒？看[大模型态势介入](cabin-platform/README.md#module-03)。
-- 想改双席画面、时间轴或车载触屏操作？看[前端视觉与交互](cabin-platform/README.md#module-04)。
+- **快捷互动入口**：[📊 登记板块实验进展表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml) · [💬 发起跨板块接口联调](https://github.com/white-0216/cabin-detection/issues/new?template=02-cross-module-sync.yml) · [📌 查看全部进展与交流帖](https://github.com/white-0216/cabin-detection/issues?q=is%3Aissue+label%3A%E8%BF%9B%E5%B1%95%E5%90%8C%E6%AD%A5) · [🌐 线上研发协作与评测台](https://cabin.twzz.top/)
 
-提交改动前，在仓库根目录运行 `python scripts/check.py`。[开发规范](docs/development.md) · [分支与提交约定](docs/workflow.md) · [研发协作与指标方案](cabin-platform/研发协作分工与六维评价指标方案.md)
+| 协作板块 | 当前已达标核心指标 | 负责代码领地 | 指南与完整更新记录 | GitHub 组员交流专帖 |
+| :--- | :--- | :--- | :--- | :--- |
+| **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | `cabin-platform/engine/local_infer.py` · `accel_backends.py` · `pi_bridge.py` | [01 板块指南与 8 条更新记录](cabin-platform/README.md#module-01) | [💬 进入 #26 交流与同步](https://github.com/white-0216/cabin-detection/issues/26) |
+| **02 · 测试与评价指标** | `34 项单测 + 10 项浏览器回归 · 检出 100%` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
+| **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | `cabin-platform/engine/llm_copilot.py` | [03 板块指南与更新记录](cabin-platform/README.md#module-03) | [💬 进入 #28 交流与同步](https://github.com/white-0216/cabin-detection/issues/28) |
+| **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | `cabin-platform/web/index.html` · `web/js/` · `web/styles/` | [04 板块指南与 8 条更新记录](cabin-platform/README.md#module-04) | [💬 进入 #29 交流与同步](https://github.com/white-0216/cabin-detection/issues/29) |
+
+### 近期重点工程更新速览（完整分板块历史见 [`cabin-platform/README.md`](cabin-platform/README.md)）
+
+| 时间 | 板块 | 阶段指标 | 提交记录 | 更新内容摘要 |
+| :--- | :--- | :--- | :--- | :--- |
+| `2026-12-11` | 全板块 | `看板 v5 + 24 条记录` | [`3a66c08`](https://github.com/white-0216/cabin-detection/commit/3a66c08) | 同步四大板块近期全部里程碑、核心指标与无损迁移逻辑至研发协作与评测台 |
+| `2026-12-10` | `04 前端` | `标签偏移 0.00 px` | [`3b05691`](https://github.com/white-0216/cabin-detection/commit/3b05691) | 为感知时序定位与边缘硬件条引入等宽数字定宽槽位，消除 `1~3` 位跳变引发的 `CPU 高精` 抖动 |
+| `2026-12-10` | `01 边缘` | `双人冷切 69.5 ms (-98%)` | [`83016f3`](https://github.com/white-0216/cabin-detection/commit/83016f3) | 树莓派 5 实测切换为主进程双线程串行姿态推理，消除 `fork+OpenMP` 首帧 `4.14 s` 阻塞并省内存 `21~102 MB` |
+| `2026-12-10` | `01 / 04` | `静止跳变 0.0 px (-93%)` | [`ffb5b78`](https://github.com/white-0216/cabin-detection/commit/ffb5b78) | 引入 `3:4` 整数网格死区锁死 ROI、施密特置信度滞回与三点面部/连续躯干融合，根除周期跳格与静止抖动 |
+| `2026-12-10` | `01 边缘` | `单人 29.8 FPS · 54°C` | [`fb36a06`](https://github.com/white-0216/cabin-detection/commit/fb36a06) | 落地 `libturbojpeg` 硬解、`ncnn` NEON ROI 裁剪、`OMP_WAIT_POLICY=PASSIVE` 与四核物理分区隔离 |
+| `2026-12-09` | `01 / 02` | `采集 <0.2 ms · 实测报告` | [`ad753d9`](https://github.com/white-0216/cabin-detection/commit/ad753d9) · [`41da261`](https://github.com/white-0216/cabin-detection/commit/41da261) | 上线 Linux V4L2 `ioctl+mmap` 零拷贝采集与四路线（FP16 高精/极速 vs V3D Vulkan GPU）实测对比文档 |
+| `2026-12-09` | `02 / 04` | `六类指标表 + 滑块门禁` | [`fb2dfe4`](https://github.com/white-0216/cabin-detection/commit/fb2dfe4) · [`80c3eb5`](https://github.com/white-0216/cabin-detection/commit/80c3eb5) | 上线六类产品级评价指标初步构想表、九宫格滑块防扫门禁、双视口 AR+数字孪生同步及防冗余测试规范 |
+
+提交改动前，在仓库根目录运行 `python scripts/check.py`。[开发规范](docs/development.md) · [分支与提交约定](docs/workflow.md) · [基准集附录](cabin-platform/研发协作分工与六维评价指标方案.md)
 
 ## 早期 C++ 原型与实测记录
 
