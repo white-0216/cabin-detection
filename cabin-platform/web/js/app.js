@@ -733,6 +733,7 @@
       readmeUrl: `${GITHUB_README_URL}#module-01`,
       fileLinks: [
         { label: "engine/local_infer.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/local_infer.py` },
+        { label: "engine/accel_backends.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/accel_backends.py` },
         { label: "engine/pi_bridge.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/pi_bridge.py` }
       ]
     },
@@ -740,7 +741,8 @@
       readmeUrl: `${GITHUB_README_URL}#module-02`,
       fileLinks: [
         { label: "engine/metrics_eval.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/metrics_eval.py` },
-        { label: "data/eval/", url: `${GITHUB_REPO_BASE}/tree/main/cabin-platform/data/eval` }
+        { label: "data/eval/", url: `${GITHUB_REPO_BASE}/tree/main/cabin-platform/data/eval` },
+        { label: "docs/validation/", url: `${GITHUB_REPO_BASE}/tree/main/docs/validation` }
       ]
     },
     llm: {

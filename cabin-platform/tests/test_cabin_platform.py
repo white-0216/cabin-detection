@@ -539,6 +539,42 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(st_board, 200)
         self.assertTrue(board_data.get("ok"))
         self.assertTrue((self.ctx.data_dir / "team_progress.json").is_file())
+        self.assertEqual(board_data["schema_version"], 5)
+
+        # 验证从旧版 schema_version=4 自动升级时，刷新最新里程碑指标的同时完整保留组员既有计划与手动登记记录
+        from engine.team_hub import TeamProgressHub
+
+        with tempfile.TemporaryDirectory(prefix="cabin_hub_v4_") as legacy_dir:
+            lp = Path(legacy_dir)
+            (lp / "team_progress.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 4,
+                        "groups": [
+                            {
+                                "id": "pi_fps",
+                                "metric_value": "228 ms (~4.4 FPS) · 内存 188 MB",
+                                "custom_plans": [{"id": "plan_keep1", "text": "测试整机功率计读数", "done": False}],
+                                "updates": [
+                                    {"id": "init_1", "time": "2026-12-08 18:00", "metric": "228 ms · 188 MB", "summary": "旧版初始记录", "source": "web"},
+                                    {"id": "upd_user1", "time": "2026-12-09 21:00", "metric": "5.1 W", "summary": "初测空载功耗", "source": "web"},
+                                ],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            upgraded_board = TeamProgressHub(lp, lp).get_board()
+            self.assertEqual(upgraded_board["schema_version"], 5)
+            pi_grp = next(g for g in upgraded_board["groups"] if g["id"] == "pi_fps")
+            self.assertIn("30 FPS", pi_grp["metric_value"])
+            self.assertEqual([p["id"] for p in pi_grp["custom_plans"]], ["plan_keep1"])
+            upd_ids = {u["id"] for u in pi_grp["updates"]}
+            self.assertIn("upd_user1", upd_ids)
+            self.assertNotIn("init_1", upd_ids)
+            self.assertIn("git_83016f3", upd_ids)
 
         st_csv = urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/eval/export.csv", timeout=5)
         try:
