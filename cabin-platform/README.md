@@ -34,8 +34,8 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 | 协作板块 | 建议代码目录与文件 | 初步思路参考跳转 |
 | :--- | :--- | :--- |
-| **01 · 树莓派帧率与功耗** | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py)、[`deploy/`](./deploy/) | [查看 01 板块初步思路 ↓](#module-01) |
-| **02 · 测试与评价指标** | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/) | [查看 02 板块初步思路与六类指标构想表 ↓](#module-02) |
+| **01 · 树莓派帧率与功耗** | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py) | [查看 01 板块初步思路 ↓](#module-01) |
+| **02 · 测试与评价指标** | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块初步思路与六类指标构想表 ↓](#module-02) |
 | **03 · 大模型态势介入** | [`engine/llm_copilot.py`](./engine/llm_copilot.py) | [查看 03 板块初步思路 ↓](#module-03) |
 | **04 · 前端视觉与交互** | [`web/index.html`](./web/index.html)、[`web/js/`](./web/js/)、[`web/styles/cockpit.css`](./web/styles/cockpit.css) | [查看 04 板块初步思路 ↓](#module-04) |
 
@@ -44,11 +44,11 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 <a id="module-01"></a>
 ### 01 · 树莓派帧率与功耗
 
-- **相关代码目录**：[`engine/local_infer.py`](./engine/local_infer.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py)、[`deploy/`](./deploy/)（特性分支可参考：`feat/pi-fps-xxx`）
+- **相关代码目录**：[`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py)、[`deploy/`](./deploy/)（特性分支可参考：`feat/pi-fps-xxx`）
 - **目前已打通的基础能力**：
-  - 树莓派 5 本机 `/dev/video0` 常驻零重编码 MJPEG 拉帧（`LocalV4L2CameraStream`）与严格主机公钥网线直连抓拍已跑通；
-  - 六模型 ONNX 单线程低内存推理（`SixModelCabinEngine`，峰值内存 `< 260 MB`）与前排空座置信度门控已上线；
-  - 树莓派片上 CPU 核心温度、主频与进程 RSS 内存实时采集已接入底部硬件仪表条。
+  - 树莓派 5 本机 `/dev/video0` Linux 原生 `V4L2 ioctl + mmap` 双缓冲零拷贝直采（`< 0.2 ms` 帧缓冲滞后）、`libturbojpeg` NEON SIMD 硬解与严格主机公钥网线直连抓拍已跑通；
+  - Cortex-A76 ARMv8.2 原生 FP16 多后端热切换（`CPU 高精` `RTMPose-S` 单人 `~30 FPS` / 同进程双席 `~16 FPS`、首次双人切换 `69.5 ms`、总内存 `~235 MB`）、`CPU 0-1` 采集渲染域与 `CPU 2-3` 推理域物理隔离已上线；
+  - 3:4 整数像素网格死区锁死 ROI 锚定、分级施密特置信度滞回、跨中线单人去重与同向运动学滤波（静止 `0.0 px` 零周期跳格、主动挥手 `~10.8 ms` 等效相位延迟）及片上温度/主频/内存遥测已接入。
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
   - *连续流推理提速探索*：例如围绕 `SixModelCabinEngine.infer_single_jpeg()` 尝试人脸/年龄/性别等低频变化属性的隔帧缓存、ROI 复用或 ONNX Runtime 线程亲和度调优，观察端到端帧率（`FPS`）与 `P95` 尾部延迟的变化。
   - *轻量化与精度权衡对比*：可结合文献调研尝试不同输入分辨率或更轻量模型配置，对比提速收益与关键点/检出精度保持情况。
@@ -185,9 +185,9 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 - **相关代码目录**：[`web/index.html`](./web/index.html)、[`web/js/app.js`](./web/js/app.js)、[`web/js/stage.js`](./web/js/stage.js)、[`web/js/twin.js`](./web/js/twin.js)、[`web/styles/cockpit.css`](./web/styles/cockpit.css)（特性分支可参考：`feat/ui-cockpit-xxx`）
 - **目前已打通的基础能力**：
-  - 「座舱感知演示台」与「研发协作与评测台」一级分屏已上线；
-  - 左视口纯净光学原片 + 右视口 `60Hz` 前排双席数字孪生姿态舱（生物力学防抖骨骼、三态发光安全带、脊柱倾角、告警热力时间轴）已跑通；
-  - 树莓派 `1280×800` 车载触控大屏纯净终端模式（`--car-screen` / `/?mode=car`）一屏适配与硬件遥测条已上线。
+  - 「座舱感知演示台」与「研发协作与评测台」一级分屏及公网滑块拼图防扫门禁已上线；
+  - 左视口光学实景 AR 全躯干骨骼叠加 + 右视口前排双席数字孪生姿态舱（鼻眼刚体三角头环、连续融合防抖骨骼、单/双手离盘双视口标红告警、三态发光安全带）已跑通；
+  - 树莓派车载触控大屏纯净终端模式（`--car-screen` / `/?mode=car`）、SSE VSync 单槽合帧渲染及「感知时序定位 / 边缘硬件遥测条」等宽定槽位防抖对齐已上线。
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
   - *多模态语音播报与交互反馈*：例如可尝试结合浏览器 `Web Speech API` 实现主动关怀话术真人语音播报、静音开关或分级告警动效。
   - *可视化可解释性增强*：例如尝试增加“防抖滤波前 vs 滤波后骨骼对比开关”或更直观的现场答辩演示交互方式。

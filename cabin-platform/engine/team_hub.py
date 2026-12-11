@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 GITHUB_REPO_URL = "https://github.com/white-0216/cabin-detection"
 GITHUB_README_BASE = f"{GITHUB_REPO_URL}/blob/main/cabin-platform/README.md"
 
@@ -24,66 +24,165 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
     {
         "id": "pi_fps",
         "title": "01 · 树莓派帧率与功耗",
-        "files": "engine/local_infer.py · engine/pi_bridge.py",
+        "files": "engine/local_infer.py · engine/accel_backends.py · engine/pi_bridge.py",
         "readme_url": f"{GITHUB_README_BASE}#module-01",
         "file_links": [
             {"label": "engine/local_infer.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/local_infer.py"},
+            {"label": "engine/accel_backends.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/accel_backends.py"},
             {"label": "engine/pi_bridge.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/pi_bridge.py"},
         ],
-        "metric_value": "228 ms (~4.4 FPS) · 内存 188 MB",
+        "metric_value": "单人 ~30 FPS / 双席 ~16 FPS · 235 MB",
         "done_items": [
-            "树莓派 /dev/video0 硬件流直采已跑通",
-            "六模型前排推理与空座门控已上线",
-            "片上核心温度与内存实时监测已接入",
+            "原生 V4L2 mmap 双缓冲零拷贝直采与 libturbojpeg NEON 硬解",
+            "Cortex-A76 FP16 多后端热切换（高精单人 ~30 FPS / 双席 ~16 FPS）",
+            "CPU 0-1 渲染采集域与 CPU 2-3 推理域物理隔离，同进程双席零冷启卡顿",
+            "3:4 网格死区锁死 ROI、施密特双阈值滞回与同向运动学滤波（静止 0px 零跳格）",
         ],
         "ref_directions": [
-            "人脸与属性隔帧缓存",
-            "姿态模型轻量化提速",
-            "实测整机功耗与温升",
+            "实测 15 分钟满载整机功耗 (W) 与温升曲线",
+            "计算各加速后端每瓦特能效比 (FPS/W)",
+            "极端暗光或高帧率曝光参数自适应探索",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_83016f3",
+                "time": "2026-12-10 19:34",
+                "ref": "git:83016f3",
+                "metric": "双席首帧 69.5 ms · 235 MB",
+                "summary": "将双席姿态改为同进程双核连续推理，消除 fork+OpenMP 首次双人 4.1s 死锁并节省 21~102 MB 内存",
+                "source": "git",
+            },
+            {
+                "id": "git_7e892a8",
+                "time": "2026-12-10 16:54",
+                "ref": "git:7e892a8",
+                "metric": "快挥急停 2 帧收敛",
+                "summary": "补充手腕快挥急停双帧确认吸附、左右腕独立离盘计时与 V4L2 句柄关闭屏障保护",
+                "source": "git",
+            },
+            {
+                "id": "git_ffb5b78",
+                "time": "2026-12-10 16:07",
+                "ref": "git:ffb5b78",
+                "metric": "静止跳变 0.0 px (-93%)",
+                "summary": "引入 3:4 整数网格死区锁死 ROI 与分级施密特置信度滞回，根除每 10 帧重检周期跳格与遮挡腕飞点",
+                "source": "git",
+            },
+            {
+                "id": "git_fb36a06",
+                "time": "2026-12-10 15:30",
+                "ref": "git:fb36a06",
+                "metric": "单人 29.8 FPS · 54°C",
+                "summary": "落地 libturbojpeg 解码、ncnn NEON ROI 裁剪、OMP_WAIT_POLICY=PASSIVE 与四核物理分区隔离",
+                "source": "git",
+            },
+            {
+                "id": "git_ad753d9",
+                "time": "2026-12-09 18:03",
+                "ref": "git:ad753d9",
+                "metric": "采集滞后 <0.2 ms",
+                "summary": "用 Linux 原生 V4L2 ioctl+mmap 双缓冲替代 FFmpeg 管道，消除 33.3 ms 帧尾等待延迟",
+                "source": "git",
+            },
+            {
+                "id": "git_8d7846c",
+                "time": "2026-12-09 17:12",
+                "ref": "git:8d7846c",
+                "metric": "四路线热切换 + SSE",
+                "summary": "上线 ARMv8.2 FP16 高精/极速与 V3D Vulkan 异构多后端热切换、SSE 实时推送及实测平均帧率统计",
+                "source": "git",
+            },
+            {
+                "id": "git_09807e8",
+                "time": "2026-12-09 16:00",
+                "ref": "git:09807e8",
+                "metric": "单人跨中线零重影",
+                "summary": "完成跨中线同人碎框合并与上半身解剖几何门控，消除近景单人双框假人与椅背误检",
+                "source": "git",
+            },
             {
                 "id": "init_pi_v4",
                 "time": "2026-12-08 18:00",
                 "metric": "228 ms · 188 MB",
-                "summary": "打通树莓派本机摄像头零重编码实时流与车载硬件遥测基线",
+                "summary": "打通树莓派本机摄像头零重编码实时流与车载硬件遥测初始基线",
                 "source": "web",
-            }
+            },
         ],
-        "updated_at": "2026-12-08 18:00",
+        "updated_at": "2026-12-10 19:34",
     },
     {
         "id": "testing",
         "title": "02 · 测试与评价指标",
-        "files": "engine/metrics_eval.py · data/eval/",
+        "files": "engine/metrics_eval.py · data/eval/ · docs/validation/",
         "readme_url": f"{GITHUB_README_BASE}#module-02",
         "file_links": [
             {"label": "engine/metrics_eval.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/metrics_eval.py"},
             {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
+            {"label": "docs/validation/", "url": f"{GITHUB_REPO_URL}/tree/main/docs/validation"},
         ],
-        "metric_value": "5 段正视基准 · 检出 100% / 误报 0%",
+        "metric_value": "34 项单测 + 10 项浏览器回归 · 检出 100%",
         "done_items": [
-            "内置 5 段车内正视基准视频与真值",
-            "支持免硬件上传视频与区间打标",
-            "10 项核心指标自动核算与表格导出",
+            "内置 5 段车内正视基准视频、真值与 10 项核心指标自动核算导出",
+            "沉淀树莓派 5 CPU FP16 与 V3D Vulkan GPU 精度/延迟实测对比报告",
+            "建立防冗余开发测试规范，覆盖 34 项离线单测与 10 项无头 Edge 端到端回归",
+            "上线六类评价指标初步构想表，支持免硬件 MP4 上传与区间真值打标",
         ],
         "ref_directions": [
-            "补充夜间与逆光测试集",
-            "补充墨镜口罩遮挡样本",
-            "输出加速前后精度对比表",
+            "补充夜间红外与强逆光测试片段",
+            "补充墨镜口罩与深色衣物遮挡样本",
+            "整理防抖与加速前后消融实验汇总表",
         ],
         "custom_plans": [],
         "updates": [
             {
+                "id": "git_3b05691",
+                "time": "2026-12-10 20:03",
+                "ref": "git:3b05691",
+                "metric": "10 项 Edge 回归全绿",
+                "summary": "新增跨位数耗时/帧率跳变下前端遥测徽标 0.00 px 屏幕坐标锁定无头浏览器回归断言",
+                "source": "git",
+            },
+            {
+                "id": "git_7e892a8",
+                "time": "2026-12-10 16:54",
+                "ref": "git:7e892a8",
+                "metric": "34 项 Python 单测通过",
+                "summary": "补充 V4L2 mmap 关闭竞态、截断 EXIF 丢弃、双视口左右臂告警高亮与手腕阶跃收敛单测",
+                "source": "git",
+            },
+            {
+                "id": "git_ffb5b78",
+                "time": "2026-12-10 16:07",
+                "ref": "git:ffb5b78",
+                "metric": "抗抖与周期防跳单测",
+                "summary": "新增 ROI 周期重检零漂移、施密特滞回抗闪烁与 125px 跨体伪峰拦截量化回归用例",
+                "source": "git",
+            },
+            {
+                "id": "git_41da261",
+                "time": "2026-12-09 17:18",
+                "ref": "git:41da261",
+                "metric": "CPU vs GPU 评测归档",
+                "summary": "归档树莓派 5 四核 Cortex-A76 FP16 与 VideoCore VII Vulkan 精度 (0.45px vs 33.5px) 及帧率实验报告",
+                "source": "git",
+            },
+            {
+                "id": "ms_test_gov",
+                "time": "2026-12-09 10:30",
+                "metric": "测试防冗余规范上线",
+                "summary": "建立仓库开发治理与测试归并规范（docs/development.md）及六类评价指标初步构想参考体系",
+                "source": "web",
+            },
+            {
                 "id": "init_test_v4",
                 "time": "2026-12-08 18:00",
                 "metric": "10 项指标自动核算",
-                "summary": "上线骨架防抖抑制率、时间交并比 tIoU 与常态误报率 FAR 自动核算",
+                "summary": "上线骨架防抖抑制率、时间交并比 tIoU 与常态误报率 FAR 自动核算基线",
                 "source": "web",
-            }
+            },
         ],
-        "updated_at": "2026-12-08 18:00",
+        "updated_at": "2026-12-10 20:03",
     },
     {
         "id": "llm",
@@ -93,28 +192,36 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         "file_links": [
             {"label": "engine/llm_copilot.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/llm_copilot.py"},
         ],
-        "metric_value": "本地规则兜底 (<2 ms) · 云端接口就绪",
+        "metric_value": "本地规则兜底 (<2 ms) · 跃迁触发已接入",
         "done_items": [
-            "前排帧级遥测与告警上下文已打通",
-            "断网本地分级语音话术兜底已就绪",
-            "预留多模态大模型标准 JSON 挂载口",
+            "前排双席在位、三态安全带、单/双手离盘与脊柱倾角帧级遥测已打通",
+            "态势跃迁 0 延迟即时触发 + 稳态每 36 帧低频保活节流机制已上线",
+            "断网/无密钥毫秒级本地分级语音话术兜底与 OpenAI 兼容 JSON 挂载口已就绪",
         ],
         "ref_directions": [
-            "接入云端大模型接口",
-            "设计风险跃迁节流触发",
-            "评测话术一致性与幻觉率",
+            "接入云端或端侧大模型生成个性化劝导",
+            "结合乘员年龄/持续时长细化分级话术",
+            "评测遥测证据一致性与越界幻觉率",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_aa6cdfa",
+                "time": "2026-12-09 16:22",
+                "ref": "git:aa6cdfa",
+                "metric": "跃迁 0ms 触发 + 36 帧节流",
+                "summary": "优化实时流主动关怀触发策略：风险状态跃迁即时研判，稳态改为每 36 帧低频保活避免争抢推理算力",
+                "source": "git",
+            },
             {
                 "id": "init_llm_v4",
                 "time": "2026-12-08 18:00",
                 "metric": "本地兜底 <2 ms",
                 "summary": "确立 /api/copilot/analyze 遥测输入契约与分级主动语音播报基线",
                 "source": "web",
-            }
+            },
         ],
-        "updated_at": "2026-12-08 18:00",
+        "updated_at": "2026-12-09 16:22",
     },
     {
         "id": "frontend",
@@ -126,28 +233,84 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "web/js/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/js"},
             {"label": "web/styles/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/styles"},
         ],
-        "metric_value": "60Hz 双席孪生 · 1280×800 车载屏适配",
+        "metric_value": "双视口 AR+孪生同步 · 车载屏定宽零抖动",
         "done_items": [
-            "左实景原片与右双席数字孪生同步渲染",
-            "骨骼防抖滤波与三态安全带光带已完成",
-            "树莓派车载纯净触控屏模式已上线",
+            "左视口光学实景 AR 全躯干骨骼叠加 + 右视口双席数字孪生舱低延迟同步渲染",
+            "主驾单手/双手离盘独立判定与双视口双臂变红 + 手腕脉冲靶圈高亮",
+            "感知时序定位与边缘硬件遥测条等宽定槽位锁定（跨位数跳变 0.00px 零位移）",
+            "树莓派车载触控屏全屏直显防误触加固、VSync 单槽合帧与公网滑块拼图防扫门禁",
         ],
         "ref_directions": [
-            "接入浏览器语音合成播报",
-            "增加防抖前后对比开关",
-            "优化实时模式视觉反馈",
+            "接入浏览器 Web Speech 语音合成播报",
+            "增加防抖滤波前后骨骼同屏对比开关",
+            "丰富风险事件时间轴交互与答辩演示导览",
         ],
         "custom_plans": [],
         "updates": [
             {
+                "id": "git_3b05691",
+                "time": "2026-12-10 20:03",
+                "ref": "git:3b05691",
+                "metric": "定宽槽位 0.00 px 零抖动",
+                "summary": "将感知时序定位与硬件遥测数字锁定为等宽右对齐槽位 (.num-slot)，彻底消除耗时位数变化带动后方标签跳动",
+                "source": "git",
+            },
+            {
+                "id": "git_ffb5b78",
+                "time": "2026-12-10 16:07",
+                "ref": "git:ffb5b78",
+                "metric": "双视口鼻眼刚体 + 躯干融合",
+                "summary": "头环与颈部摆角优先锁定鼻+双眼刚体三角，腰髋与双肩躯干改为连续权重融合并锁稳孪生肩宽基准",
+                "source": "git",
+            },
+            {
+                "id": "git_fb36a06",
+                "time": "2026-12-10 15:30",
+                "ref": "git:fb36a06",
+                "metric": "Kiosk 渲染减负 + CPU 绑核",
+                "summary": "实时 SSE 高频推帧期间自动挂起后台 20Hz 环境呼吸重绘循环，配合车载屏浏览器 CPU 0-1 亲和隔离",
+                "source": "git",
+            },
+            {
+                "id": "git_a738d25",
+                "time": "2026-12-10 14:58",
+                "ref": "git:a738d25",
+                "metric": "实景完整上半身躯干补全",
+                "summary": "近景遮挡腰髋时按双肩解剖几何自动补全实景 AR 躯干梯形与脊柱中轴，并拦截车载屏 F1 离线帮助弹窗",
+                "source": "git",
+            },
+            {
+                "id": "git_ad753d9",
+                "time": "2026-12-09 18:03",
+                "ref": "git:ad753d9",
+                "metric": "VSync 单槽合帧渲染",
+                "summary": "前端 SSE 引入 requestAnimationFrame 单槽最新帧合并与多后端一键切换胶囊，消除画面滞后积压",
+                "source": "git",
+            },
+            {
+                "id": "git_ab8b358",
+                "time": "2026-12-09 17:44",
+                "ref": "git:ab8b358",
+                "metric": "单/双手离盘双视口标红",
+                "summary": "支持主驾单手与双手同时抬起离盘识别，左右视口对应单臂或双臂同步变红并叠加手腕脉冲告警圈",
+                "source": "git",
+            },
+            {
+                "id": "ms_fe_puzzle",
+                "time": "2026-12-09 09:50",
+                "metric": "滑块拼图防扫门禁",
+                "summary": "上线公网西电吉祥物缺失块拖动拼图防扫安全验证与合并单元格金色分割线六维指标参考表",
+                "source": "web",
+            },
+            {
                 "id": "init_fe_v4",
                 "time": "2026-12-08 18:00",
                 "metric": "1280×800 零裁切",
-                "summary": "完成树莓派车载纯净终端模式与分板块极简协作界面",
+                "summary": "完成树莓派车载纯净终端模式与四板块切换极简协作界面",
                 "source": "web",
-            }
+            },
         ],
-        "updated_at": "2026-12-08 18:00",
+        "updated_at": "2026-12-10 20:03",
     },
 ]
 
@@ -156,9 +319,9 @@ def _classify_git_path(rel_path: str) -> Optional[str]:
     p = rel_path.strip().replace("\\", "/").lower()
     if not p:
         return None
-    if any(k in p for k in ("local_infer.py", "pi_bridge.py", "pi_push", "relay_local_pi", "greey0417/", "pipeline/", "models/")):
+    if any(k in p for k in ("local_infer.py", "accel_backends.py", "pi_bridge.py", "pi_push", "relay_local_pi", "greey0417/", "pipeline/", "models/")):
         return "pi_fps"
-    if any(k in p for k in ("metrics_eval.py", "data/eval/", "eval", "test")):
+    if any(k in p for k in ("metrics_eval.py", "data/eval/", "docs/validation/", "docs/development.md", "eval", "test")):
         return "testing"
     if any(k in p for k in ("llm_copilot.py", "copilot", "prompt")):
         return "llm"
@@ -188,13 +351,20 @@ class TeamProgressHub:
         except Exception:
             raw = {}
         if raw.get("schema_version") != SCHEMA_VERSION:
-            # 升级至极简 v4 结构：保留组员已填写的 custom_plans，重置冗长旧版基线文案
+            # 升级看板里程碑结构：完整保留组员已填写的 custom_plans 及手动登记的 web_* 更新记录
             old_map = {g.get("id"): g for g in (raw.get("groups") or []) if isinstance(g, dict)}
             upgraded = self._clone_defaults()
             for g in upgraded:
                 old = old_map.get(g["id"])
                 if old and isinstance(old.get("custom_plans"), list):
                     g["custom_plans"] = old["custom_plans"]
+                if old and isinstance(old.get("updates"), list):
+                    existing_ids = {u.get("id") for u in g["updates"]}
+                    for u in old["updates"]:
+                        uid = str(u.get("id") or "") if isinstance(u, dict) else ""
+                        if (uid.startswith("upd_") or uid.startswith("web_")) and uid not in existing_ids:
+                            g["updates"].append(u)
+                    g["updates"].sort(key=lambda u: str(u.get("time", "")), reverse=True)
             self._write_raw({"schema_version": SCHEMA_VERSION, "groups": upgraded})
 
     def _write_raw(self, payload: Dict[str, Any]) -> None:
