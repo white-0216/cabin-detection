@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261211b" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261216a" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -174,6 +174,10 @@
           <div class="hw-gauge">
             <span class="kpi-label">单帧耗时 / 等效帧率</span>
             <strong id="hw-infer-fps" class="hw-val">-- ms · -- FPS</strong>
+          </div>
+          <div class="hw-gauge">
+            <span class="kpi-label">板载功率 / 能效</span>
+            <strong id="hw-power-w" class="hw-val">-- W</strong>
           </div>
           <div class="hw-gauge">
             <span class="kpi-label">核心温度 / 主频</span>
@@ -484,13 +488,13 @@
                   <td rowspan="2"><strong>第五类：边缘端实时性能与硬件能效</strong><span class="time-readout">回应《课程安排》第 5 页“帧率、延迟、功耗”硬指标</span></td>
                   <td class="spec-metric-col">端到端吞吐帧率 (<code>FPS</code>) 与单帧平均 / <code>P95</code> 尾部延迟 (ms)</td>
                   <td>区分“纯模型推理耗时”与“含采集解码+后处理状态机的端到端帧率”</td>
-                  <td><span class="spec-tag" data-ready="false">单帧已显示 · 可扩展 P95 统计</span></td>
+                  <td><span class="spec-tag" data-ready="true">已支持实时平均帧率与单帧耗时遥测</span></td>
                   <td>01 树莓派帧率与功耗</td>
                 </tr>
                 <tr>
                   <td class="spec-metric-col">嵌入式资源与功耗指标</td>
                   <td>树莓派 5 满载整机功率 (W)、能效比 (<code>FPS/W</code>)、内存峰值 (MB) 及连续运行 15 分钟核心温升</td>
-                  <td><span class="spec-tag" data-ready="false">温度/内存已接入 · 可测整机功率</span></td>
+                  <td><span class="spec-tag" data-ready="true">板载 PMIC 实时功率 (W) 与 FPS/W 已接入</span></td>
                   <td>01 树莓派帧率与功耗</td>
                 </tr>
                 <tr class="cat-group-start">
@@ -534,8 +538,8 @@
   </div>
 
   <script src="/tanwei-prism.js"></script>
-  <script src="/js/stage.js?v=20261211b"></script>
-  <script src="/js/twin.js?v=20261211b"></script>
-  <script src="/js/app.js?v=20261211b"></script>
+  <script src="/js/stage.js?v=20261216a"></script>
+  <script src="/js/twin.js?v=20261216a"></script>
+  <script src="/js/app.js?v=20261216a"></script>
 </body>
 </html>

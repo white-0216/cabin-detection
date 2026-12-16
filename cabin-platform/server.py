@@ -562,8 +562,8 @@ class AppContext:
         else:
             status["sse_stream"] = bool(
                 status.get("capture_enabled")
+                and status.get("mjpeg_stream")
                 and self.pi_bridge.has_local_v4l2_camera()
-                and os.path.exists("/dev/video0")
             )
         status["active_backend"] = self.engine.accel.active_id
         status["backend_label"] = self.engine.accel.active_spec()["label"]

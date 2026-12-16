@@ -17,7 +17,7 @@ function makeValidPayload(seq, inferMs) {
     fps_equiv: Number((1000 / inferMs).toFixed(1)),
     pose_size: [1280, 720],
     image_data_url: VALID_PNG,
-    hardware: { cpu_temp_c: 52.3, rss_mb: 214.5, cpu_freq_ghz: 2.4 },
+    hardware: { cpu_temp_c: 52.3, rss_mb: 214.5, cpu_freq_ghz: 2.4, power_w: 4.77, core_power_w: 2.80 },
     frame: {
       time: 0,
       driver_present: true,
@@ -107,7 +107,7 @@ def mock_infer(raw_jpg, source_desc, flip_seats=False):
         "fps_equiv": 11.4,
         "pose_size": [1280, 720],
         "image_data_url": "${VALID_PNG}",
-        "hardware": {"cpu_temp_c": 51.0, "rss_mb": 205.0, "cpu_freq_ghz": 2.4},
+        "hardware": {"cpu_temp_c": 51.0, "rss_mb": 205.0, "cpu_freq_ghz": 2.4, "power_w": 4.65, "core_power_w": 2.79},
         "frame": {"time": 0, "driver_present": True, "codriver_present": False, "driver_belt_status": "normal", "codriver_belt_status": "unknown", "driver_hand_raised": False}
     }
 server.capture_pi_camera_jpeg = mock_capture_cam
@@ -379,11 +379,31 @@ srv.serve_forever()
       };
     });
     await live.route("**/api/device/status", route => route.fulfill({
-      json: { capture_enabled: true, sse_stream: true, mjpeg_stream: false, terminal_mode: "car_screen" }
+      json: {
+        online: true,
+        mode: "local_v4l2",
+        mode_label: "树莓派 5 本机摄像头就绪",
+        camera: "本机 USB 摄像头 /dev/video1",
+        capture_enabled: true,
+        sse_stream: true,
+        mjpeg_stream: false,
+        terminal_mode: "car_screen",
+        hardware: { cpu_temp_c: 48.5, rss_mb: 210.0, cpu_freq_ghz: 2.4, power_w: 2.56 },
+        active_backend: "cpu_fp16_s",
+        backend_label: "CPU 高精",
+        backends: [
+          { id: "cpu_fp16_tiny", label: "CPU 极速", available: true },
+          { id: "cpu_fp16_s", label: "CPU 高精", available: true },
+          { id: "gpu_v3d_hetero", label: "GPU·异构", available: true },
+          { id: "cpu_ort_fp32", label: "ORT 基线", available: true }
+        ]
+      }
     }));
     await live.route("**/api/device/capture", route => route.fulfill({ json: makeValidPayload(1, 88) }));
     await live.goto(basePiUrl + "/?mode=car#camera");
     await live.waitForFunction(() => typeof window.testEvents?.onmessage === "function");
+    const devBadgeTxt = await live.locator("#device-text").textContent();
+    assert.ok(devBadgeTxt.includes("2.56W") && devBadgeTxt.includes("48.5°C"), `Expected live power & temp in device badge, got: ${devBadgeTxt}`);
     await live.evaluate(payload => {
       window.testEvents.onmessage({ data: JSON.stringify(payload) });
       window.testEvents.onmessage({ data: JSON.stringify({ ok: false, error: "camera offline" }) });
@@ -394,26 +414,41 @@ srv.serve_forever()
     await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
     assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
 
-    // 校验「感知时序定位」单帧耗时与帧率位数剧烈变化（8ms/9.4fps -> 32.4ms/26.5fps -> 108.6ms/14.2fps）时，后面的「CPU 高精」位置 0.0px 不抖动
+    // 校验「感知时序定位」与「板载功率 / 能效」跨位数剧烈变化（8ms/9.4fps/2.56W -> 32.4ms/29.8fps/4.77W -> 108.6ms/14.2fps/10.25W）时，CPU 高精与后续仪表 0.0px 不抖动且 1280×800 单行零溢出
     const tagRects = [];
-    for (const [s, ms, avg] of [[17, 8, 9.4], [18, 32, 26.5], [19, 32.4, 29.8], [20, 108.6, 14.2]]) {
+    const tempRects = [];
+    for (const [s, ms, avg, pw] of [[17, 8, 9.4, 2.56], [18, 32, 26.5, 4.33], [19, 32.4, 29.8, 4.77], [20, 108.6, 14.2, 10.25]]) {
       const p = Object.assign(makeValidPayload(s, ms), { avg_fps: avg, backend_label: "CPU 高精" });
+      p.hardware = Object.assign({}, p.hardware, { power_w: pw });
       await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), p);
       await live.waitForFunction(seq => document.querySelector("#hw-seq-count").textContent.includes(String(seq).padStart(4, "0")), s);
-      const rect = await live.evaluate(() => {
+      const layout = await live.evaluate(() => {
         const node = document.querySelector("#kpi-frame-sub .kpi-backend-tag");
-        if (!node) return null;
+        const tempNode = document.querySelector("#hw-cpu-temp");
+        const strip = document.querySelector("#live-hw-strip");
+        const pwrTxt = document.querySelector("#hw-power-w")?.textContent || "";
+        if (!node || !tempNode || !strip) return null;
         const r = node.getBoundingClientRect();
-        return { left: Math.round(r.left * 100) / 100, top: Math.round(r.top * 100) / 100 };
+        const tr = tempNode.getBoundingClientRect();
+        return {
+          tag: { left: Math.round(r.left * 100) / 100, top: Math.round(r.top * 100) / 100 },
+          temp: { left: Math.round(tr.left * 100) / 100, top: Math.round(tr.top * 100) / 100 },
+          overflowX: strip.scrollWidth - strip.clientWidth,
+          pwrTxt
+        };
       });
-      assert.ok(rect !== null, "kpi-backend-tag rendered");
-      tagRects.push(rect);
+      assert.ok(layout !== null, "kpi-backend-tag and hw-power-w rendered");
+      assert.ok(layout.pwrTxt.includes(`${pw.toFixed(2)} W`) && layout.pwrTxt.includes("FPS/W"), `Expected W & FPS/W in #hw-power-w, got: ${layout.pwrTxt}`);
+      assert.ok(layout.overflowX <= 1, `1280x800 #live-hw-strip overflowed horizontally by ${layout.overflowX}px`);
+      tagRects.push(layout.tag);
+      tempRects.push(layout.temp);
     }
     for (let i = 1; i < tagRects.length; i++) {
       assert.ok(Math.abs(tagRects[i].left - tagRects[0].left) <= 0.05, `CPU 高精 shifted horizontally: ${JSON.stringify(tagRects)}`);
       assert.ok(Math.abs(tagRects[i].top - tagRects[0].top) <= 0.05, `CPU 高精 wrapped vertically: ${JSON.stringify(tagRects)}`);
+      assert.ok(Math.abs(tempRects[i].left - tempRects[0].left) <= 0.05, `hw-cpu-temp shifted horizontally when power_w digits changed: ${JSON.stringify(tempRects)}`);
     }
-    console.log(`[PASS] Perception Timing locked CPU 高精 at fixed coordinates (${tagRects[0].left}, ${tagRects[0].top}) across 1..3-digit ms/FPS changes`);
+    console.log(`[PASS] Perception Timing & PMIC Power Gauge locked coordinates (${tagRects[0].left}, temp=${tempRects[0].left}) with 0px overflow on 1280x800`);
 
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");

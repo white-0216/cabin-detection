@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 GITHUB_REPO_URL = "https://github.com/white-0216/cabin-detection"
 GITHUB_README_BASE = f"{GITHUB_REPO_URL}/blob/main/cabin-platform/README.md"
 GITHUB_PROGRESS_FORM_URL = f"{GITHUB_REPO_URL}/issues/new?template=01-progress-update.yml"
@@ -35,20 +35,28 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "engine/accel_backends.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/accel_backends.py"},
             {"label": "engine/pi_bridge.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/pi_bridge.py"},
         ],
-        "metric_value": "单人 ~30 FPS / 双席 ~16 FPS · 235 MB",
+        "metric_value": "单人 ~30 FPS · 4.77 W (5.75 FPS/W)",
         "done_items": [
-            "原生 V4L2 mmap 双缓冲零拷贝直采与 libturbojpeg NEON 硬解",
-            "Cortex-A76 FP16 多后端热切换（高精单人 ~30 FPS / 双席 ~16 FPS）",
-            "CPU 0-1 渲染采集域与 CPU 2-3 推理域物理隔离，同进程双席零冷启卡顿",
+            "原生 V4L2 mmap 双缓冲零拷贝直采、/dev/v4l/by-id 防漂移寻址与 libturbojpeg 硬解",
+            "板载 DA9091 PMIC 12 路轨实时功率 (W) 与能效比 (FPS/W) 非阻塞遥测（待机 2.56W / 实推 4.33~4.77W）",
+            "Cortex-A76 FP16 多后端热切换（高精单人 ~30 FPS / 双席 ~16 FPS）与四核物理分区隔离",
             "3:4 网格死区锁死 ROI、施密特双阈值滞回与同向运动学滤波（静止 0px 零跳格）",
         ],
         "ref_directions": [
-            "实测 15 分钟满载整机功耗 (W) 与温升曲线",
-            "计算各加速后端每瓦特能效比 (FPS/W)",
+            "实测 15 分钟连续满载温升与热稳态曲线",
             "极端暗光或高帧率曝光参数自适应探索",
+            "双席并发姿态推理算子级延迟进一步剖析",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "upd_pmic_20261216",
+                "time": "2026-12-16 18:20",
+                "ref": "pmic-v4l2",
+                "metric": "4.77 W · 5.75 FPS/W",
+                "summary": "接入树莓派 5 板载 DA9091 PMIC 12 路轨实时功率与能效比遥测（Cores 0-1 异步采样零阻塞），并完成 USB 摄像头 /dev/v4l/by-id 永久防漂移寻址",
+                "source": "git",
+            },
             {
                 "id": "git_83016f3",
                 "time": "2026-12-10 19:34",
@@ -113,7 +121,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "web",
             },
         ],
-        "updated_at": "2026-12-10 19:34",
+        "updated_at": "2026-12-16 18:20",
     },
     {
         "id": "testing",
@@ -128,11 +136,11 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
             {"label": "docs/validation/", "url": f"{GITHUB_REPO_URL}/tree/main/docs/validation"},
         ],
-        "metric_value": "34 项单测 + 10 项浏览器回归 · 检出 100%",
+        "metric_value": "36 项单测 + 11 项浏览器回归 · 检出 100%",
         "done_items": [
             "内置 5 段车内正视基准视频、真值与 10 项核心指标自动核算导出",
-            "沉淀树莓派 5 CPU FP16 与 V3D Vulkan GPU 精度/延迟实测对比报告",
-            "建立防冗余开发测试规范，覆盖 34 项离线单测与 10 项无头 Edge 端到端回归",
+            "归档树莓派 5 CPU FP16 / V3D Vulkan 精度、帧率与板载 DA9091 PMIC 12 轨真实相机功耗评测报告",
+            "建立防冗余开发测试规范，覆盖 36 项离线单测与 11 项无头 Edge 端到端回归",
             "上线六类评价指标初步构想表，支持免硬件 MP4 上传与区间真值打标",
         ],
         "ref_directions": [
@@ -142,6 +150,14 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "upd_test_pmic_20261216",
+                "time": "2026-12-16 18:20",
+                "ref": "pmic-bench",
+                "metric": "PMIC 12 轨功耗归档",
+                "summary": "补充真实摄像头 MJPEG+SSE 在线推流与单/双席基准流 PMIC 12 轨功耗实验记录，新增 V4L2 节点漂移与功率解析单测",
+                "source": "git",
+            },
             {
                 "id": "git_3b05691",
                 "time": "2026-12-10 20:03",
@@ -247,12 +263,12 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "web/js/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/js"},
             {"label": "web/styles/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/styles"},
         ],
-        "metric_value": "双视口 AR+孪生同步 · 车载屏定宽零抖动",
+        "metric_value": "双视口 AR+孪生同步 · 实时功率/能效仪表",
         "done_items": [
             "左视口光学实景 AR 全躯干骨骼叠加 + 右视口双席数字孪生舱低延迟同步渲染",
-            "主驾单手/双手离盘独立判定与双视口双臂变红 + 手腕脉冲靶圈高亮",
+            "车载屏与网页端实时板载功率 (W) + 能效比 (FPS/W) 定宽槽位仪表及右上角状态徽标同步显示",
             "感知时序定位与边缘硬件遥测条等宽定槽位锁定（跨位数跳变 0.00px 零位移）",
-            "树莓派车载触控屏全屏直显防误触加固、VSync 单槽合帧与公网滑块拼图防扫门禁",
+            "树莓派车载触控屏 1280×800 全屏一屏直显、VSync 单槽合帧与公网滑块拼图防扫门禁",
         ],
         "ref_directions": [
             "接入浏览器 Web Speech 语音合成播报",
@@ -261,6 +277,14 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "upd_fe_pmic_20261216",
+                "time": "2026-12-16 18:20",
+                "ref": "ui-power",
+                "metric": "W · FPS/W 实时仪表",
+                "summary": "在树莓派 1280×800 车载屏与网页端新增板载功率 (W) 与能效比 (FPS/W) 定宽仪表及顶栏实时功率/温度状态显示",
+                "source": "git",
+            },
             {
                 "id": "git_3b05691",
                 "time": "2026-12-10 20:03",

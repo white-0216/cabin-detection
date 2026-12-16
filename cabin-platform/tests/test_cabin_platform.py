@@ -102,6 +102,94 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             self.assertTrue(bridge.has_local_v4l2_camera())
             self.assertTrue(bridge.is_capture_enabled())
 
+    def test_usb_camera_node_drift_to_video1_resolved_and_isp_nodes_ignored(self) -> None:
+        """USB 摄像头漂移至 /dev/video1 时自动识别，且仅存 pispbe/rpivid 内部节点时不误开抓拍。"""
+        import tempfile
+
+        bridge = pi_bridge_mod.PiDeviceBridge(enable_lan_probe=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            sys_v4l = Path(tmp) / "video4linux"
+            (sys_v4l / "video19").mkdir(parents=True)
+            (sys_v4l / "video19" / "name").write_text("rpivid\n", encoding="utf-8")
+            (sys_v4l / "video19" / "index").write_text("0\n", encoding="utf-8")
+            (sys_v4l / "video20").mkdir(parents=True)
+            (sys_v4l / "video20" / "name").write_text("pispbe-input\n", encoding="utf-8")
+            (sys_v4l / "video20" / "index").write_text("0\n", encoding="utf-8")
+
+            real_path = pi_bridge_mod.Path
+
+            def fake_path(arg: str):
+                if arg == "/sys/class/video4linux":
+                    return sys_v4l
+                if arg in ("/dev/v4l/by-id", "/dev/v4l/by-path"):
+                    return Path(tmp) / "missing_links"
+                return real_path(arg)
+
+            with patch.object(pi_bridge_mod, "Path", side_effect=fake_path), \
+                 patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
+                 patch.object(pi_bridge_mod.os.path, "exists", side_effect=lambda p: p in ("/dev/video19", "/dev/video20")):
+                self.assertIsNone(pi_bridge_mod.resolve_local_v4l2_device())
+                self.assertFalse(bridge.has_local_v4l2_camera())
+
+            (sys_v4l / "video1").mkdir(parents=True)
+            (sys_v4l / "video1" / "name").write_text("WebCamera: WebCamera\n", encoding="utf-8")
+            (sys_v4l / "video1" / "index").write_text("0\n", encoding="utf-8")
+            (sys_v4l / "video2").mkdir(parents=True)
+            (sys_v4l / "video2" / "name").write_text("WebCamera: WebCamera\n", encoding="utf-8")
+            (sys_v4l / "video2" / "index").write_text("1\n", encoding="utf-8")
+
+            with patch.object(pi_bridge_mod, "Path", side_effect=fake_path), \
+                 patch.object(pi_bridge_mod.PiDeviceBridge, "is_raspberry_pi_host", return_value=True), \
+                 patch.object(pi_bridge_mod.os.path, "exists", side_effect=lambda p: p in ("/dev/video1", "/dev/video2", "/dev/video19")):
+                self.assertEqual(pi_bridge_mod.resolve_local_v4l2_device(), "/dev/video1")
+                self.assertTrue(bridge.has_local_v4l2_camera())
+                st = bridge.get_status()
+                self.assertTrue(st["capture_enabled"])
+                self.assertIn("/dev/video1", st["camera"])
+
+    def test_pmic_adc_power_parser_and_nonblocking_telemetry(self) -> None:
+        """校验树莓派 5 DA9091 PMIC 12 路轨功率解析精度与 read_local_hardware_metrics 返回字段完整性。"""
+        sample_pmic = """
+3V7_WL_SW_A current(0)=0.05660760A
+3V3_SYS_A current(1)=0.12594360A
+1V8_SYS_A current(2)=0.15328310A
+DDR_VDD2_A current(3)=0.09079434A
+DDR_VDDQ_A current(4)=0.00000000A
+1V1_SYS_A current(5)=0.14546950A
+0V8_SW_A current(6)=0.32607990A
+VDD_CORE_A current(7)=3.21850000A
+3V3_DAC_A current(17)=0.00018315A
+3V3_ADC_A current(18)=0.00073260A
+0V8_AON_A current(16)=0.00494506A
+HDMI_A current(22)=0.02179487A
+3V7_WL_SW_V volt(8)=3.70082500V
+3V3_SYS_V volt(9)=3.30715400V
+1V8_SYS_V volt(10)=1.80876200V
+DDR_VDD2_V volt(11)=1.10668400V
+DDR_VDDQ_V volt(12)=0.60483560V
+1V1_SYS_V volt(13)=1.10516600V
+0V8_SW_V volt(14)=0.80318520V
+VDD_CORE_V volt(15)=0.87120000V
+3V3_DAC_V volt(20)=3.31088500V
+3V3_ADC_V volt(21)=3.31270200V
+0V8_AON_V volt(19)=0.79955060V
+HDMI_V volt(23)=5.12560000V
+EXT5V_V volt(24)=5.13284000V
+BATT_V volt(25)=0.00120000V
+"""
+        total_w, core_w = pi_bridge_mod.parse_pmic_adc_watts(sample_pmic)
+        self.assertIsNotNone(total_w)
+        self.assertIsNotNone(core_w)
+        assert total_w is not None and core_w is not None
+        self.assertAlmostEqual(core_w, 2.80, places=2)
+        self.assertAlmostEqual(total_w, 4.35, places=2)
+        self.assertEqual(pi_bridge_mod.parse_pmic_adc_watts(""), (None, None))
+        self.assertEqual(pi_bridge_mod.parse_pmic_adc_watts("EXT5V_V volt(24)=5.12V"), (None, None))
+
+        hw = pi_bridge_mod.read_local_hardware_metrics(ttl_sec=0.0)
+        for key in ("cpu_temp_c", "rss_mb", "cpu_freq_ghz", "power_w", "core_power_w"):
+            self.assertIn(key, hw)
+
         dummy_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         dummy_srv.bind(("127.0.0.1", 0))
         dummy_srv.listen(2)
@@ -539,7 +627,7 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(st_board, 200)
         self.assertTrue(board_data.get("ok"))
         self.assertTrue((self.ctx.data_dir / "team_progress.json").is_file())
-        self.assertEqual(board_data["schema_version"], 6)
+        self.assertEqual(board_data["schema_version"], 7)
         self.assertEqual(
             {g["id"]: g["discuss_num"] for g in board_data["groups"]},
             {"pi_fps": 26, "testing": 27, "llm": 28, "frontend": 29},
@@ -571,9 +659,10 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
                 encoding="utf-8",
             )
             upgraded_board = TeamProgressHub(lp, lp).get_board()
-            self.assertEqual(upgraded_board["schema_version"], 6)
+            self.assertEqual(upgraded_board["schema_version"], 7)
             pi_grp = next(g for g in upgraded_board["groups"] if g["id"] == "pi_fps")
             self.assertIn("30 FPS", pi_grp["metric_value"])
+            self.assertIn("FPS/W", pi_grp["metric_value"])
             self.assertTrue(pi_grp["discuss_url"].endswith("/issues/26"))
             self.assertEqual([p["id"] for p in pi_grp["custom_plans"]], ["plan_keep1"])
             upd_ids = {u["id"] for u in pi_grp["updates"]}

@@ -246,6 +246,14 @@ html, body {
   width: 4.0ch;
 }
 
+.num-watt {
+  width: 4.2ch;
+}
+
+.num-fpsw {
+  width: 3.8ch;
+}
+
 .kpi-backend-tag {
   display: inline-block;
   color: var(--tanwei-color-aurum-bright);
@@ -1461,7 +1469,7 @@ body[data-terminal="car_screen"] #space-collab {
 
 .hw-metrics-cluster {
   display: flex;
-  gap: 15px;
+  gap: 12px;
   align-items: center;
   min-width: 0;
 }
@@ -1547,6 +1555,36 @@ body[data-terminal="car_screen"] .ctrl-btn {
 body[data-terminal="car_screen"] .layer-toggle {
   font-size: 12.5px;
   padding: 4px 2px;
+}
+
+/* 1280px 紧凑桌面与车载屏横向自适应：保障六项硬件仪表 + 四档后端胶囊 + 三枚控制键单行零溢出 */
+@media (max-width: 1380px) and (min-width: 1081px) {
+  .live-hw-strip {
+    gap: 8px;
+    padding: 7px 10px;
+  }
+  .hw-metrics-cluster {
+    gap: 9px;
+  }
+  .hw-metrics-cluster .kpi-label {
+    font-size: 10.5px;
+    letter-spacing: 0.01em;
+  }
+  .hw-val {
+    font-size: 12px;
+  }
+  .hw-val-highlight {
+    font-size: 13px;
+  }
+  .backend-pill-btn {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .live-hw-strip .ctrl-btn,
+  body[data-terminal="car_screen"] .live-hw-strip .ctrl-btn {
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
 }
 
 /* 树莓派 1280×800 车载触控屏一屏紧凑自适应（零纵向截断、完整露出底部主动关怀栏） */
