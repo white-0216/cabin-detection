@@ -628,7 +628,7 @@
       const state = await response.json();
       stage = state.stage;
       if (stage === "ready") {
-        location.replace("/");
+        location.replace(new URLSearchParams(location.search).get("mode") === "eval" ? "/?mode=eval" : "/");
         return;
       }
       const login = stage === "login";
@@ -670,7 +670,7 @@
         if (!response.ok) {
           throw Error("访问口令不正确。");
         }
-        location.replace("/");
+        location.replace(new URLSearchParams(location.search).get("mode") === "eval" ? "/?mode=eval" : "/");
       } catch (error) {
         showStatus(error.message);
       } finally {

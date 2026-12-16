@@ -15,6 +15,7 @@ import csv
 import http.client
 import io
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -550,6 +551,17 @@ class AccessGateAndUploadTests(CabinHttpTestBase):
         self.assertIn(b"400", raw_resp.splitlines()[0])
         self.assertEqual(submitted_calls, [])
         self.assertEqual(list(self.ctx.uploads_dir.glob("*.mp4")), [])
+
+    def test_public_evaluation_routes_reach_the_session_gate(self) -> None:
+        conf = (CABIN_PLATFORM_DIR / "deploy/nginx-site.conf").read_text(encoding="utf-8")
+        routes = re.findall(r"^\s*location ~ (\S+) \{", conf, re.MULTILINE)
+        self.ctx.gate = server.CabinAccessGate("test-only", tls_only=False)
+        for path in ("/api/eval/clip/front-alert", "/api/eval/summary", "/api/eval/export.csv"):
+            with self.subTest(path=path):
+                self.assertTrue(any(re.fullmatch(route, path) for route in routes))
+                self.assertEqual(self._get_json(path)[0], 401)
+        for path in ("/api/eval/summary/extra", "/api/eval/other", "/api/eval/exportXcsv"):
+            self.assertFalse(any(re.fullmatch(route, path) for route in routes))
 
     def test_public_sliding_puzzle_gate_and_static_whitelist(self) -> None:
         """九宫格滑块门禁不泄露目标坐标与原始底图，未对齐自动刷新缺口，对齐后旋转会话进入登录。"""
