@@ -24,9 +24,8 @@ def _rule_based_copilot(frame: Dict[str, Any], recent_events: List[Dict[str, Any
     cod_present = bool(frame.get(f"{cod_role}_present"))
     drv_belt = frame.get(f"{drv_role}_belt_status", "unknown")
     cod_belt = frame.get(f"{cod_role}_belt_status", "unknown")
-    hand_alert = bool(frame.get("driver_hand_raised"))
-    cod_hand = bool(frame.get("codriver_hand_raised"))
-    babyseat = bool(frame.get("codriver_babyseat_present"))
+    hand_alert = bool(frame.get(f"{drv_role}_hand_raised"))
+    babyseat = bool(frame.get(f"{cod_role}_babyseat_present"))
 
     risk_level = "normal"
     risk_label = "座舱态势平稳"

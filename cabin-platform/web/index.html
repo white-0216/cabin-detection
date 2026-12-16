@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261216a" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261216eval3" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -215,7 +215,7 @@
     </main>
 
     <!-- =================================================================
-         一级视图 ②：研发协作与评测台（按板块切换查看 + 上传推理 + 十项指标核算 + 六维指标体系）
+         一级视图 ②：研发协作与评测台（按板块切换查看 + 上传推理 + 十二项指标核算 + 六维指标体系）
          ================================================================= -->
     <section id="space-collab" class="collab-space" hidden>
       <!-- 顶部四板块切换器：每个人点选自己负责的板块，只看重点不堆砌 -->
@@ -231,7 +231,7 @@
         <div class="tw-tabs" data-variant="underline">
           <div class="tw-tab-list" role="tablist">
             <button type="button" class="tw-tab" data-tool-tab="upload" aria-selected="true">免硬件视频上传推理</button>
-            <button type="button" class="tw-tab" data-tool-tab="eval" aria-selected="false">真值打标与十项指标核算</button>
+            <button type="button" class="tw-tab" data-tool-tab="eval" aria-selected="false">真值打标与十二项指标核算</button>
             <button type="button" class="tw-tab" data-tool-tab="spec" aria-selected="false">六类评价指标参考（初步构想）</button>
             <button type="button" class="tw-tab" data-tool-tab="pi" aria-selected="false" hidden>树莓派 5 真机推流联调</button>
           </div>
@@ -284,52 +284,77 @@
 
           <div class="eval-layout">
             <div style="display:flex; flex-direction:column; gap:12px;">
-              <div class="eval-grid eval-grid-10">
+              <div class="eval-scope">
+                <button type="button" class="ctrl-btn" id="ev-current" aria-pressed="true">当前片段</button>
+                <button type="button" class="ctrl-btn" id="ev-summary" aria-pressed="false">已标注片段汇总</button>
+                <span class="time-readout" id="ev-scope-note" aria-live="polite"></span>
+              </div>
+              <div class="eval-grid">
                 <div class="eval-stat">
-                  <span class="kpi-label">前排乘员检出率</span>
-                  <span id="ev-occ-rate" class="eval-stat-num">--</span>
-                </div>
-                <div class="eval-stat">
-                  <span class="kpi-label">前排空座误报率</span>
-                  <span id="ev-empty-fpr" class="eval-stat-num">--</span>
-                </div>
-                <div class="eval-stat">
-                  <span class="kpi-label">安全带三态准确率</span>
-                  <span id="ev-belt-acc" class="eval-stat-num">--</span>
+                  <span class="kpi-label">前排座位占用识别</span>
+                  <span id="ev-occ-rate" class="eval-stat-num">—</span>
+                  <span id="ev-empty-fpr" class="eval-stat-num">—</span>
+                  <button type="button" class="eval-link" data-detail="seat" aria-controls="ev-detail" aria-expanded="false">查看主副驾详情</button>
                 </div>
                 <div class="eval-stat">
                   <span class="kpi-label">乘员属性准确率</span>
-                  <span id="ev-attr-acc" class="eval-stat-num">--</span>
+                  <span id="ev-attr-acc" class="eval-stat-num">—</span>
+                  <button type="button" class="eval-link" data-detail="attr" aria-controls="ev-detail" aria-expanded="false">查看属性详情</button>
+                </div>
+                <div class="eval-stat">
+                  <span class="kpi-label">安全带三态准确率</span>
+                  <span id="ev-belt-acc" class="eval-stat-num">—</span>
+                </div>
+                <div class="eval-stat">
+                  <span class="kpi-label">安全带三态 Macro-F1</span>
+                  <span id="ev-macro" class="eval-stat-num">—</span>
+                  <button type="button" class="eval-link" data-detail="belt" aria-controls="ev-detail" aria-expanded="false">查看三态详情</button>
+                </div>
+                <div class="eval-stat">
+                  <span class="kpi-label">仅腰带误判为规范系好率</span>
+                  <span id="ev-waist" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
                   <span class="kpi-label">安全带投票抑抖率</span>
-                  <span id="ev-flip-red" class="eval-stat-num">--</span>
+                  <span id="ev-flip-red" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
-                  <span class="kpi-label">骨架防抖跳变抑制</span>
-                  <span id="ev-pose-red" class="eval-stat-num">--</span>
+                  <span class="kpi-label">危险手势事件召回率</span>
+                  <span id="ev-hand-rec" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
-                  <span class="kpi-label">危险手势事件召回</span>
-                  <span id="ev-hand-rec" class="eval-stat-num">--</span>
+                  <span class="kpi-label">危险手势事件精确率</span>
+                  <span id="ev-hand-prec" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
-                  <span class="kpi-label">时间交并比 (tIoU)</span>
-                  <span id="ev-tiou" class="eval-stat-num">--</span>
+                  <span class="kpi-label">时间交并比（tIoU）</span>
+                  <span id="ev-tiou" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
-                  <span class="kpi-label">常态误报率 (FAR)</span>
-                  <span id="ev-far" class="eval-stat-num">--</span>
+                  <span class="kpi-label">首次告警延迟（TTA）</span>
+                  <span id="ev-latency" class="eval-stat-num">—</span>
                 </div>
                 <div class="eval-stat">
-                  <span class="kpi-label">首次告警延迟 (TTA)</span>
-                  <span id="ev-latency" class="eval-stat-num">--</span>
+                  <span class="kpi-label">常态误触发频率（FAR）</span>
+                  <span id="ev-far" class="eval-stat-num">—</span>
+                </div>
+                <div class="eval-stat">
+                  <span class="kpi-label">骨架防抖跳变抑制率</span>
+                  <span id="ev-pose-red" class="eval-stat-num">—</span>
                 </div>
               </div>
-              <span id="gt-saved-hint" class="time-readout">真值状态同步中…</span>
+              <section id="ev-detail" hidden tabindex="-1" aria-labelledby="ev-detail-title">
+                <div class="eval-scope">
+                  <strong id="ev-detail-title"></strong>
+                  <button id="ev-close" type="button" class="eval-link">收起</button>
+                </div>
+                <div class="eval-scroll"><table id="ev-table"></table></div>
+                <p id="ev-explain"></p>
+              </section>
             </div>
 
-            <div style="display:flex; flex-direction:column; gap:12px;">
+            <fieldset id="gt-editor" disabled style="display:flex; flex-direction:column; gap:12px; min-width:0; border:0; padding:0; margin:0;">
+              <span id="gt-saved-hint" class="time-readout">真值状态同步中…</span>
               <div class="gt-form-grid">
                 <label class="tw-field">
                   <span class="tw-field-label">主驾实际入座</span>
@@ -380,14 +405,31 @@
                     <option value="female">女</option>
                   </select>
                 </label>
+                <label class="tw-field">
+                  <span class="tw-field-label">副驾年龄段真值</span>
+                  <select id="gt-cod-age" class="gt-select">
+                    <option value="ignore">不参与统计</option>
+                    <option value="0-6">儿童 (0-6)</option>
+                    <option value="8-16">青少年 (8-16)</option>
+                    <option value="18-100">成人 (18+)</option>
+                  </select>
+                </label>
+                <label class="tw-field">
+                  <span class="tw-field-label">副驾性别真值</span>
+                  <select id="gt-cod-gender" class="gt-select">
+                    <option value="ignore">不参与统计</option>
+                    <option value="male">男</option>
+                    <option value="female">女</option>
+                  </select>
+                </label>
               </div>
 
               <div style="display:flex; flex-direction:column; gap:8px;">
                 <span class="kpi-label">危险抬手真值起止秒数（可直接输入起止秒数或使用演示台播放时刻）</span>
                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                  <input id="iv-start-input" type="number" step="0.1" min="0" value="0.0" class="gt-select" style="width:92px;" aria-label="起点秒" />
+                  <input id="iv-start-input" type="number" step="0.001" min="0" value="0.0" class="gt-select" style="width:92px;" aria-label="起点秒" />
                   <span class="time-readout">~</span>
-                  <input id="iv-end-input" type="number" step="0.1" min="0" value="3.0" class="gt-select" style="width:92px;" aria-label="终点秒" />
+                  <input id="iv-end-input" type="number" step="0.001" min="0" value="3.0" class="gt-select" style="width:92px;" aria-label="终点秒" />
                   <button id="btn-use-playhead-a" type="button" class="ctrl-btn">取当前播放秒为起点</button>
                   <button id="btn-use-playhead-b" type="button" class="ctrl-btn">取当前播放秒为终点</button>
                   <button id="btn-add-iv" type="button" class="ctrl-btn" data-accent="aurum">添加区间</button>
@@ -395,10 +437,10 @@
                 <div id="gt-iv-list" class="iv-pill-list"></div>
               </div>
 
-              <button id="btn-save-gt" type="button" class="tw-button" style="justify-content:center;">
+              <button id="btn-save-gt" disabled type="button" class="tw-button" style="justify-content:center;">
                 保存当前片段真值并立即重算指标
               </button>
-            </div>
+            </fieldset>
           </div>
         </div>
 
@@ -406,7 +448,7 @@
         <div id="tool-panel-spec" class="tool-panel" hidden>
           <div class="pane-caption">
             <span class="pane-title">六类座舱感知评价指标初步构想参考表（仅作起步思路参考，各板块同学可根据调研结果自由增删或修改）</span>
-            <span class="time-readout">目前已内置 10 项基础自动核算 · 其余可按各板块调研自主扩展</span>
+            <span class="time-readout">目前已内置 12 项基础自动核算 · 其余可按各板块调研自主扩展</span>
           </div>
           <div class="spec-table-wrap">
             <table class="spec-table">
@@ -430,7 +472,7 @@
                 <tr>
                   <td class="spec-metric-col">安全带三态分类准确率（及宏平均 <code>F1</code>）</td>
                   <td>重点考核区分普通二分类做不到的「规范斜挎系好 / 未系安全带 / 仅系腰带违规误用」</td>
-                  <td><span class="spec-tag" data-ready="true">已支持三态准确率 · 可扩充 F1</span></td>
+                  <td><span class="spec-tag" data-ready="true">已支持准确率、Macro-F1、仅腰带误判率与混淆矩阵</span></td>
                   <td>02 测试与评价指标</td>
                 </tr>
                 <tr>
@@ -454,8 +496,8 @@
                 </tr>
                 <tr class="cat-group-start">
                   <td rowspan="2"><strong>第三类：危险行为事件检出与时间响应</strong><span class="time-readout">欧洲新车安全评鉴协会分心监测核心指标</span></td>
-                  <td class="spec-metric-col">危险事件级召回率 (%) 与时间区间交并比 (<code>tIoU</code>)</td>
-                  <td>主驾持续离盘/抬手扶头 (<code>&gt;0.25s</code>) 按整段危险事件算命中率，及预测告警起止与真实危险起止重合度</td>
+                  <td class="spec-metric-col">危险手势事件召回率、精确率与时间区间交并比 (<code>tIoU</code>)</td>
+                  <td>主驾抬手按告警起点与真值区间一对一匹配，另按帧计算区间重合度</td>
                   <td><span class="spec-tag" data-ready="true">已支持自动核算</span></td>
                   <td>02 测试与评价指标</td>
                 </tr>
@@ -538,8 +580,8 @@
   </div>
 
   <script src="/tanwei-prism.js"></script>
-  <script src="/js/stage.js?v=20261216a"></script>
-  <script src="/js/twin.js?v=20261216a"></script>
-  <script src="/js/app.js?v=20261216a"></script>
+  <script src="/js/stage.js?v=20261216eval3"></script>
+  <script src="/js/twin.js?v=20261216eval3"></script>
+  <script src="/js/app.js?v=20261216eval3"></script>
 </body>
 </html>

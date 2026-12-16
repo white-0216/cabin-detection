@@ -1,6 +1,8 @@
 const { chromium } = require("playwright");
 const { spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const CABIN_PLATFORM_DIR = path.resolve(__dirname, "..");
@@ -32,12 +34,14 @@ function makeValidPayload(seq, inferMs) {
 }
 
 function startHarnessServer(captureEnabled) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabin-ui-"));
   const pyScript = `
 import sys, threading, time
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 sys.path.insert(0, r'${CABIN_PLATFORM_DIR}')
 import server
-server.CTX = server.AppContext("", "", "", None, local_open=True, car_screen=False)
+server.CTX = server.AppContext("", "", "", None, local_open=True, car_screen=False, data_dir=Path(sys.argv[1]))
 server.CTX.pi_bridge.enable_lan_probe = False
 enabled = ${captureEnabled ? "True" : "False"}
 server.CTX.pi_bridge.has_local_v4l2_camera = lambda: enabled
@@ -121,7 +125,8 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), HarnessHandler)
 print(f"READY http://127.0.0.1:{srv.server_address[1]}", flush=True)
 srv.serve_forever()
 `;
-  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript], { cwd: CABIN_PLATFORM_DIR });
+  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], { cwd: CABIN_PLATFORM_DIR });
+  child.once("exit", () => fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3 }));
   const baseUrlPromise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Harness server startup timeout")), 12000);
     let out = "";
@@ -153,7 +158,8 @@ srv.serve_forever()
   try {
     const [basePiUrl, baseNoPiUrl] = await Promise.all([srvEnabled.baseUrlPromise, srvDisabled.baseUrlPromise]);
     const launchOpts = { headless: true };
-    if (process.env.BROWSER_CHANNEL) launchOpts.channel = process.env.BROWSER_CHANNEL;
+    if (process.env.BROWSER_EXECUTABLE_PATH) launchOpts.executablePath = process.env.BROWSER_EXECUTABLE_PATH;
+    else if (process.env.BROWSER_CHANNEL) launchOpts.channel = process.env.BROWSER_CHANNEL;
     else launchOpts.channel = "msedge";
     browser = await chromium.launch(launchOpts);
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -222,6 +228,107 @@ srv.serve_forever()
     assert.equal(captureReqsHashNoPi, 0, "/#camera without Pi must trigger 0 captures and 0 retries");
     console.log("[PASS P2-2] ?mode=car and /#camera stay disabled with 0 capture requests when no Pi is attached");
     await pageCarNoPi.close();
+
+    // 当前片段与汇总共用详情区，切换统计范围不改写真值。测试数据仅写入临时目录。
+    const evaluation = pageHashNoPi;
+    await evaluation.click('[data-tool-tab="eval"]');
+    await evaluation.waitForSelector("#btn-save-gt:enabled");
+    assert.equal(await evaluation.locator(".eval-grid .eval-stat").count(), 12);
+    assert.match(await evaluation.innerText("#ev-empty-fpr"), /无空座样本/);
+    assert.match(await evaluation.innerText("#ev-hand-rec"), /2\/2/);
+    assert.match(await evaluation.innerText("#ev-macro"), /1\/3/);
+    await evaluation.selectOption("#gt-cod-age", "18-100");
+    await evaluation.click("#ev-summary");
+    await evaluation.waitForFunction(() => document.querySelector("#ev-macro").textContent === "93.64%");
+    await evaluation.click('[data-detail="belt"]');
+    assert.equal(await evaluation.locator("#ev-table tr").nth(1).locator("td").nth(1).innerText(), "42");
+    assert.equal(await evaluation.inputValue("#gt-cod-age"), "18-100");
+    await evaluation.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await evaluation.isVisible("#ev-detail"));
+    await evaluation.click("#ev-close");
+    await evaluation.click("#btn-save-gt");
+    await evaluation.waitForSelector('#ev-current[aria-pressed="true"]');
+    await evaluation.click('[data-detail="attr"]');
+    assert.match(await evaluation.innerText("#ev-table"), /副驾/);
+    await evaluation.selectOption("#eval-clip-select", "empty");
+    await evaluation.waitForSelector("#btn-save-gt:enabled");
+    assert.equal(await evaluation.inputValue("#gt-cod-age"), "ignore");
+    await evaluation.click('[data-detail="seat"]');
+    assert.match(await evaluation.innerText("#ev-table"), /无在座样本/);
+    await evaluation.selectOption("#eval-clip-select", "driver-gesture");
+    await evaluation.waitForSelector("#btn-save-gt:enabled");
+    assert.equal(await evaluation.inputValue("#gt-cod-age"), "18-100");
+    console.log("[PASS] 12 evaluation cards, pooled matrix, seat details and isolated annotation save");
+    await evaluation.setViewportSize({width: 1280, height: 800});
+    const selectEvalClip = async id => {
+      await evaluation.selectOption("#eval-clip-select", id);
+      await evaluation.waitForSelector("#btn-save-gt:enabled");
+    };
+    const saveEval = async () => {
+      const response = evaluation.waitForResponse(r =>
+        r.request().method() === "POST" && r.url().includes("/api/eval/clip/"));
+      await evaluation.click("#btn-save-gt");
+      const result = await response;
+      assert.equal(result.status(), 200);
+      await evaluation.waitForSelector("#btn-save-gt:enabled");
+      return await result.json();
+    };
+    await selectEvalClip("front-alert");
+    await evaluation.click("#btn-jump-demo-clip");
+    await evaluation.click('#alert-jump-pills [data-level="danger"]');
+    await evaluation.click('[data-space="collab"]');
+    await evaluation.click('[data-tool-tab="eval"]');
+    await evaluation.click("#btn-use-playhead-a");
+    assert.equal(await evaluation.inputValue("#iv-start-input"), "3.467");
+    await evaluation.fill("#iv-end-input", "33.5");
+    await evaluation.click("#gt-iv-list button");
+    await evaluation.click("#btn-add-iv");
+    await evaluation.click("#btn-add-iv");
+    assert.equal(await evaluation.locator("#gt-iv-list button").count(), 1);
+    const exact = await saveEval();
+    assert.equal(exact.gt.hand_intervals[0].start, 3.467);
+    assert.equal(exact.hand_hits, 1);
+    assert.equal(exact.hand_false_triggers, 0);
+    console.log("[PASS] Millisecond playhead round-trip and duplicate interval rejection");
+
+    await selectEvalClip("driver-gesture");
+    await evaluation.click("#btn-jump-demo-clip");
+    await evaluation.locator("#tog-flip").check({force: true});
+    await evaluation.click('[data-space="collab"]');
+    await evaluation.click('[data-tool-tab="eval"]');
+    const mirrored = await saveEval();
+    assert.equal(mirrored.predicted_hand_intervals, 0);
+    assert.equal(await evaluation.locator('#timeline-heat [data-kind="hand_alert"]').count(), 0);
+    assert.equal(await evaluation.locator('#alert-jump-pills [data-level="danger"]').count(), 0);
+    console.log("[PASS] Mirrored alerts agree with saved seat selection");
+
+    // 真实服务端已写入，但响应仍在网络途中。重新选回同片段必须等待保存结果。
+    let unblock, signalWritten, waitTimer;
+    const gate = new Promise(resolve => { unblock = resolve; });
+    const written = new Promise(resolve => { signalWritten = resolve; });
+    await evaluation.route("**/api/eval/clip/driver-gesture", async route => {
+      const response = await route.fetch();
+      signalWritten();
+      await gate;
+      await route.fulfill({response});
+    }, {times: 1});
+    await evaluation.selectOption("#gt-cod-age", "8-16");
+    await evaluation.click("#btn-save-gt");
+    try {
+      await Promise.race([written, new Promise((_, reject) => {
+        waitTimer = setTimeout(() => reject(new Error("Timed out waiting for annotation write")), 8000);
+      })]);
+      await selectEvalClip("empty");
+      await evaluation.selectOption("#eval-clip-select", "driver-gesture");
+      assert.ok(await evaluation.isDisabled("#btn-save-gt"));
+    } finally {
+      clearTimeout(waitTimer);
+      unblock();
+    }
+    await evaluation.waitForSelector("#btn-save-gt:enabled");
+    assert.equal(await evaluation.inputValue("#gt-cod-age"), "8-16");
+    assert.equal((await saveEval()).gt.codriver_age, "8-16");
+    console.log("[PASS] Returning to a pending save cannot re-submit stale truth");
     await pageHashNoPi.close();
 
     // 导航发生在服务端已取得租约、首帧仍未返回的窗口。

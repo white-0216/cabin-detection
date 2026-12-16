@@ -11,7 +11,9 @@ cabin-platform 统一后端与接口契约回归套件。
 """
 from __future__ import annotations
 
+import csv
 import http.client
+import io
 import json
 import socket
 import subprocess
@@ -599,6 +601,133 @@ class AccessGateAndUploadTests(CabinHttpTestBase):
 
 class MetricsAndCopilotContractTests(CabinHttpTestBase):
     """02 评价指标核算、03 大模型主动关怀兜底与团队看板公共契约回归。"""
+
+    def test_eval_summary_and_csv_agree_on_five_recorded_clips(self) -> None:
+        status, ev = self._get_json("/api/eval/summary")
+        self.assertEqual(status, 200)
+        self.assertEqual((ev["clip_count"], ev["frame_count"]), (5, 1670))
+        self.assertEqual((ev["detected"], ev["occupied"], ev["false_occupied"], ev["empty"]),
+                         (1952, 1952, 0, 1388))
+        self.assertEqual(ev["belt_matrix"], [[1455, 42, 0, 0], [0, 98, 0, 0], [0, 0, 87, 0]])
+        self.assertEqual((ev["belt_accuracy_pct"], ev["belt_macro_f1_pct"]), (97.5, 93.64))
+        self.assertEqual(ev["belt_f1_pct"], [98.58, 82.35, 100.0])
+        self.assertEqual(ev["waist_as_fastened_pct"], 0)
+        self.assertEqual((ev["belt_raw_flips"], ev["belt_voted_flips"]), (62, 5))
+        self.assertEqual((ev["hand_hits"], ev["gt_hand_intervals"], ev["predicted_hand_intervals"]), (3, 3, 3))
+        self.assertEqual(ev["normal_seconds"], 25.3)
+        self.assertIsNone(ev["seat_counts"]["codriver"]["age_accuracy_pct"])
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/eval/export.csv", timeout=5) as resp:
+            rows = list(csv.DictReader(io.StringIO(resp.read().decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows[-1]["片段编号"], "summary")
+        self.assertEqual(rows[-1]["规范系好→未系"], "42")
+        self.assertEqual(rows[-1]["安全带三态Macro-F1(%)"], "93.64")
+        self.assertEqual(rows[-1]["仅腰带样本数"], "87")
+        self.assertTrue(all(row["安全带三态Macro-F1(%)"] == "-" for row in rows[:-1]))
+
+    def test_belt_missing_predictions_and_mirrored_seat_attributes(self) -> None:
+        evaluator = self.ctx.evaluator
+        frames = [{"time": i, "codriver_present": True, "codriver_belt_status": belt,
+                   "driver_present": True, "driver_gender": "female", "driver_age": "unknown"}
+                  for i, belt in enumerate(["fastened", "waist_only", "unknown"])]
+        clip = {"id": "sample", "duration": 3, "frames": frames}
+        gt = {"driver_present": True, "codriver_present": True, "driver_belt": "waist_only",
+              "codriver_age": "18-100", "codriver_gender": "female", "flip_seats": True}
+        ev = evaluator.evaluate_clip(clip, gt)
+        self.assertEqual(ev["belt_matrix"][2], [1, 0, 1, 1])
+        self.assertEqual(ev["waist_as_fastened_pct"], 33.33)
+        self.assertEqual(ev["belt_f1_pct"][2], 50)
+        self.assertEqual((ev["attr_hits"], ev["attr_total"]), (3, 3))
+        self.assertEqual(ev["seat_counts"]["codriver"]["gender_hits"], 3)
+        for key in ("belt_macro_f1_pct", "empty_seat_fpr_pct", "hand_interval_precision_pct",
+                    "age_accuracy_pct", "belt_flip_reduction_pct"):
+            self.assertIsNone(ev[key])
+        rows = [evaluator.evaluate_clip(clip), evaluator.evaluate_clip({"id": "empty", "frames": []}, gt)]
+        self.assertEqual(evaluator.summarize(rows)["clip_count"], 0)
+        self.assertEqual(evaluator.summarize(rows + [ev])["belt_total"], 3)
+
+    def test_hand_matching_duplicate_alarms_and_normal_exposure(self) -> None:
+        gt = {"driver_present": True, "hand_intervals": [{"start": 1, "end": 3}, {"start": 4, "end": 5}]}
+        clip = {"id": "hands", "duration": 6,
+                "frames": [{"time": i, "driver_hand_raised": i in (1, 2, 3, 4)} for i in range(6)],
+                "hand_intervals": [{"start_time": 1, "end_time": 5}]}
+        evaluate = self.ctx.evaluator.evaluate_clip
+        ev = evaluate(clip, gt)
+        self.assertEqual((ev["hand_interval_recall_pct"], ev["hand_interval_precision_pct"]), (50, 100))
+        clip["hand_intervals"] = [{"start_time": t, "end_time": t + 0.2} for t in (1.1, 2, 3, 4.1)]
+        ev = evaluate(clip, gt)
+        self.assertEqual((ev["hand_interval_recall_pct"], ev["hand_interval_precision_pct"]), (100, 50))
+        self.assertEqual((ev["hand_false_triggers"], ev["normal_seconds"], ev["far_per_min"]), (1, 3, 20))
+        self.assertEqual(ev["first_alert_latency_ms"], 100)
+        empty = evaluate(clip, {"driver_present": False})
+        self.assertIsNone(empty["far_per_min"])
+        self.assertEqual(self.ctx.evaluator.summarize([ev, empty])["far_per_min"], 20)
+
+    def test_eval_codriver_truth_roundtrip_and_invalid_interval(self) -> None:
+        path = "/api/eval/clip/driver-gesture"
+        _, baseline = self._get_json(path)
+        self.assertEqual(baseline["first_alert_latency_ms"], 17)
+        self.assertEqual(baseline["hand_tiou_pct"], 69.44)
+        gt = dict(baseline["gt"], codriver_age="18-100", codriver_gender="female")
+        del gt["tester_note"]
+        status, saved = self._post_json(path, gt)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["gt"]["tester_note"], baseline["gt"]["tester_note"])
+        self.assertEqual(saved["gt"]["codriver_gender"], "female")
+        status, _ = self._post_json(path, {"hand_intervals": [{"start": 1, "end": 100}]})
+        self.assertEqual(status, 400)
+        self.assertEqual(self._get_json(path)[1]["gt"], saved["gt"])
+
+    def test_reject_inconsistent_truth_without_changing_saved_labels(self) -> None:
+        path = "/api/eval/clip/front-alert"
+        _, baseline = self._get_json(path)
+        first = {"start": 1, "end": 2}
+        for change in (
+            {"driver_present": False}, {"driver_present": "false"}, {"flip_seats": 1},
+            {"codriver_age": "adult"}, {"driver_belt": "invalid"},
+            {"hand_intervals": [first, first]},
+            {"hand_intervals": [{"start": 1.5, "end": 3}, first]},
+            {"hand_intervals": [{"start": 1.2, "end": 1.5}, first]},
+        ):
+            with self.subTest(change=change):
+                status, _ = self._post_json(path, {**baseline["gt"], **change})
+                self.assertEqual(status, 400)
+        self.assertEqual(self._get_json(path)[1]["gt"], baseline["gt"])
+        # 相邻半开区间合法。保存时排序，不能让同一告警起点同时命中两个区间。
+        adjacent = [{"start": 3.467, "end": 4}, {"start": 3, "end": 3.467}]
+        status, saved = self._post_json(path, dict(baseline["gt"], hand_intervals=adjacent))
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["gt"]["hand_intervals"], adjacent[::-1])
+        self.assertEqual((saved["hand_hits"], saved["hand_false_triggers"]), (1, 0))
+
+    def test_stale_annotation_cannot_replace_newer_seat_truth(self) -> None:
+        path = "/api/eval/clip/driver-gesture"
+        _, initial = self._get_json(path)
+        form = dict(initial["gt"], gt_revision=initial["gt_revision"])
+        status, updated = self._post_json(path, dict(form, codriver_age="18-100"))
+        self.assertEqual(status, 200)
+        self.assertNotEqual(initial["gt_revision"], updated["gt_revision"])
+        self.assertEqual(self._post_json(path, dict(form, driver_gender="female"))[0], 409)
+        self.assertEqual(self._get_json(path)[1]["gt"], updated["gt"])
+        self.assertEqual(self._get_json("/api/eval/summary")[1]["seat_counts"]["codriver"]["age_total"],
+                         updated["seat_counts"]["codriver"]["age_total"])
+
+    def test_mirrored_hand_events_use_codriver_timestamps_and_last_frame(self) -> None:
+        from engine.metrics_eval import mirrored_hand_intervals
+        from engine.llm_copilot import _rule_based_copilot
+
+        frames = [{"time": t, "codriver_hand_raised": i in (1, 2, 4),
+                   "driver_hand_raised": i == 0} for i, t in enumerate([0, 0.167, 0.333, 0.5, 0.667])]
+        clip = {"id": "mirror", "duration": 0.83, "frames": frames}
+        self.assertEqual(mirrored_hand_intervals(clip), [
+            {"start_index": 1, "start_time": 0.167, "end_time": 0.5},
+            {"start_index": 4, "start_time": 0.667, "end_time": 0.83},
+        ])
+        gt = {"flip_seats": True, "hand_intervals": [{"start": 0.167, "end": 0.5}, {"start": 0.667, "end": 0.83}]}
+        ev = self.ctx.evaluator.evaluate_clip(clip, gt)
+        self.assertEqual((ev["hand_hits"], ev["predicted_hand_intervals"]), (2, 2))
+        self.assertEqual(_rule_based_copilot(frames[1], [], True)["risk_level"], "danger")
+        self.assertNotEqual(_rule_based_copilot(frames[0], [], True)["risk_level"], "danger")
 
     def test_copilot_fallback_and_isolated_eval_board_contracts(self) -> None:
         """无云端密钥时本地规则研判返回标准风险字段；真值打标与协作看板写入仅落在临时隔离目录。"""

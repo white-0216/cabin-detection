@@ -419,7 +419,7 @@
             const drvKey = this.flip ? "codriver" : "driver";
             const codKey = this.flip ? "driver" : "codriver";
             const needPulse =
-              Boolean(this.frame.driver_hand_raised) ||
+              Boolean(this.frame[`${drvKey}_hand_raised`]) ||
               (this.driverActive && (this.frame[`${drvKey}_belt_status`] === "unfastened" || this.frame[`${drvKey}_belt_status`] === "waist_only")) ||
               (this.codriverActive && (this.frame[`${codKey}_belt_status`] === "unfastened" || this.frame[`${codKey}_belt_status`] === "waist_only"));
             if (needPulse && ts - lastDrawTs >= 65) {

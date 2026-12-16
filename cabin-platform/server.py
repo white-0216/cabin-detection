@@ -55,7 +55,9 @@ from engine.local_infer import (
     grab_local_mjpeg_frame,
     release_local_camera,
 )
-from engine.metrics_eval import MetricsEvaluator, seed_default_ground_truths
+from engine.metrics_eval import (
+    AnnotationConflict, MetricsEvaluator, mirrored_hand_intervals, seed_default_ground_truths, validate_annotation,
+)
 from engine.pi_bridge import PiDeviceBridge
 from engine.team_hub import TeamProgressHub
 
@@ -982,7 +984,10 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if not payload:
                 self._send_json({}, 404)
                 return
-            self._send_json(payload, 200, {"Cache-Control": "private, max-age=600"})
+            self._send_json(
+                {**payload, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
+                200, {"Cache-Control": "private, max-age=600"},
+            )
             return
 
         if path.startswith("/api/jobs/"):
@@ -1094,6 +1099,10 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({}, 404)
                 return
             self._send_json(CTX.evaluator.evaluate_clip(payload))
+            return
+
+        if path == "/api/eval/summary":
+            self._send_json(CTX.evaluator.evaluate_summary(CTX.repo))
             return
 
         if path == "/api/eval/export.csv":
@@ -1215,10 +1224,15 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({}, 404)
                 return
             gt_in = self._read_json_body(256 * 1024)
-            if gt_in is None:
-                self._send_json({}, 400)
+            try:
+                validate_annotation(gt_in, payload["duration"])
+                saved_gt = CTX.evaluator.save_ground_truth(clip_id, gt_in)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
                 return
-            saved_gt = CTX.evaluator.save_ground_truth(clip_id, gt_in)
+            except AnnotationConflict as exc:
+                self._send_json({"error": str(exc)}, 409)
+                return
             self._send_json(CTX.evaluator.evaluate_clip(payload, saved_gt))
             return
 
