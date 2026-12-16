@@ -230,6 +230,24 @@ srv.serve_forever()
     await pageCarNoPi.close();
 
     // 当前片段与汇总共用详情区，切换统计范围不改写真值。测试数据仅写入临时目录。
+    const evalLink = await ctx.newPage();
+    let cameraRequests = 0;
+    evalLink.on("request", req => {
+      if (/\/api\/device\/(capture|events|stream\.mjpg)/.test(req.url())) cameraRequests++;
+    });
+    await evalLink.route(/\/api\/(clips|device\/status)$/, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({response, json: {...data, terminal_mode: "car_screen"}});
+    });
+    await evalLink.goto(`${basePiUrl}/?mode=eval#camera`);
+    await evalLink.waitForSelector("#btn-save-gt:enabled");
+    await evalLink.click("#ev-summary");
+    await evalLink.waitForSelector('#ev-summary[aria-pressed="true"]');
+    assert.equal(await evalLink.locator(".eval-grid .eval-stat:visible").count(), 12);
+    assert.equal(cameraRequests, 0);
+    await evalLink.close();
+    console.log("[PASS] Direct evaluation link opens 12 cards on car-screen host without camera");
     const evaluation = pageHashNoPi;
     await evaluation.click('[data-tool-tab="eval"]');
     await evaluation.waitForSelector("#btn-save-gt:enabled");

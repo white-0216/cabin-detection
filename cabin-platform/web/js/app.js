@@ -6,9 +6,10 @@
     ? window.crypto.randomUUID()
     : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+  const requestedMode = new URLSearchParams(window.location.search).get("mode");
   const state = {
     space: "demo",
-    terminalMode: new URLSearchParams(window.location.search).get("mode") === "car" ? "car_screen" : "web_full",
+    terminalMode: requestedMode === "car" ? "car_screen" : "web_full",
     carMode: "playback",
     captureCapabilityKnown: false,
     captureEnabled: false,
@@ -73,7 +74,7 @@
 
   function applyTerminalMode(mode) {
     if (!mode) return;
-    const isCar = mode === "car_screen" || new URLSearchParams(window.location.search).get("mode") === "car";
+    const isCar = requestedMode === "car" || (mode === "car_screen" && requestedMode !== "eval");
     state.terminalMode = isCar ? "car_screen" : "web_full";
     document.body.dataset.terminal = state.terminalMode;
     if (el("web-space-nav")) el("web-space-nav").hidden = isCar;
@@ -2298,7 +2299,10 @@
     refreshClipList("driver-gesture"),
     pollDeviceStatus(true)
   ]).then(() => {
-    if (window.location.hash === "#camera" && state.captureEnabled) {
+    if (requestedMode === "eval") {
+      switchSpace("collab");
+      switchToolTab("eval");
+    } else if (window.location.hash === "#camera" && state.captureEnabled) {
       switchCarMode("camera");
     }
   });
