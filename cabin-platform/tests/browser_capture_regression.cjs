@@ -259,6 +259,76 @@ srv.serve_forever()
     await evaluation.waitForSelector("#btn-save-gt:enabled");
     assert.equal(await evaluation.inputValue("#gt-cod-age"), "18-100");
     console.log("[PASS] 12 evaluation cards, pooled matrix, seat details and isolated annotation save");
+    await evaluation.setViewportSize({width: 1280, height: 800});
+    const selectEvalClip = async id => {
+      await evaluation.selectOption("#eval-clip-select", id);
+      await evaluation.waitForSelector("#btn-save-gt:enabled");
+    };
+    const saveEval = async () => {
+      const response = evaluation.waitForResponse(r =>
+        r.request().method() === "POST" && r.url().includes("/api/eval/clip/"));
+      await evaluation.click("#btn-save-gt");
+      const result = await response;
+      assert.equal(result.status(), 200);
+      await evaluation.waitForSelector("#btn-save-gt:enabled");
+      return await result.json();
+    };
+    await selectEvalClip("front-alert");
+    await evaluation.click("#btn-jump-demo-clip");
+    await evaluation.click('#alert-jump-pills [data-level="danger"]');
+    await evaluation.click('[data-space="collab"]');
+    await evaluation.click('[data-tool-tab="eval"]');
+    await evaluation.click("#btn-use-playhead-a");
+    assert.equal(await evaluation.inputValue("#iv-start-input"), "3.467");
+    await evaluation.fill("#iv-end-input", "33.5");
+    await evaluation.click("#gt-iv-list button");
+    await evaluation.click("#btn-add-iv");
+    await evaluation.click("#btn-add-iv");
+    assert.equal(await evaluation.locator("#gt-iv-list button").count(), 1);
+    const exact = await saveEval();
+    assert.equal(exact.gt.hand_intervals[0].start, 3.467);
+    assert.equal(exact.hand_hits, 1);
+    assert.equal(exact.hand_false_triggers, 0);
+    console.log("[PASS] Millisecond playhead round-trip and duplicate interval rejection");
+
+    await selectEvalClip("driver-gesture");
+    await evaluation.click("#btn-jump-demo-clip");
+    await evaluation.locator("#tog-flip").check({force: true});
+    await evaluation.click('[data-space="collab"]');
+    await evaluation.click('[data-tool-tab="eval"]');
+    const mirrored = await saveEval();
+    assert.equal(mirrored.predicted_hand_intervals, 0);
+    assert.equal(await evaluation.locator('#timeline-heat [data-kind="hand_alert"]').count(), 0);
+    assert.equal(await evaluation.locator('#alert-jump-pills [data-level="danger"]').count(), 0);
+    console.log("[PASS] Mirrored alerts agree with saved seat selection");
+
+    // 真实服务端已写入，但响应仍在网络途中。重新选回同片段必须等待保存结果。
+    let unblock, signalWritten, waitTimer;
+    const gate = new Promise(resolve => { unblock = resolve; });
+    const written = new Promise(resolve => { signalWritten = resolve; });
+    await evaluation.route("**/api/eval/clip/driver-gesture", async route => {
+      const response = await route.fetch();
+      signalWritten();
+      await gate;
+      await route.fulfill({response});
+    }, {times: 1});
+    await evaluation.selectOption("#gt-cod-age", "8-16");
+    await evaluation.click("#btn-save-gt");
+    try {
+      await Promise.race([written, new Promise((_, reject) => {
+        waitTimer = setTimeout(() => reject(new Error("Timed out waiting for annotation write")), 8000);
+      })]);
+      await selectEvalClip("empty");
+      await evaluation.selectOption("#eval-clip-select", "driver-gesture");
+      assert.ok(await evaluation.isDisabled("#btn-save-gt"));
+    } finally {
+      clearTimeout(waitTimer);
+      unblock();
+    }
+    await evaluation.waitForSelector("#btn-save-gt:enabled");
+    assert.equal(await evaluation.inputValue("#gt-cod-age"), "8-16");
+    assert.equal((await saveEval()).gt.codriver_age, "8-16");
+    console.log("[PASS] Returning to a pending save cannot re-submit stale truth");
     await pageHashNoPi.close();
 
     // 导航发生在服务端已取得租约、首帧仍未返回的窗口。

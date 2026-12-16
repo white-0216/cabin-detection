@@ -31,7 +31,8 @@
     lastCopilotKey: "",
     clips: [],
     clipCache: {},
-    evalCache: {},
+    currentEval: null,
+    playbackEvents: [],
     selectToken: 0,
     currentClip: null,
     currentFrameIdx: 0,
@@ -207,11 +208,14 @@
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
+    renderTimelineHeatmap();
+    renderAlertJumpPills();
     if (state.liveEventSource && state.liveRunning) {
       closeLiveEventSource();
       attachLiveEventSource(state.liveRunEpoch);
     }
     renderActiveFrame();
+    if (liveImg.hidden) runCopilotAnalysis();
   });
 
   if (el("tog-skeleton")) {
@@ -345,6 +349,10 @@
     }
   }
 
+  function activeHandIntervals(clip) {
+    return (state.flipSeats ? clip.mirrored_hand_intervals : clip.hand_intervals) || [];
+  }
+
   function renderTimelineHeatmap() {
     const heat = el("timeline-heat");
     heat.innerHTML = "";
@@ -364,15 +372,26 @@
     };
 
     (clip.belt_intervals || []).forEach((iv) => addSeg(iv.start_time, iv.end_time, "belt_warn"));
-    (clip.hand_intervals || []).forEach((iv) => addSeg(iv.start_time, iv.end_time, "hand_alert"));
+    activeHandIntervals(clip).forEach((iv) => addSeg(iv.start_time, iv.end_time, "hand_alert"));
     (state.gtIntervals || []).forEach((iv) => addSeg(iv.start, iv.end, "gt_hand"));
   }
 
   function renderAlertJumpPills() {
     const box = el("alert-jump-pills");
     box.innerHTML = "";
-    const events = (state.currentClip && state.currentClip.events) || [];
-    events.slice(0, 4).forEach((ev) => {
+    const clip = state.currentClip;
+    if (!clip) return;
+    // 重建完整列表，避免原片的前 24 条事件截断副驾或较晚的系带提醒。
+    const hands = activeHandIntervals(clip).map(iv => ({
+      time: iv.start_time, end_time: iv.end_time, frame_index: iv.start_index,
+      level: "danger", title: "主驾抬手脱离方向盘告警"
+    }));
+    const belts = (clip.belt_intervals || []).filter(iv => iv.duration >= 0.4).map(iv => ({
+      time: iv.start_time, end_time: iv.end_time, frame_index: iv.start_index,
+      level: "warning", title: "前排安全带未规范系好"
+    }));
+    state.playbackEvents = [...hands, ...belts].sort((a, b) => a.time - b.time);
+    state.playbackEvents.slice(0, 4).forEach((ev) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "jump-pill";
@@ -402,7 +421,10 @@
     exitLiveSnapshotView();
     const reqToken = ++state.selectToken;
     ++summaryRequest;
-    el("btn-save-gt").disabled = true;
+    state.currentEval = null;
+    el("gt-editor").disabled = true;
+    el("tog-flip").disabled = false;
+    el("ev-current").disabled = true;
     el("gt-saved-hint").textContent = "当前片段真值加载中…";
     el("ev-scope-note").textContent = "正在加载…";
     document.querySelectorAll(".eval-stat-num").forEach(node => { node.textContent = "—"; });
@@ -433,7 +455,7 @@
     if (!payload) {
       let resp;
       try {
-        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}`);
+        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=eval2`);
       } catch (_) {
         return;
       }
@@ -470,9 +492,8 @@
       } catch (_) {}
     }
 
-    state.gtIntervals = (state.evalCache[clipId] && state.evalCache[clipId].gt && state.evalCache[clipId].gt.hand_intervals)
-      ? state.evalCache[clipId].gt.hand_intervals.map((x) => ({ start: Number(x.start), end: Number(x.end) }))
-      : [];
+    state.gtIntervals = [];
+    renderGtIntervalPills();
     renderTimelineHeatmap();
     renderAlertJumpPills();
     renderActiveFrame();
@@ -597,13 +618,12 @@
   el("btn-next-alert").addEventListener("click", () => {
     const clip = state.currentClip;
     if (!clip) return;
-    const evs = clip.events || [];
+    const evs = state.playbackEvents;
     if (!evs.length) {
       toast("当前片段全程平稳无告警区间", "info");
       return;
     }
-    const curT = (clip.frames[state.currentFrameIdx] && clip.frames[state.currentFrameIdx].time) || 0;
-    const next = evs.find((e) => e.time > curT + 0.12) || evs[0];
+    const next = evs.find(e => e.frame_index > state.currentFrameIdx) || evs[0];
     exitLiveSnapshotView();
     seekToFrameIndex(next.frame_index);
     runCopilotAnalysis();
@@ -650,8 +670,11 @@
   });
 
   // 大模型组主动关怀播报
+  let analysisRequest = 0;
   async function runCopilotAnalysis() {
-    const frame = (!liveImg.hidden && state.liveFrame)
+    const request = ++analysisRequest;
+    const live = !liveImg.hidden && state.liveFrame;
+    const frame = live
       ? state.liveFrame
       : (state.currentClip && state.currentClip.frames && state.currentClip.frames[state.currentFrameIdx]);
     if (!frame) return;
@@ -661,12 +684,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           frame,
-          flip_seats: state.flipSeats,
-          recent_events: (state.currentClip && state.currentClip.events) || []
+          flip_seats: live ? false : state.flipSeats,
+          recent_events: live ? [] : state.playbackEvents.slice(0, 24)
         })
       });
       if (!resp.ok) return;
       const res = await resp.json();
+      if (request !== analysisRequest) return;
       el("copilot-label").textContent = res.risk_label || "态势平稳";
       el("copilot-label").style.color =
         res.risk_level === "danger"
@@ -1214,7 +1238,6 @@
         if (jd.status === "completed") {
           submitBtn.disabled = false;
           delete state.clipCache[jd.clip_id];
-          delete state.evalCache[jd.clip_id];
           toast("前排六模型推理完成，已自动切换至双席孪生演示台", "success");
           await refreshClipList(jd.clip_id);
           switchSpace("demo");
@@ -1949,7 +1972,7 @@
     state.gtIntervals.forEach((iv, i) => {
       const pill = document.createElement("span");
       pill.className = "iv-pill";
-      pill.innerHTML = `<span>${iv.start.toFixed(2)}s ~ ${iv.end.toFixed(2)}s</span><button type="button" title="移除">×</button>`;
+      pill.innerHTML = `<span>${iv.start.toFixed(3)}s ~ ${iv.end.toFixed(3)}s</span><button type="button" title="移除">×</button>`;
       pill.querySelector("button").addEventListener("click", () => {
         state.gtIntervals.splice(i, 1);
         renderGtIntervalPills();
@@ -1963,6 +1986,7 @@
   let shownEval = null;
   let detailKey = null;
   let summaryRequest = 0;
+  const pendingSaves = new Map();
   const detailButtons = document.querySelectorAll(".eval-grid [data-detail]");
   detailButtons.forEach(btn => { btn.disabled = true; });
   const percentage = value => value == null ? "—" : value.toFixed(2) + "%";
@@ -2065,8 +2089,7 @@
 
   el("ev-current").addEventListener("click", () => {
     ++summaryRequest;
-    const ev = state.evalCache[state.currentClip?.id];
-    if (ev) renderMetrics(ev);
+    if (state.currentEval) renderMetrics(state.currentEval);
   });
   el("ev-summary").addEventListener("click", async () => {
     const request = ++summaryRequest;
@@ -2082,6 +2105,9 @@
 
   function applyEvalResultToUI(ev) {
     ++summaryRequest;
+    state.currentEval = ev;
+    el("ev-current").disabled = false;
+    el("gt-editor").disabled = !ev.frame_count;
     renderMetrics(ev);
     const gt = ev.gt;
     for (const [id, role] of [["drv", "driver"], ["cod", "codriver"]]) {
@@ -2094,7 +2120,8 @@
       el("tog-flip").checked = gt.flip_seats;
       el("tog-flip").dispatchEvent(new Event("change"));
     }
-    state.gtIntervals = (gt?.hand_intervals || []).map(x => ({ start: Number(x.start), end: Number(x.end) }));
+    state.gtIntervals = (gt?.hand_intervals || []).map(x => ({ start: Number(x.start), end: Number(x.end) }))
+      .sort((a, b) => a.start - b.start);
     el("gt-saved-hint").textContent = gt ? "当前片段真值 · " + (gt.updated_at || "基准集") : "当前片段尚未标注，仅展示时序稳定性";
     el("btn-save-gt").disabled = !ev.frame_count;
     renderGtIntervalPills();
@@ -2104,14 +2131,14 @@
   async function loadEvalForClip(clipId) {
     const token = state.selectToken;
     try {
-      let ev = state.evalCache[clipId];
-      if (!ev) {
-        const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`);
-        if (!resp.ok) throw new Error();
-        ev = await resp.json();
-        if (token !== state.selectToken) return;
-        state.evalCache[clipId] = ev;
-      }
+      // 切回同一片段时先等上次写入结束，再读取包括其他标注者修改在内的最新真值。
+      const pending = pendingSaves.get(clipId);
+      if (pending) await pending;
+      if (token !== state.selectToken) return;
+      const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`, { cache: "no-store" });
+      if (!resp.ok) throw new Error();
+      const ev = await resp.json();
+      if (token !== state.selectToken) return;
       applyEvalResultToUI(ev);
     } catch (_) {
       if (token === state.selectToken) el("gt-saved-hint").textContent = "真值加载失败，请重新选择片段";
@@ -2121,7 +2148,7 @@
   function currentPlayTimeSec() {
     const clip = state.currentClip;
     if (!clip || !clip.frames || !clip.frames.length) return 0;
-    return Number((clip.frames[state.currentFrameIdx].time || 0).toFixed(2));
+    return clip.frames[state.currentFrameIdx].time;
   }
 
   el("btn-use-playhead-a").addEventListener("click", () => {
@@ -2130,30 +2157,41 @@
   el("btn-use-playhead-b").addEventListener("click", () => {
     el("iv-end-input").value = currentPlayTimeSec();
   });
+  function intervalError(intervals) {
+    if (intervals.length && el("gt-drv-present").value !== "true") return "主驾为空座，请先移除抬手区间或修正在座状态";
+    for (let i = 0; i < intervals.length; i++) {
+      const {start, end} = intervals[i];
+      if (!(0 <= start && start < end && end <= state.currentClip.duration)) return "标注区间超出当前视频时长";
+      if (i && intervals[i - 1].end > start) return "抬手区间重复或重叠，请先调整起止时间";
+    }
+    return "";
+  }
+
   el("btn-add-iv").addEventListener("click", () => {
-    const a = Number(el("iv-start-input").value || 0);
-    const b = Number(el("iv-end-input").value || 0);
-    const s = Math.min(a, b);
-    const e = Math.max(a, b);
-    if (s < 0 || e > state.currentClip?.duration) {
-      toast("标注区间超出当前视频时长", "warning");
-      return;
-    }
-    if (e - s < 0.15) {
-      toast("起止间隔需大于 0.15 秒", "warning");
-      return;
-    }
-    state.gtIntervals.push({ start: Number(s.toFixed(2)), end: Number(e.toFixed(2)) });
+    const a = el("iv-start-input").valueAsNumber;
+    const b = el("iv-end-input").valueAsNumber;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return toast("请填写起止时间", "warning");
+    const start = Math.min(a, b);
+    const end = Math.max(a, b);
+    if (end - start < 0.15 - 1e-9) return toast("区间长度至少为 0.15 秒", "warning");
+    const intervals = [...state.gtIntervals, { start, end }].sort((x, y) => x.start - y.start);
+    const error = intervalError(intervals);
+    if (error) return toast(error, "warning");
+    state.gtIntervals = intervals;
     renderGtIntervalPills();
     renderTimelineHeatmap();
     el("gt-saved-hint").textContent = "新区间已添加（点击下方保存重算）";
   });
 
   el("btn-save-gt").addEventListener("click", async () => {
-    if (!state.currentClip) return;
+    if (!state.currentClip || !state.currentEval) return;
     const clipId = state.currentClip.id;
+    if (pendingSaves.has(clipId)) return;
+    const error = intervalError(state.gtIntervals);
+    if (error) return toast(error, "warning");
     const token = state.selectToken;
     const body = {
+      gt_revision: state.currentEval.gt_revision,
       codriver_age: el("gt-cod-age").value,
       codriver_gender: el("gt-cod-gender").value,
       driver_present: el("gt-drv-present").value === "true",
@@ -2165,26 +2203,48 @@
       flip_seats: state.flipSeats,
       hand_intervals: state.gtIntervals
     };
-    el("btn-save-gt").disabled = true;
+    el("gt-editor").disabled = true;
+    el("tog-flip").disabled = true;
+    el("gt-saved-hint").textContent = "正在保存当前片段…";
+    const task = saveAnnotation(clipId, body, token);
+    pendingSaves.set(clipId, task);
+    try {
+      await task;
+    } finally {
+      pendingSaves.delete(clipId);
+      if (token === state.selectToken) {
+        el("gt-editor").disabled = false;
+        el("tog-flip").disabled = false;
+      }
+    }
+  });
+
+  async function saveAnnotation(clipId, body, token) {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 15000);
     try {
       const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`, {
         method: "POST",
+        signal: ctrl.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-      if (!resp.ok) throw new Error();
       const ev = await resp.json();
-      state.evalCache[clipId] = ev;
+      if (!resp.ok) throw new Error(ev.error || "真值保存失败，请重试");
       if (token === state.selectToken) {
         applyEvalResultToUI(ev);
         toast("已保存并重算当前片段指标", "success");
       }
-    } catch (_) {
-      toast("真值保存失败，请检查区间和网络连接", "danger");
+    } catch (err) {
+      const message = ctrl.signal.aborted
+        ? "保存超时，请重新选择片段核对保存结果"
+        : err.message || "真值保存失败，请检查网络连接";
+      if (token === state.selectToken) el("gt-saved-hint").textContent = message;
+      toast(clipId + " · " + message, "danger");
     } finally {
-      if (token === state.selectToken) el("btn-save-gt").disabled = false;
+      clearTimeout(timeout);
     }
-  });
+  }
 
   // 初始化启动：优先将全部带宽留给首帧视频与帧序列，并等待能力检测完成再按需响应 #camera 深链接
   Promise.all([

@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import os
+import tempfile
+import threading
 import json
 import time
 from pathlib import Path
@@ -134,28 +138,32 @@ def _belt_scores(matrix):
     }
 
 
+def mirrored_hand_intervals(clip):
+    """交换座位时，网页回放与评测共用原副驾的连续抬手区间。"""
+    intervals = []
+    start = None
+    frames = clip["frames"]
+    for i, frame in enumerate(frames):
+        if frame.get("codriver_hand_raised"):
+            if start is None:
+                start = i
+        elif start is not None:
+            intervals.append({"start_index": start, "start_time": frames[start]["time"], "end_time": frame["time"]})
+            start = None
+    if start is not None:
+        intervals.append({"start_index": start, "start_time": frames[start]["time"], "end_time": clip["duration"]})
+    return intervals
+
+
 def _hand_counts(clip, gt):
     """按主驾告警起点做一对一匹配。TTA 和 tIoU 保留原来的逐片定义。"""
     frames = clip["frames"]
     duration = float(clip.get("duration") or 0)
     refs = sorted((float(iv["start"]), float(iv["end"])) for iv in gt.get("hand_intervals") or [])
-    if gt.get("flip_seats"):
-        # 预计算的 hand_intervals 只对应原主驾，镜像时改用另一席的连续标记。
-        flag = "codriver_hand_raised"
-        predictions = []
-        start = None
-        for frame in frames:
-            if frame.get(flag) and start is None:
-                start = frame["time"]
-            elif not frame.get(flag) and start is not None:
-                predictions.append((start, frame["time"]))
-                start = None
-        if start is not None:
-            predictions.append((start, duration))
-    else:
-        flag = "driver_hand_raised"
-        predictions = sorted((float(iv["start_time"]), float(iv["end_time"]))
-                             for iv in clip.get("hand_intervals") or [])
+    flip = gt.get("flip_seats")
+    flag = "codriver_hand_raised" if flip else "driver_hand_raised"
+    events = mirrored_hand_intervals(clip) if flip else clip.get("hand_intervals") or []
+    predictions = sorted((float(iv["start_time"]), float(iv["end_time"])) for iv in events)
 
     matched = set()
     false_triggers = 0
@@ -232,8 +240,42 @@ def _scores(rows):
     }
 
 
+class AnnotationConflict(Exception):
+    """另一位标注者已更新同一片段。"""
+
+
+def _revision(gt):
+    return hashlib.sha256(json.dumps(gt, sort_keys=True).encode()).hexdigest()
+
+
+def validate_annotation(gt, duration):
+    if not isinstance(gt, dict):
+        raise ValueError("无效的真值数据")
+    for key in ("driver_present", "codriver_present", "flip_seats"):
+        if key in gt and not isinstance(gt[key], bool):
+            raise ValueError("座位状态和镜像标志须为布尔值")
+    for role in ROLES:
+        for field, choices in (("belt", BELTS), ("age", ("0-6", "8-16", "18-100")), ("gender", ("male", "female"))):
+            if gt.get(f"{role}_{field}", "ignore") not in (*choices, "ignore"):
+                raise ValueError("无效的安全带、年龄或性别标签")
+    intervals = gt.get("hand_intervals", [])
+    if not isinstance(intervals, list) or not all(
+        isinstance(iv, dict)
+        and all(type(iv.get(k)) in (float, int) for k in ("start", "end"))
+        and 0 <= iv["start"] < iv["end"] <= duration
+        for iv in intervals
+    ):
+        raise ValueError("无效的抬手区间")
+    if intervals and not gt.get("driver_present", True):
+        raise ValueError("主驾为空座，请先移除抬手区间或修正在座状态")
+    ordered = sorted(intervals, key=lambda iv: iv["start"])
+    if any(a["end"] > b["start"] for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("抬手区间重复或重叠，请先调整起止时间")
+
+
 class MetricsEvaluator:
     def __init__(self, eval_dir: Path) -> None:
+        self._gt_lock = threading.RLock()
         self.eval_dir = eval_dir
         self.eval_dir.mkdir(parents=True, exist_ok=True)
 
@@ -243,13 +285,21 @@ class MetricsEvaluator:
 
     def load_ground_truth(self, clip_id: str) -> Optional[Dict[str, Any]]:
         p = self._gt_path(clip_id)
-        if not p.exists():
-            return None
-        with open(p, "r", encoding="utf-8") as fp:
-            return json.load(fp)
+        # Windows 上读取期间替换同一文件可能失败，读写共用可重入锁。
+        with self._gt_lock:
+            if not p.exists():
+                return None
+            with open(p, "r", encoding="utf-8") as fp:
+                return json.load(fp)
 
     def save_ground_truth(self, clip_id: str, gt: Dict[str, Any]) -> Dict[str, Any]:
-        previous = self.load_ground_truth(clip_id) or {}
+        with self._gt_lock:
+            previous = self.load_ground_truth(clip_id)
+            if "gt_revision" in gt and gt["gt_revision"] != _revision(previous):
+                raise AnnotationConflict("此片段已被其他页面更新，请重新选择片段并核对真值")
+            return self._write_record(clip_id, gt, previous or {})
+
+    def _write_record(self, clip_id, gt, previous):
         record = {
             "clip_id": clip_id,
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -262,11 +312,17 @@ class MetricsEvaluator:
             "codriver_age": gt.get("codriver_age", previous.get("codriver_age", "ignore")),
             "codriver_gender": gt.get("codriver_gender", previous.get("codriver_gender", "ignore")),
             "flip_seats": bool(gt.get("flip_seats", False)),
-            "hand_intervals": gt.get("hand_intervals", []),
+            "hand_intervals": sorted(gt.get("hand_intervals", []), key=lambda iv: iv["start"]),
             "tester_note": str(gt.get("tester_note", previous.get("tester_note", "")))[:200],
         }
-        with open(self._gt_path(clip_id), "w", encoding="utf-8") as fp:
-            json.dump(record, fp, ensure_ascii=False, indent=2)
+        # 汇总与 CSV 可并发读取，仅在整份 JSON 写完后替换文件。
+        fd, path = tempfile.mkstemp(dir=self.eval_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                json.dump(record, fp, ensure_ascii=False, indent=2)
+            os.replace(path, self._gt_path(clip_id))
+        finally:
+            Path(path).unlink(missing_ok=True)
         return record
 
     def evaluate_clip(self, clip_payload: Dict[str, Any], gt: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -306,6 +362,7 @@ class MetricsEvaluator:
             "frame_count": total_frames,
             "duration": clip_payload.get("duration", 0.0),
             "has_gt": gt is not None,
+            "gt_revision": _revision(gt),
             "belt_raw_flips": raw_flips,
             "belt_voted_flips": voted_flips,
             "belt_flip_reduction_pct": flip_reduction,
