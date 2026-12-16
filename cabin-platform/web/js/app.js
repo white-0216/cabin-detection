@@ -28,6 +28,8 @@
     liveRunEpoch: 0,
     liveInFlightPromise: null,
     liveSeq: 0,
+    lastLiveEffFps: null,
+    cameraLabel: "",
     lastCopilotKey: "",
     clips: [],
     clipCache: {},
@@ -135,7 +137,9 @@
     syncCarModeUI();
     if (state.carMode === "camera") {
       video.pause();
-      el("clip-tag-label").textContent = "树莓派 5 本机摄像头 (/dev/video0) · 六模型边缘端实时流";
+      const camMatch = (state.cameraLabel || "").match(/\/dev\/video\d+/);
+      const camNode = camMatch ? camMatch[0] : "/dev/video0";
+      el("clip-tag-label").textContent = `树莓派 5 本机摄像头 (${camNode}) · 六模型边缘端实时流`;
       startLiveContinuousLoop();
     } else {
       stopLiveLoop(true);
@@ -1274,8 +1278,10 @@
   function updateHardwareGauges(hw, inferMs, fpsEquiv, seq, avgFps, backendLabel) {
     if (inferMs !== undefined && inferMs !== null && el("hw-infer-fps")) {
       const eqNum = fpsEquiv ? Number(fpsEquiv) : (1000 / Math.max(Number(inferMs), 1));
+      const effNum = (avgFps !== undefined && avgFps !== null) ? Number(avgFps) : eqNum;
+      state.lastLiveEffFps = effNum;
       const eqTxt = eqNum.toFixed(1);
-      const avgTxt = (avgFps !== undefined && avgFps !== null) ? Number(avgFps).toFixed(1) : eqTxt;
+      const avgTxt = effNum.toFixed(1);
       const msFixed = Number(inferMs).toFixed(1);
       if (el("hw-avg-fps")) {
         setSlotContent(el("hw-avg-fps"), [
@@ -1306,6 +1312,31 @@
       setSlotContent(el("kpi-frame-sub"), subParts);
     }
     if (hw) {
+      if (el("hw-power-w")) {
+        const hasPower = hw.power_w !== null && hw.power_w !== undefined && Number(hw.power_w) > 0;
+        if (hasPower) {
+          const pNum = Number(hw.power_w);
+          const pVal = pNum.toFixed(2);
+          const effFps = (avgFps !== undefined && avgFps !== null)
+            ? Number(avgFps)
+            : (fpsEquiv ? Number(fpsEquiv) : state.lastLiveEffFps);
+          if (effFps && effFps > 0 && (!liveImg.hidden || state.liveRunning)) {
+            setSlotContent(el("hw-power-w"), [
+              { cls: "num-slot num-watt", text: pVal },
+              " W · ",
+              { cls: "num-slot num-fpsw", text: (effFps / pNum).toFixed(1) },
+              " FPS/W"
+            ]);
+          } else {
+            setSlotContent(el("hw-power-w"), [
+              { cls: "num-slot num-watt", text: pVal },
+              " W"
+            ]);
+          }
+        } else {
+          el("hw-power-w").textContent = "-- W";
+        }
+      }
       if (el("hw-cpu-temp")) {
         const tVal = hw.cpu_temp_c !== null && hw.cpu_temp_c !== undefined ? Number(hw.cpu_temp_c).toFixed(1) : "--";
         const fVal = hw.cpu_freq_ghz !== null && hw.cpu_freq_ghz !== undefined ? Number(hw.cpu_freq_ghz).toFixed(1) : "--";
@@ -1370,6 +1401,7 @@
       }
       state.activeBackend = data.active_backend;
       state.activeBackendLabel = data.backend_label || state.activeBackendLabel;
+      state.lastLiveEffFps = null;
       renderBackendSwitcher(data.profiles || state.backendProfiles, data.active_backend);
       if (el("hw-avg-fps")) {
         el("hw-avg-fps").textContent = "统计中…";
@@ -1437,9 +1469,17 @@
         renderBackendSwitcher(st.backends, st.active_backend);
       }
       applyCaptureCapability(Boolean(st.capture_enabled));
+      state.cameraLabel = st.camera || "";
       el("device-dot").dataset.online = String(Boolean(st.online));
-      if (st.hardware && st.hardware.cpu_temp_c && state.terminalMode === "car_screen") {
-        el("device-text").textContent = `${st.mode_label} · ${st.hardware.cpu_temp_c}°C`;
+      const hwBadges = [];
+      if (st.hardware && st.hardware.power_w !== null && st.hardware.power_w !== undefined && Number(st.hardware.power_w) > 0) {
+        hwBadges.push(`${Number(st.hardware.power_w).toFixed(2)}W`);
+      }
+      if (st.hardware && st.hardware.cpu_temp_c !== null && st.hardware.cpu_temp_c !== undefined) {
+        hwBadges.push(`${Number(st.hardware.cpu_temp_c).toFixed(1)}°C`);
+      }
+      if (st.online && hwBadges.length > 0 && (state.terminalMode === "car_screen" || st.mode === "local_v4l2" || st.mode === "cloud_push")) {
+        el("device-text").textContent = `${st.mode_label} · ${hwBadges.join(" · ")}`;
       } else {
         el("device-text").textContent = st.online
           ? `${st.mode_label}${st.rtt_ms ? ` (${st.rtt_ms}ms)` : ""}`
@@ -1504,6 +1544,7 @@
 
   function exitLiveSnapshotView() {
     closeLiveEventSource();
+    state.lastLiveEffFps = null;
     stageRenderer.resetSmoothing();
     if (!liveImg.hidden) {
       liveImg.hidden = true;
@@ -1748,7 +1789,10 @@
       updateHardwareGauges(data.hardware, data.infer_ms, data.fps_equiv, state.liveSeq, data.avg_fps, data.backend_label);
       if (el("live-infer-ms")) {
         const avgStr = data.avg_fps ? `平均 ${Number(data.avg_fps).toFixed(1)} FPS · ` : "";
-        el("live-infer-ms").textContent = `${data.source} · ${avgStr}六模型耗时 ${data.infer_ms} ms`;
+        const pwrStr = (data.hardware && data.hardware.power_w !== null && data.hardware.power_w !== undefined)
+          ? ` · 板载功率 ${Number(data.hardware.power_w).toFixed(2)} W`
+          : "";
+        el("live-infer-ms").textContent = `${data.source} · ${avgStr}六模型耗时 ${data.infer_ms} ms${pwrStr}`;
       }
       if (el("car-cam-source-text")) {
         const bTag = data.backend_label ? ` [${data.backend_label}]` : "";
@@ -1860,7 +1904,10 @@
             updateHardwareGauges(latest.hardware, latest.infer_ms, latest.fps_equiv, state.liveSeq, latest.avg_fps, latest.backend_label);
             if (el("live-infer-ms")) {
               const avgStr = latest.avg_fps ? `平均 ${Number(latest.avg_fps).toFixed(1)} FPS · ` : "";
-              el("live-infer-ms").textContent = `${latest.source} · ${avgStr}六模型耗时 ${latest.infer_ms} ms`;
+              const pwrStr = (latest.hardware && latest.hardware.power_w !== null && latest.hardware.power_w !== undefined)
+                ? ` · 板载功率 ${Number(latest.hardware.power_w).toFixed(2)} W`
+                : "";
+              el("live-infer-ms").textContent = `${latest.source} · ${avgStr}六模型耗时 ${latest.infer_ms} ms${pwrStr}`;
             }
             if (el("car-cam-source-text")) {
               const bTag = latest.backend_label ? ` [${latest.backend_label}]` : "";

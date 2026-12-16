@@ -16,27 +16,61 @@ import urllib.request
 from pathlib import Path
 
 
-def grab_pi_jpeg(pi_ip: str, ssh_key: str) -> bytes | None:
+def grab_pi_jpeg(pi_ip: str, ssh_key: str) -> tuple[bytes | None, str, dict]:
+    remote_sh = (
+        "CAM=$(readlink -f /dev/v4l/by-id/*-video-index0 /dev/v4l/by-path/*usb*-video-index0 2>/dev/null | head -n 1); "
+        "CAM=${CAM:-/dev/video0}; "
+        "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i \"$CAM\" -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 5 -"
+    )
     cmd = [
         "ssh", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
         "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
         "-i", ssh_key, f"piadmin@{pi_ip}",
-        "ffmpeg -hide_banner -loglevel error -f v4l2 -video_size 1280x720 -i /dev/video0 -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 5 -",
+        remote_sh,
     ]
     res = subprocess.run(cmd, capture_output=True, timeout=10)
-    if res.returncode == 0 and len(res.stdout) > 1000:
-        return res.stdout
-    return None
+    jpg = res.stdout if (res.returncode == 0 and len(res.stdout) > 1000) else None
+    hw: dict = {}
+    try:
+        hw_cmd = [
+            "ssh", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+            "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=2",
+            "-i", ssh_key, f"piadmin@{pi_ip}",
+            "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; echo '---'; vcgencmd pmic_read_adc 2>/dev/null || true",
+        ]
+        hw_res = subprocess.run(hw_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
+        if hw_res.returncode == 0 and hw_res.stdout:
+            temp_part, _, pmic_part = hw_res.stdout.partition("---")
+            if temp_part.strip().isdigit():
+                hw["cpu_temp_c"] = round(int(temp_part.strip()) / 1000.0, 1)
+            currents, volts = {}, {}
+            for line in pmic_part.splitlines():
+                if "=" not in line:
+                    continue
+                left, val_part = line.strip().split("=", 1)
+                tag = left.split()[0]
+                v_str = val_part.strip()
+                if tag.endswith("_A") and v_str.endswith("A"):
+                    currents[tag[:-2]] = float(v_str[:-1])
+                elif tag.endswith("_V") and v_str.endswith("V"):
+                    volts[tag[:-2]] = float(v_str[:-1])
+            rails = set(currents) & set(volts)
+            if rails:
+                hw["power_w"] = round(sum(max(0.0, currents[r] * volts[r]) for r in rails), 2)
+    except Exception:
+        pass
+    return jpg, "USB 摄像头 V4L2 (1280x720 实机中继)", hw
 
 
 def push_once(cloud_url: str, token: str, pi_ip: str, ssh_key: str) -> bool:
-    jpg = grab_pi_jpeg(pi_ip, ssh_key)
+    jpg, cam_desc, hw = grab_pi_jpeg(pi_ip, ssh_key)
     if not jpg:
         return False
     payload = {
         "device": "Raspberry Pi 5 Model B Rev 1.1",
-        "camera": "USB 摄像头 /dev/video0 (1280x720 实机中继)",
+        "camera": cam_desc,
         "ip": pi_ip,
+        "hardware": hw or None,
         "jpeg_base64": base64.b64encode(jpg).decode("ascii"),
     }
     req = urllib.request.Request(

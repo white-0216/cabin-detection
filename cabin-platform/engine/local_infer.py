@@ -39,7 +39,7 @@ except ImportError:
 
 from .accel_backends import AccelBackendManager, pin_current_thread_if_pi5, resolve_accel_models_dir
 from .contract import extract_events_and_intervals, normalize_frame
-from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics
+from .pi_bridge import PiDeviceBridge, read_local_hardware_metrics, resolve_local_v4l2_device
 
 
 class _TurboJpegFastDecoder:
@@ -2071,9 +2071,10 @@ class LocalV4L2CameraStream:
             if self._running or self._mmap_closed is not prev_closed:
                 return
             self._mmap_closed = None
+            dev_node = resolve_local_v4l2_device() or "/dev/video0"
             opened = None
             if time.monotonic() >= self._mmap_retry_at:
-                opened = self._open_v4l2_mmap_device("/dev/video0", 640, 360, 30)
+                opened = self._open_v4l2_mmap_device(dev_node, 640, 360, 30)
             if opened is not None:
                 fd, mmaps, meta = opened
                 stop_evt = threading.Event()
@@ -2095,7 +2096,7 @@ class LocalV4L2CameraStream:
                 "-avioflags", "direct", "-flush_packets", "1",
                 "-probesize", "32768", "-analyzeduration", "0",
                 "-f", "v4l2", "-input_format", "mjpeg", "-framerate", "30",
-                "-video_size", "640x360", "-i", "/dev/video0",
+                "-video_size", "640x360", "-i", dev_node,
                 "-f", "image2pipe", "-c:v", "copy", "-",
             ]
             self._proc = subprocess.Popen(
@@ -2283,25 +2284,27 @@ def release_local_camera(engine: Optional[SixModelCabinEngine] = None) -> None:
 def capture_pi_camera_jpeg(pi_bridge: PiDeviceBridge) -> Tuple[bytes, str]:
     """从本机树莓派或已验证的直连树莓派采集最新一帧。"""
     if pi_bridge.has_local_v4l2_camera():
+        dev_node = pi_bridge.resolve_camera_device() or resolve_local_v4l2_device() or "/dev/video0"
         jpg = _LOCAL_STREAM.grab_for_inference(wait_sec=2.0)
         if jpg and len(jpg) > 1200:
-            return jpg, "树莓派 5 本机摄像头 30fps 低延迟流 (/dev/video0)"
+            return jpg, f"树莓派 5 本机摄像头 30fps 低延迟流 ({dev_node})"
         v4l2_cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-f", "v4l2", "-video_size", "640x360", "-i", "/dev/video0",
+            "-f", "v4l2", "-video_size", "640x360", "-i", dev_node,
             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-",
         ]
         res = subprocess.run(v4l2_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
         if res.returncode == 0 and len(res.stdout) > 1000:
-            return res.stdout, "树莓派 5 本机摄像头直采 (/dev/video0)"
+            return res.stdout, f"树莓派 5 本机摄像头直采 ({dev_node})"
 
     elif pi_bridge.is_capture_enabled():
         ssh_cmd = pi_bridge.ssh_command(
-            "ffmpeg -hide_banner -loglevel error -fflags nobuffer -f v4l2 -video_size 640x360 -i /dev/video0 "
+            "CAM=$(readlink -f /dev/v4l/by-id/*-video-index0 /dev/v4l/by-path/*usb*-video-index0 2>/dev/null | head -n 1); "
+            "ffmpeg -hide_banner -loglevel error -fflags nobuffer -f v4l2 -video_size 640x360 -i \"${CAM:-/dev/video0}\" "
             "-frames:v 1 -f image2pipe -vcodec mjpeg -q:v 4 -"
         )
         res = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         if res.returncode == 0 and len(res.stdout) > 1000:
-            return res.stdout, "树莓派 5 局域网实拍 (/dev/video0)"
+            return res.stdout, "树莓派 5 局域网实拍 (USB V4L2)"
 
     raise RuntimeError("当前未检测到树莓派摄像头实时画面（可切换至视频上传推理或实测回放模式）")
