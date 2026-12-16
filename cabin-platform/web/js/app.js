@@ -401,6 +401,13 @@
   async function selectClip(clipId) {
     exitLiveSnapshotView();
     const reqToken = ++state.selectToken;
+    ++summaryRequest;
+    el("btn-save-gt").disabled = true;
+    el("gt-saved-hint").textContent = "当前片段真值加载中…";
+    el("ev-scope-note").textContent = "正在加载…";
+    document.querySelectorAll(".eval-stat-num").forEach(node => { node.textContent = "—"; });
+    detailButtons.forEach(btn => { btn.disabled = true; });
+    showDetail(null);
     const meta = state.clips.find((c) => c.id === clipId);
 
     document.querySelectorAll(".clip-chip").forEach((c) => {
@@ -1936,10 +1943,6 @@
   // =========================================================================
   // 测试组 30 秒区间打标与自动指标核算
   // =========================================================================
-  function fmtMetric(val, suffix) {
-    return val === null || val === undefined ? "--" : `${val}${suffix || ""}`;
-  }
-
   function renderGtIntervalPills() {
     const box = el("gt-iv-list");
     box.innerHTML = "";
@@ -1957,71 +1960,162 @@
     });
   }
 
-  function applyEvalResultToUI(ev) {
-    el("ev-occ-rate").textContent = fmtMetric(ev.occupant_det_rate_pct, "%");
-    el("ev-empty-fpr").textContent = fmtMetric(ev.empty_seat_fpr_pct, "%");
-    el("ev-belt-acc").textContent = fmtMetric(ev.belt_accuracy_pct, "%");
-    if (el("ev-attr-acc")) {
-      el("ev-attr-acc").textContent = fmtMetric(ev.attr_accuracy_pct, "%");
-    }
-    el("ev-flip-red").textContent = `${ev.belt_flip_reduction_pct ?? 0}% (${ev.belt_raw_flips ?? 0}→${ev.belt_voted_flips ?? 0})`;
-    if (el("ev-pose-red")) {
-      el("ev-pose-red").textContent =
-        ev.pose_jitter_reduction_pct !== null && ev.pose_jitter_reduction_pct !== undefined
-          ? `${ev.pose_jitter_reduction_pct}% (${ev.pose_raw_jitter_px}→${ev.pose_smooth_jitter_px}px)`
-          : "空座静默";
-    }
-    el("ev-hand-rec").textContent = fmtMetric(ev.hand_interval_recall_pct, "%");
-    if (el("ev-tiou")) {
-      el("ev-tiou").textContent = fmtMetric(ev.hand_tiou_pct, "%");
-    }
-    if (el("ev-far")) {
-      const fp = ev.hand_false_triggers ?? 0;
-      el("ev-far").textContent =
-        ev.far_per_min !== null && ev.far_per_min !== undefined ? `${ev.far_per_min} 次/分 (${fp}次)` : "--";
-    }
-    const lat =
-      ev.first_alert_latency_ms !== null && ev.first_alert_latency_ms !== undefined
-        ? `${ev.first_alert_latency_ms} ms`
-        : "--";
-    el("ev-latency").textContent = lat;
+  let shownEval = null;
+  let detailKey = null;
+  let summaryRequest = 0;
+  const detailButtons = document.querySelectorAll(".eval-grid [data-detail]");
+  detailButtons.forEach(btn => { btn.disabled = true; });
+  const percentage = value => value == null ? "—" : value.toFixed(2) + "%";
 
-    const gt = ev.gt;
-    if (gt) {
-      el("gt-drv-present").value = String(Boolean(gt.driver_present));
-      el("gt-cod-present").value = String(Boolean(gt.codriver_present));
-      el("gt-drv-belt").value = gt.driver_belt || "ignore";
-      el("gt-cod-belt").value = gt.codriver_belt || "ignore";
-      el("gt-drv-age").value = gt.driver_age || "ignore";
-      el("gt-drv-gender").value = gt.driver_gender || "ignore";
-      state.gtIntervals = Array.isArray(gt.hand_intervals)
-        ? gt.hand_intervals.map((x) => ({ start: Number(x.start), end: Number(x.end) }))
-        : [];
-      el("gt-saved-hint").textContent = `已录入片段真值（更新于 ${gt.updated_at || "基准集"}）`;
-    } else {
-      state.gtIntervals = [];
-      el("gt-saved-hint").textContent = "当前片段尚未录入真值（默认仅展示7帧投票跳变抑制率）";
+  function ratio(value, hits, total, missing) {
+    return value == null ? "— " + missing : percentage(value) + " (" + hits + "/" + total + ")";
+  }
+
+  function showDetail(key) {
+    const panel = el("ev-detail");
+    detailKey = key;
+    panel.hidden = !key;
+    detailButtons.forEach(btn => btn.setAttribute("aria-expanded", String(btn.dataset.detail === key)));
+    if (!key) return;
+
+    const ev = shownEval;
+    const table = el("ev-table");
+    table.replaceChildren();
+    function row(values, header = false) {
+      const tr = table.insertRow();
+      values.forEach((value, i) => {
+        const cell = document.createElement(header || !i ? "th" : "td");
+        if (header || !i) cell.scope = header ? "col" : "row";
+        cell.textContent = value;
+        tr.appendChild(cell);
+      });
+      return tr.cells;
     }
+    if (key === "belt") {
+      const names = ["规范系好", "未系", "仅腰带"];
+      const unknown = ev.belt_matrix.some(line => line[3]);
+      el("ev-detail-title").textContent = "安全带三态混淆矩阵";
+      row(["真值 ↓／预测 →", ...names, ...(unknown ? ["未输出"] : []), "样本数", "召回率", "F1"], true);
+      names.forEach((name, i) => {
+        const cells = row([name, ...ev.belt_matrix[i].slice(0, unknown ? 4 : 3),
+          ev.belt_support[i], percentage(ev.belt_recall_pct[i]), percentage(ev.belt_f1_pct[i])]);
+        cells[i + 1].className = "correct";
+        if (i === 2) cells[1].className = "risk";
+      });
+      el("ev-explain").textContent = "按已检出且有系带真值的座位帧统计。绿色为判对数，黄色为仅腰带误判成规范系好的次数。三类真值齐全时，将各类 F1 等权平均。";
+    } else {
+      const seat = key === "seat";
+      el("ev-detail-title").textContent = seat ? "分座位占用识别" : "分座位属性准确率";
+      row(seat ? ["座位", "在座检出率", "空座误报率"] : ["座位", "年龄段", "性别"], true);
+      for (const [role, name] of [["driver", "主驾"], ["codriver", "副驾"]]) {
+        const s = ev.seat_counts[role];
+        row(seat ? [name, ratio(s.occupant_det_rate_pct, s.detected, s.occupied, "无在座样本"),
+          ratio(s.empty_seat_fpr_pct, s.false_occupied, s.empty, "无空座样本")]
+          : [name, ratio(s.age_accuracy_pct, s.age_hits, s.age_total, "无有效样本"),
+            ratio(s.gender_accuracy_pct, s.gender_hits, s.gender_total, "无有效样本")]);
+      }
+      el("ev-explain").textContent = seat ? "每帧每个座位各计一次。检出率以真实在座数为分母，误报率以真实空座数为分母。"
+        : "仅计入真值与预测均有效的属性。年龄段和性别分别计数，总准确率按全部参评属性的判对数计算。";
+    }
+  }
+
+  detailButtons.forEach(btn => btn.addEventListener("click", () => {
+    showDetail(detailKey === btn.dataset.detail ? null : btn.dataset.detail);
+    if (detailKey) el("ev-detail").focus();
+  }));
+  el("ev-close").addEventListener("click", () => {
+    document.querySelector('.eval-grid [aria-expanded="true"]').focus();
+    showDetail(null);
+  });
+
+  function renderMetrics(ev) {
+    shownEval = ev;
+    const summary = ev.clip_count != null;
+    el("ev-summary").setAttribute("aria-pressed", String(summary));
+    el("ev-current").setAttribute("aria-pressed", String(!summary));
+    el("ev-scope-note").textContent = summary ? ev.clip_count + " 段 · " + ev.frame_count + " 帧 · 仅汇总已保存真值"
+      : ev.frame_count + " 帧 · " + (ev.has_gt ? "已标注" : "未标注");
+    const put = (key, value) => { el("ev-" + key).textContent = value; };
+    const hasLabels = ev.has_gt && ev.seat_counts;
+    const count = (key, value, hits, total, empty) => put(key, hasLabels ? ratio(value, hits, total, empty) : "—");
+    put("occ-rate", "检出 " + (hasLabels ? ratio(ev.occupant_det_rate_pct, ev.detected, ev.occupied, "无在座样本") : "—"));
+    put("empty-fpr", "误报 " + (hasLabels ? ratio(ev.empty_seat_fpr_pct, ev.false_occupied, ev.empty, "无空座样本") : "—"));
+    count("attr-acc", ev.attr_accuracy_pct, ev.attr_hits, ev.attr_total, "无有效属性");
+    if (ev.attr_total) {
+      const active = Object.values(ev.seat_counts).map(seat => seat.age_total + seat.gender_total > 0);
+      if (!active[0] || !active[1]) el("ev-attr-acc").textContent += active[0] ? " · 仅主驾" : " · 仅副驾";
+    }
+    count("belt-acc", ev.belt_accuracy_pct, ev.belt_hits, ev.belt_total, "无系带样本");
+    put("macro", ev.belt_macro_f1_pct == null && hasLabels
+      ? "— 真值覆盖 " + ev.belt_support.filter(Boolean).length + "/3 类" : percentage(ev.belt_macro_f1_pct));
+    count("waist", ev.waist_as_fastened_pct, ev.belt_matrix?.[2][0], ev.belt_support?.[2], "无仅腰带样本");
+    const flips = "(" + ev.belt_raw_flips + "→" + ev.belt_voted_flips + ")";
+    put("flip-red", !ev.frame_count ? "—" : percentage(ev.belt_flip_reduction_pct) + " " + flips);
+    count("hand-rec", ev.hand_interval_recall_pct, ev.hand_hits, ev.gt_hand_intervals, "无真值事件");
+    count("hand-prec", ev.hand_interval_precision_pct, ev.hand_hits, ev.predicted_hand_intervals, "无预测告警");
+    count("tiou", ev.hand_tiou_pct, ev.hand_intersection_frames, ev.hand_union_frames, "无有效区间");
+    put("latency", ev.first_alert_latency_ms == null ? "—" : ev.first_alert_latency_ms + " ms (" + ev.latency_count + " 次均值)");
+    put("far", ev.far_per_min == null ? "—" : ev.far_per_min + " 次/分 (" + ev.hand_false_triggers + " 次 / " + ev.normal_seconds + " s)");
+    const range = ev.pose_reduction_range;
+    put("pose-red", range ? range.join("% ~ ") + "%（各片范围）" : ev.pose_jitter_reduction_pct == null ? "—"
+      : percentage(ev.pose_jitter_reduction_pct) + " (" + ev.pose_raw_jitter_px + "→" + ev.pose_smooth_jitter_px + " px)");
+    detailButtons.forEach(btn => { btn.disabled = !hasLabels; });
+    showDetail(hasLabels ? detailKey : null);
+  }
+
+  el("ev-current").addEventListener("click", () => {
+    ++summaryRequest;
+    const ev = state.evalCache[state.currentClip?.id];
+    if (ev) renderMetrics(ev);
+  });
+  el("ev-summary").addEventListener("click", async () => {
+    const request = ++summaryRequest;
+    try {
+      const resp = await apiFetch("/api/eval/summary");
+      if (!resp.ok) throw new Error();
+      const summary = await resp.json();
+      if (request === summaryRequest) renderMetrics(summary);
+    } catch (_) {
+      if (request === summaryRequest) toast("汇总加载失败，请重试", "danger");
+    }
+  });
+
+  function applyEvalResultToUI(ev) {
+    ++summaryRequest;
+    renderMetrics(ev);
+    const gt = ev.gt;
+    for (const [id, role] of [["drv", "driver"], ["cod", "codriver"]]) {
+      el("gt-" + id + "-present").value = String(gt?.[role + "_present"] ?? (id === "drv"));
+      for (const field of ["belt", "age", "gender"]) {
+        el("gt-" + id + "-" + field).value = gt?.[role + "_" + field] || "ignore";
+      }
+    }
+    if (gt && typeof gt.flip_seats === "boolean" && gt.flip_seats !== state.flipSeats) {
+      el("tog-flip").checked = gt.flip_seats;
+      el("tog-flip").dispatchEvent(new Event("change"));
+    }
+    state.gtIntervals = (gt?.hand_intervals || []).map(x => ({ start: Number(x.start), end: Number(x.end) }));
+    el("gt-saved-hint").textContent = gt ? "当前片段真值 · " + (gt.updated_at || "基准集") : "当前片段尚未标注，仅展示时序稳定性";
+    el("btn-save-gt").disabled = !ev.frame_count;
     renderGtIntervalPills();
     renderTimelineHeatmap();
   }
 
   async function loadEvalForClip(clipId) {
-    if (state.evalCache[clipId]) {
-      if (state.currentClip && state.currentClip.id === clipId) {
-        applyEvalResultToUI(state.evalCache[clipId]);
-      }
-      return;
-    }
+    const token = state.selectToken;
     try {
-      const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`);
-      if (!resp.ok) return;
-      const ev = await resp.json();
-      state.evalCache[clipId] = ev;
-      if (state.currentClip && state.currentClip.id === clipId) {
-        applyEvalResultToUI(ev);
+      let ev = state.evalCache[clipId];
+      if (!ev) {
+        const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`);
+        if (!resp.ok) throw new Error();
+        ev = await resp.json();
+        if (token !== state.selectToken) return;
+        state.evalCache[clipId] = ev;
       }
-    } catch (_) {}
+      applyEvalResultToUI(ev);
+    } catch (_) {
+      if (token === state.selectToken) el("gt-saved-hint").textContent = "真值加载失败，请重新选择片段";
+    }
   }
 
   function currentPlayTimeSec() {
@@ -2041,6 +2135,10 @@
     const b = Number(el("iv-end-input").value || 0);
     const s = Math.min(a, b);
     const e = Math.max(a, b);
+    if (s < 0 || e > state.currentClip?.duration) {
+      toast("标注区间超出当前视频时长", "warning");
+      return;
+    }
     if (e - s < 0.15) {
       toast("起止间隔需大于 0.15 秒", "warning");
       return;
@@ -2053,7 +2151,11 @@
 
   el("btn-save-gt").addEventListener("click", async () => {
     if (!state.currentClip) return;
+    const clipId = state.currentClip.id;
+    const token = state.selectToken;
     const body = {
+      codriver_age: el("gt-cod-age").value,
+      codriver_gender: el("gt-cod-gender").value,
       driver_present: el("gt-drv-present").value === "true",
       codriver_present: el("gt-cod-present").value === "true",
       driver_belt: el("gt-drv-belt").value,
@@ -2063,16 +2165,24 @@
       flip_seats: state.flipSeats,
       hand_intervals: state.gtIntervals
     };
-    const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(state.currentClip.id)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    if (resp.ok) {
+    el("btn-save-gt").disabled = true;
+    try {
+      const resp = await apiFetch(`/api/eval/clip/${encodeURIComponent(clipId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!resp.ok) throw new Error();
       const ev = await resp.json();
-      state.evalCache[state.currentClip.id] = ev;
-      applyEvalResultToUI(ev);
-      toast("前排真值已保存，各项评测指标已更新", "success");
+      state.evalCache[clipId] = ev;
+      if (token === state.selectToken) {
+        applyEvalResultToUI(ev);
+        toast("已保存并重算当前片段指标", "success");
+      }
+    } catch (_) {
+      toast("真值保存失败，请检查区间和网络连接", "danger");
+    } finally {
+      if (token === state.selectToken) el("btn-save-gt").disabled = false;
     }
   });
 

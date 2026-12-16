@@ -41,7 +41,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 | 协作板块 | 当前已达标核心指标 | 建议代码目录与文件 | 指南与更新记录 | GitHub 交流专帖 |
 | :--- | :--- | :--- | :--- | :--- |
 | **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py) | [查看 01 板块详情 ↓](#module-01) | [💬 进入 #26 交流帖](https://github.com/white-0216/cabin-detection/issues/26) |
-| **02 · 测试与评价指标** | `34 项单测 + 10 项浏览器回归 · 检出 100%` | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块详情 ↓](#module-02) | [💬 进入 #27 交流帖](https://github.com/white-0216/cabin-detection/issues/27) |
+| **02 · 测试与评价指标** | `12 项指标 · 五段回放 Macro-F1 93.64%` | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块详情 ↓](#module-02) | [💬 进入 #27 交流帖](https://github.com/white-0216/cabin-detection/issues/27) |
 | **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | [`engine/llm_copilot.py`](./engine/llm_copilot.py) | [查看 03 板块详情 ↓](#module-03) | [💬 进入 #28 交流帖](https://github.com/white-0216/cabin-detection/issues/28) |
 | **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | [`web/index.html`](./web/index.html)、[`web/js/`](./web/js/)、[`web/styles/cockpit.css`](./web/styles/cockpit.css) | [查看 04 板块详情 ↓](#module-04) | [💬 进入 #29 交流帖](https://github.com/white-0216/cabin-detection/issues/29) |
 
@@ -88,11 +88,31 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 - **成员互动与进度登记**：[💬 进入 02 板块 GitHub 交流专帖（#27，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/27) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/)（特性分支可参考：`feat/eval-metrics-xxx`）
 - **目前已打通的基础能力**：
-  - 内置 5 段车内正视广角基准片库及示例真值文件（`data/eval/*_gt.json`），支持十项核心指标自动核算与 `CSV` 导出；
+  - 内置 5 段车内正视广角基准片库及示例真值文件（`data/eval/*_gt.json`），支持十二项核心指标自动核算与 `CSV` 导出；
   - 沉淀树莓派 5 CPU FP16 与 V3D Vulkan GPU 精度/延迟实测对比报告（[`../docs/validation/pi-inference-comparison.md`](../docs/validation/pi-inference-comparison.md)）；
-  - 建立防冗余工程开发测试规范，覆盖 34 项离线单测与 10 项无头 Edge 浏览器端到端回归，网页端免硬件 MP4 上传与区间真值打标已就绪。
+  - 建立防冗余工程开发测试规范，覆盖离线单测与浏览器端到端回归，网页端免硬件 MP4 上传与区间真值打标已就绪。
+
+#### 如何复核十二项指标
+
+在「研发协作与评测台 → 真值打标与十二项指标核算」选择片段。按实际座位选择在座状态、安全带、年龄段和性别，无法确认的分类选「不参与统计」。座位与属性标签作用于整段，状态变化时请先分段。抬手按秒标注，可录入多个区间。保存后重算当前片段。切换「已标注片段汇总」只读取已保存的真值，表单仍编辑所选片段。
+
+| 评测项 | 计算与复核方法 |
+| --- | --- |
+| 1. 前排座位占用识别 | 每帧每席计一次。检出数 / 真实在座数，空座误报数 / 真实空座数。可展开主副驾明细。 |
+| 2. 乘员属性准确率 | 已检出的在座乘员按年龄段、性别分别计数，仅统计真值和输出都有效的属性。总判对数 / 参评属性数。旧真值缺少副驾属性时不计该项。 |
+| 3–5. 安全带三态准确率、Macro-F1、仅腰带误判为规范系好率 | 对已检出且真值有效的在座样本，按真值行、预测列累加。未输出单列计错。准确率为对角线之和 / 总数。每类 F1 为 2 × 对角格 /（行和 + 对应预测列和）。三类真值齐全时求等权平均。仅腰带行的规范系好格 / 该行总数即特定误判率。 |
+| 6–7. 投票抑抖率、骨架跳变抑制率 | 1 − 处理后 / 处理前。安全带按片段、座位独立统计翻转次数，跳过未知，跨片不连接。骨架取回放记录的像素跳变量，汇总显示各片有效抑制率范围。 |
+| 8–9. 危险手势事件召回率、精确率 | 预测告警起点落在标注区间 [起点, 终点) 内按时间顺序一对一匹配。命中数分别除以标注数、预测数。重复触发降低精确率。 |
+| 10. 时间交并比 | 真值两端各扩 0.05 秒后按帧求交集 / 并集。汇总先累计帧数，长事件影响更大。 |
+| 11. 常态误触发频率 | 主驾在座时，真值区间外新告警数 / 正常分钟数。正常时长扣除所有真值区间的并集。 |
+| 12. 首次告警延迟 | 沿用重叠口径。每个有重叠告警的真值区间，取首个重叠告警起点减标注起点，负值记零，按有效区间求均值。 |
+
+分母为零显示「—」。单片接口保留 `GET/POST /api/eval/clip/{id}`，汇总使用 `GET /api/eval/summary`。导出 `/api/eval/export.csv` 保留原有列，追加分项计数、混淆矩阵及分类指标。末行 `summary` 仅含有真值的非空片段（含已标注上传视频），自行汇总时请排除此行，避免重复计数。
+
+**复核示例**　使用提交 `6d34482` 的五段预置回放与随附标注，未重新运行模型。1,670 帧中有 1,682 个有效安全带座位帧，准确率 97.50%（1,640/1,682），Macro-F1 93.64%，仅腰带误判为规范系好 0/87。三次抬手对应三次告警，正常在座时长仅 25.3 秒。副驾属性未标注。可在仓库根目录运行 `python -m unittest discover -s cabin-platform/tests -v` 复核。上述数据仅描述这五段样例。
+
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
-  - *完善指标体系定义*：可结合行业标准（如 Euro NCAP、GB 47955）与课程要求调研，对下方初步构想的六类指标进行筛选、修订或补充（例如补充宏平均 `F1`、`mAP@0.5`、`PCK@0.2` 等脚本）。
+  - *完善指标体系定义*：可结合行业标准（如 Euro NCAP、GB 47955）与课程要求调研，对下方初步构想的六类指标进行筛选、修订或补充（例如补充`mAP@0.5`、`PCK@0.2` 等脚本）。
   - *构建边界场景测试集*：可按需收集或拍摄强逆光、夜间红外、戴墨镜/口罩、冬衣与安全带同色遮挡等边界视频片段，通过平台上传打标分析鲁棒性。
   - *消融与对比实验分析*：可围绕滑窗投票/骨骼防抖前后、或推理加速前后的指标变化整理实验对照数据。
 - **历次更新记录（每次更新内容）**：
@@ -257,4 +277,4 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 ## 三、内置基准集基线快照附录
 
-五段内置正视基准片库的场景说明与当前十项自动核算基线数据，可参考附录：[研发协作分工与六维评价指标方案.md](./研发协作分工与六维评价指标方案.md)。工程开发与测试防冗余规范统一见仓库 [docs/development.md](../docs/development.md)。
+五段内置正视基准片库的场景说明与早期十项指标基线数据，可参考附录：[研发协作分工与六维评价指标方案.md](./研发协作分工与六维评价指标方案.md)。工程开发与测试防冗余规范统一见仓库 [docs/development.md](../docs/development.md)。

@@ -9,7 +9,7 @@
 | 使用场景 | 怎么操作 | 能看到什么 |
 | --- | --- | --- |
 | 回看已有演示 | 在「座舱感知演示台」选择录像并拖动时间轴 | 同一帧的原片与双席数字孪生画面，可以对照乘员姿态、安全带状态和事件发生时刻。 |
-| 用自己的视频测试 | 在「研发协作与评测台」选择「免硬件视频上传推理」，上传 MP4 | 系统对上传的视频重新推理。进入「真值打标与十项指标核算」标注区间后，可以比较预测与人工标注。 |
+| 用自己的视频测试 | 在「研发协作与评测台」选择「免硬件视频上传推理」，上传 MP4 | 系统对上传的视频重新推理。进入「真值打标与十二项指标核算」标注区间后，可以比较预测与人工标注。 |
 | 在车载屏上看实时结果 | 给树莓派 5 接入 USB 摄像头，在车载屏选择「实时摄像头推理」 | 可以实时查看当前帧和推理耗时。通过网线直连的电脑也可抓拍；公网演示站提供回放和上传评测。 |
 
 <a id="双席数字孪生演示车载屏与四板块评测平台cabin-platform"></a>
@@ -36,7 +36,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 | 协作板块 | 当前已达标核心指标 | 负责代码领地 | 指南与完整更新记录 | GitHub 组员交流专帖 |
 | :--- | :--- | :--- | :--- | :--- |
 | **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | `cabin-platform/engine/local_infer.py` · `accel_backends.py` · `pi_bridge.py` | [01 板块指南与 8 条更新记录](cabin-platform/README.md#module-01) | [💬 进入 #26 交流与同步](https://github.com/white-0216/cabin-detection/issues/26) |
-| **02 · 测试与评价指标** | `34 项单测 + 10 项浏览器回归 · 检出 100%` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
+| **02 · 测试与评价指标** | `12 项指标 · 五段回放 Macro-F1 93.64%` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
 | **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | `cabin-platform/engine/llm_copilot.py` | [03 板块指南与更新记录](cabin-platform/README.md#module-03) | [💬 进入 #28 交流与同步](https://github.com/white-0216/cabin-detection/issues/28) |
 | **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | `cabin-platform/web/index.html` · `web/js/` · `web/styles/` | [04 板块指南与 8 条更新记录](cabin-platform/README.md#module-04) | [💬 进入 #29 交流与同步](https://github.com/white-0216/cabin-detection/issues/29) |
 

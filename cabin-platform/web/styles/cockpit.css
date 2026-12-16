@@ -742,14 +742,14 @@ html, body {
 
 .eval-layout {
   display: grid;
-  grid-template-columns: 1.05fr 1fr;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: var(--tanwei-space-6);
   align-items: start;
 }
 
 .eval-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   background: color-mix(in srgb, var(--tanwei-color-aurum) 30%, transparent);
   border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 34%, transparent);
@@ -757,8 +757,35 @@ html, body {
   overflow: hidden;
 }
 
-.eval-grid-10 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.eval-layout > *, .gt-form-grid > * { min-width: 0; }
+.eval-scope { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.eval-scope [aria-pressed="true"] { color: #a6e2fa; background: #163448; border-color: #6da8c8; }
+.eval-link:disabled { color: #8896ae; cursor: default; }
+.eval-link {
+  cursor: pointer;
+  padding: 3px 0;
+  background: transparent;
+  border: 0;
+  color: #8ed4f1;
+  font: inherit;
+  font-size: 13px;
+  align-self: flex-start;
+  margin-top: auto;
+}
+.eval-link:hover, .eval-link[aria-expanded="true"] { text-decoration: underline; }
+#ev-close { margin-left: auto; }
+#ev-detail { padding: 12px; border: 1px solid #425166; border-radius: 6px; scroll-margin: 16px; }
+.eval-scroll { overflow-x: auto; margin: 10px 0; }
+#ev-table { width: 100%; font-size: 13px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#ev-table :is(th, td) { padding: 8px 5px; white-space: nowrap; text-align: right; border-bottom: 1px solid #334054; }
+#ev-table th:first-child { text-align: left; }
+#ev-table .correct { background: #12342e; color: #90e4be; }
+#ev-table .risk { background: #43321c; color: #ffcb77; }
+#ev-explain { color: #bac7d8; font-size: 13px; line-height: 1.65; margin: 0; }
+@media (max-width: 600px) {
+  .eval-grid { grid-template-columns: 1fr; }
+  .eval-layout { grid-template-columns: minmax(0, 1fr); }
+  #eval-clip-select { max-width: 100%; }
 }
 
 /* 顶部四板块选择切换器 + 单板块清爽两栏专注视图 */

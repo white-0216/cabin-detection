@@ -128,11 +128,11 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
             {"label": "docs/validation/", "url": f"{GITHUB_REPO_URL}/tree/main/docs/validation"},
         ],
-        "metric_value": "34 项单测 + 10 项浏览器回归 · 检出 100%",
+        "metric_value": "12 项指标 · 五段回放 Macro-F1 93.64%",
         "done_items": [
-            "内置 5 段车内正视基准视频、真值与 10 项核心指标自动核算导出",
+            "内置 5 段车内正视基准视频、真值与 12 项指标自动核算，支持混淆矩阵与汇总导出",
             "沉淀树莓派 5 CPU FP16 与 V3D Vulkan GPU 精度/延迟实测对比报告",
-            "建立防冗余开发测试规范，覆盖 34 项离线单测与 10 项无头 Edge 端到端回归",
+            "建立防冗余开发测试规范，覆盖离线单测与浏览器端到端回归",
             "上线六类评价指标初步构想表，支持免硬件 MP4 上传与区间真值打标",
         ],
         "ref_directions": [

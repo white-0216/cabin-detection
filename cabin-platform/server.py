@@ -1096,6 +1096,10 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(CTX.evaluator.evaluate_clip(payload))
             return
 
+        if path == "/api/eval/summary":
+            self._send_json(CTX.evaluator.evaluate_summary(CTX.repo))
+            return
+
         if path == "/api/eval/export.csv":
             csv_text = CTX.evaluator.export_summary_csv(CTX.repo)
             self._send_bytes(
@@ -1215,8 +1219,14 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({}, 404)
                 return
             gt_in = self._read_json_body(256 * 1024)
-            if gt_in is None:
-                self._send_json({}, 400)
+            intervals = gt_in.get("hand_intervals", []) if gt_in is not None else None
+            if not isinstance(intervals, list) or not all(
+                isinstance(iv, dict)
+                and all(type(iv.get(k)) in (float, int) for k in ("start", "end"))
+                and 0 <= iv["start"] < iv["end"] <= payload["duration"]
+                for iv in intervals
+            ):
+                self._send_json({"error": "无效的抬手区间"}, 400)
                 return
             saved_gt = CTX.evaluator.save_ground_truth(clip_id, gt_in)
             self._send_json(CTX.evaluator.evaluate_clip(payload, saved_gt))
