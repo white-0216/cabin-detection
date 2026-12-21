@@ -727,7 +727,7 @@
       events.push(event);
       if (events.length > 5) events.shift();
     }
-    return kinds.join("|");
+    return kinds.map(kind => kind + "@" + active.get(kind).start).join("|");
   }
 
   function nextCue(manual) {
@@ -754,11 +754,13 @@
     const key = [risk, f[d + "_present"], f[p + "_present"], f[d + "_belt_status"],
       f[p + "_belt_status"], f[d + "_hand_side"], f[p + "_babyseat_present"]].join(":");
     if (!manual && key === s.key) return;
-    const alert = Boolean(risk && risk !== s.risk);
-    if (risk !== s.risk) window.speechSynthesis?.cancel();
+    if (risk !== s.risk) {
+      window.speechSynthesis?.cancel();
+      s.pendingAlert = Boolean(risk);
+    }
     s.risk = risk;
     s.key = key;
-    return { alert, manual, events: s.events.map(e => ({ ...e })) };
+    return { alert: s.pendingAlert, manual, events: s.events.map(e => ({ ...e })) };
   }
 
   async function runCopilotAnalysis() {
@@ -778,7 +780,9 @@
           mode: "local",
           frame,
           flip_seats: live ? false : state.flipSeats,
+          ...(Number.isFinite(frame.time) ? { recent_events: cue.events } : {
           recent_events: live ? [] : state.playbackEvents.slice(0, 24)
+          })
         })
       });
       if (!resp.ok) return;
@@ -792,6 +796,8 @@
       el("copilot-provider").textContent = res.provider || "规则基线";
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
+      // Only the latest local response consumes the pending announcement.
+      cueState.pendingAlert = false;
       voice.title = res.reasons.join(" · ");
       if (!res.voice_prompt) voice.textContent = "";
       if (cue.alert && !cue.manual && res.voice_prompt && window.speechSynthesis && window.SpeechSynthesisUtterance) {
