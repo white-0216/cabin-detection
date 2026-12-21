@@ -697,6 +697,8 @@
   let cueState;
 
   function resetCue() {
+    if (panel.open) panel.close();
+    askButton.disabled = true;
     ++analysisRequest;
     cueState = null;
     window.speechSynthesis?.cancel();
@@ -794,6 +796,7 @@
           ? "var(--tanwei-color-danger)"
           : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
       el("copilot-provider").textContent = res.provider || "规则基线";
+      configureAssistant(res.demo_mode);
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
       // Only the latest local response consumes the pending announcement.
@@ -837,6 +840,196 @@
     } catch (_) {}
   }
   el("btn-run-copilot").addEventListener("click", runCopilotAnalysis);
+
+  // This panel reads a snapshot. Its responses never update the alert or TTS.
+  const askButton = document.createElement("button");
+  askButton.id = "copilot-open";
+  askButton.className = "ctrl-btn";
+  askButton.textContent = "问答与复盘";
+  askButton.disabled = true;
+  el("btn-run-copilot").after(askButton);
+  const panel = document.createElement("dialog");
+  panel.id = "cabin-assistant";
+  panel.setAttribute("aria-labelledby", "assistant-name");
+  panel.innerHTML = `
+    <style>
+      #cabin-assistant {width:min(840px,95vw);max-height:92vh;padding:22px 24px;
+        color:#edf1f8;background:#0d141f;border:1px solid #394455;border-radius:15px;
+        font:14px/1.65 var(--tanwei-font-sans,sans-serif);box-shadow:0 20px 80px #0009}
+      #cabin-assistant [hidden] {display:none}
+      #cabin-assistant::backdrop {background:#030711b8;backdrop-filter:blur(4px)}
+      #cabin-assistant header,#cabin-assistant footer,#cabin-assistant form {display:flex;align-items:center;gap:8px}
+      #cabin-assistant header {justify-content:space-between}
+      #cabin-assistant h2 {font-size:20px;margin:0}
+      #cabin-assistant small {display:block;color:#acb9ca;font-size:12px}
+      #cabin-assistant button {font:inherit;line-height:1.4;padding:7px 11px}
+      #cabin-assistant button:hover {border-color:#efc472}
+      #cabin-assistant nav,#assistant-links {display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+      #cabin-assistant [aria-pressed=true] {background:#31291f;border-color:#d4ae69;color:#ffdc98}
+      #assistant-grid {display:grid;grid-template-columns: 36% 1fr;gap:12px}
+      #assistant-grid section {border:1px solid #2e3948;background:#111c2b;border-radius:10px;padding:16px;min-width:0}
+      #assistant-grid b {color:#f2c677;font-size:13px}
+      #assistant-grid p {white-space:pre-line;margin:5px 0 12px;overflow-wrap:anywhere}
+      #assistant-question {color:#9ec8f6;font-size:13px}
+      #assistant-answer {font-size:16px}
+      #assistant-links {margin-bottom:0}
+      #assistant-links button,#assistant-links span {font-size:12px;color:#b8d8ff;white-space:nowrap}
+      #assistant-links span {background:#202e42;border-radius:5px;padding:4px 8px}
+      #cabin-assistant footer {margin:15px 0 10px;flex-wrap:wrap}
+      #cabin-assistant footer button {font-size:13px}
+      #cabin-assistant input {flex:1;min-width:0;padding:10px 12px;background:#070d16;border:1px solid #445268;
+        font:inherit;color:inherit;border-radius:7px}
+      #cabin-assistant form button {background:#f0c679;color:#17202e;font-weight:600;padding:11px 17px}
+      #assistant-notice {margin-top:10px}
+      @media(max-width:620px){#assistant-grid{grid-template-columns:1fr}#cabin-assistant{padding:14px}}
+    </style>
+    <header>
+      <div><h2 id="assistant-name">座舱问答与复盘</h2><small id="assistant-source"></small></div>
+      <button class="ctrl-btn" id="assistant-close">关闭</button>
+    </header>
+    <nav>
+      <button class="ctrl-btn" id="assistant-video">当前画面</button>
+      <button class="ctrl-btn" id="assistant-sample" hidden>并发示例 · 模拟数据</button>
+    </nav>
+    <div id="assistant-grid">
+      <section>
+        <b>本地规则</b>
+        <p id="assistant-label"></p>
+        <small>判定依据</small><p id="assistant-facts"></p>
+        <small>处置建议</small><p id="assistant-actions"></p>
+      </section>
+      <section aria-live="polite">
+        <b id="assistant-origin"></b>
+        <p id="assistant-question"></p>
+        <p id="assistant-answer"></p>
+        <small id="assistant-hint"></small>
+        <div id="assistant-links"></div>
+      </section>
+    </div>
+    <footer>
+      <button class="ctrl-btn" id="assistant-review">刚才发生了什么？</button>
+      <button class="ctrl-btn" id="assistant-explain">综合解释</button>
+      <button class="ctrl-btn" data-ask>抬手中间停过吗？</button>
+      <button class="ctrl-btn" data-ask>那副驾呢？</button>
+    </footer>
+    <form id="assistant-form">
+      <input id="assistant-input" maxlength="300" autocomplete="off" aria-label="输入问题"
+        placeholder="试问「主驾抬手几次？」或「他在打电话吗？」" required>
+      <button class="ctrl-btn" type="submit">提问</button>
+    </form>
+    <small id="assistant-notice"></small>`;
+  document.body.append(panel);
+
+  let assistantSeq = 0;
+  let snapshot, sample, focus, demoMode;
+  function configureAssistant(mode) {
+    demoMode = mode;
+    askButton.disabled = false;
+    askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : "问答与复盘";
+  }
+
+  function showAssistantResult(result, input, synthetic) {
+    const a = result.assistant;
+    const current = result.reasons.slice(0, result.reasons.length - result.review.length);
+    el("assistant-label").textContent = result.risk_label;
+    el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
+    el("assistant-facts").textContent = current.join("\n");
+    el("assistant-actions").textContent = result.actions.join("\n") || "暂无";
+    el("assistant-origin").textContent = a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
+      a.validation === "local" ? "本地事实摘要" : "模拟解析不可用 · 本地摘要";
+    el("assistant-answer").textContent = a.answer;
+    if (a.focus !== "all" && !a.insufficient_evidence) focus = a.focus;
+    const canSeek = !synthetic && !input.live;
+    el("assistant-hint").textContent = !a.evidence_ids.length ? "" :
+      canSeek ? "点击时间回看原片" : "相关记录 · 仅显示时间";
+    for (const event of result.evidence) {
+      if (!a.evidence_ids.includes(event.id)) continue;
+      const link = document.createElement(canSeek ? "button" : "span");
+      const label = result.review[result.evidence.indexOf(event)].split(" · ")[0];
+      link.textContent = label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
+      if (canSeek) {
+        link.className = "ctrl-btn";
+        link.onclick = () => {
+          panel.close();
+          seekToFrameIndex(findFrameIndexByTime(state.currentClip.frames, event.start));
+        };
+      }
+      el("assistant-links").append(link);
+    }
+  }
+
+  async function ask(mode, question = "") {
+    const seq = ++assistantSeq;
+    const synthetic = el("assistant-sample").getAttribute("aria-pressed") === "true";
+    el("assistant-question").textContent = question || (mode === "review" ? "刚才发生了什么？" : "当前有哪些风险，需要先关注什么？");
+    el("assistant-links").replaceChildren();
+    el("assistant-hint").textContent = "";
+    el("assistant-origin").textContent = demoMode === "mock" ? "模拟问答" : "本地摘要";
+    el("assistant-answer").textContent = "正在核对记录…";
+    try {
+      if (synthetic && !sample) {
+        const resp = await apiFetch("/api/demo/concurrent");
+        if (!resp.ok) throw Error("sample");
+        sample = await resp.json();
+      }
+      if (!panel.open || seq !== assistantSeq) return;
+      const input = synthetic ? sample : snapshot;
+      const response = await apiFetch("/api/copilot/analyze", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ frame: input.frame, recent_events: input.recent_events,
+          flip_seats: input.flip_seats, mode, question, previous_focus: focus })
+      });
+      if (!response.ok) throw Error("assistant");
+      const result = await response.json();
+      if (!panel.open || seq !== assistantSeq) return;
+      showAssistantResult(result, input, synthetic);
+    } catch (_) {
+      if (seq === assistantSeq) el("assistant-answer").textContent = "暂时无法读取记录，请重试。";
+    }
+  }
+
+  function selectEvidence(synthetic) {
+    focus = null;
+    el("assistant-input").value = "";
+    el("assistant-video").setAttribute("aria-pressed", String(!synthetic));
+    el("assistant-sample").setAttribute("aria-pressed", String(synthetic));
+    el("assistant-source").textContent = synthetic ? "模拟数据 · 主驾抬手与副驾仅系腰带 · 不影响原片" :
+      (snapshot.live ? "实时快照" : snapshot.title) + " · 截至 " + formatSec(snapshot.frame.time);
+    for (const key of ["label","facts","actions"]) el("assistant-" + key).textContent = "—";
+    ask(synthetic ? "explain" : "review");
+  }
+
+  askButton.onclick = () => {
+    const live = !liveImg.hidden;
+    const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
+    if (!frame || !cueState || cueLoading) return;
+    if (!live) video.pause();
+    snapshot = { frame, live, title: state.currentClip?.title, flip_seats: !live && state.flipSeats,
+      recent_events: cueState.events.map(e => ({ ...e })) };
+    const simulated = demoMode === "mock";
+    el("assistant-sample").hidden = !demoMode;
+    el("assistant-notice").textContent = (simulated ?
+      "离线模拟：关键词匹配问题，按遥测组句，未接入真实模型。" :
+      "本地规则模式，仅提供复盘与综合解释。") + " 仅使用当前画面及最近 5 条事件。";
+    el("assistant-form").hidden = !simulated;
+    panel.querySelectorAll("[data-ask]").forEach(btn => btn.hidden = !simulated);
+    panel.showModal();
+    selectEvidence(false);
+  };
+  el("assistant-close").onclick = () => panel.close();
+  panel.onclose = () => { ++assistantSeq; snapshot = null; };
+  panel.onkeydown = event => event.stopPropagation();
+  el("assistant-video").onclick = () => selectEvidence(false);
+  el("assistant-sample").onclick = () => selectEvidence(true);
+  el("assistant-review").onclick = () => ask("review");
+  el("assistant-explain").onclick = () => ask("explain");
+  panel.querySelectorAll("[data-ask]").forEach(btn => btn.onclick = () => ask("qa", btn.textContent));
+  el("assistant-form").onsubmit = event => {
+    event.preventDefault();
+    const input = el("assistant-input");
+    if (input.value.trim()) ask("qa", input.value.trim());
+    input.value = "";
+  };
 
   // =========================================================================
   // 极简分板块切换协作面板（每个人点选自己的板块：只看目前进度 · 下一步计划 · 历次更新）
