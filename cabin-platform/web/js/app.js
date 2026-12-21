@@ -938,14 +938,14 @@
     el("assistant-origin").textContent = a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
       a.validation === "local" ? "本地事实摘要" : "模拟解析不可用 · 本地摘要";
     el("assistant-answer").textContent = a.answer;
-    if (a.focus !== "all" && !a.insufficient_evidence) focus = a.focus;
+    if (!a.insufficient_evidence) focus = a.focus;
     const canSeek = !synthetic && !input.live;
     el("assistant-hint").textContent = !a.evidence_ids.length ? "" :
       canSeek ? "点击时间回看原片" : "相关记录 · 仅显示时间";
-    for (const event of result.evidence) {
+    for (const [i, event] of result.evidence.entries()) {
       if (!a.evidence_ids.includes(event.id)) continue;
       const link = document.createElement(canSeek ? "button" : "span");
-      const label = result.review[result.evidence.indexOf(event)].split(" · ")[0];
+      const label = result.review[i].split(" · ")[0];
       link.textContent = label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
       if (canSeek) {
         link.className = "ctrl-btn";
