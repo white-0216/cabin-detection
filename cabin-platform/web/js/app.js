@@ -352,6 +352,20 @@
       tf.dataset.alert = "none";
       banner.hidden = true;
     }
+
+    // Keep the alert text within the evidence available to the copilot.
+    if (!unfastenedWarn && !waistWarn &&
+        ((drvPresent && drvBelt !== "fastened") || (codPresent && codBelt !== "fastened"))) {
+      el("kpi-belt").textContent = "安全带待确认";
+      el("kpi-belt").style.color = "var(--tanwei-color-text-secondary)";
+    }
+    if (handAlert) {
+      banner.textContent = "主驾抬手告警";
+      el("kpi-gesture-sub").textContent = `检测到抬手 · 倾角 ${tiltDeg}°`;
+    } else if (drvPresent) {
+      el("kpi-gesture").textContent = "未触发抬手告警";
+    }
+    runCopilotAnalysis();
   }
 
   function activeHandIntervals(clip) {
@@ -423,6 +437,8 @@
   }
 
   async function selectClip(clipId) {
+    resetCue();
+    cueLoading = true;
     exitLiveSnapshotView();
     const reqToken = ++state.selectToken;
     ++summaryRequest;
@@ -475,6 +491,7 @@
     if (reqToken !== state.selectToken) return;
 
     state.currentClip = payload;
+    cueLoading = false;
     state.currentFrameIdx = 0;
     state.flipSeats = Boolean(payload.default_flip_seats);
     el("tog-flip").checked = state.flipSeats;
@@ -676,7 +693,77 @@
 
   // 大模型组主动关怀播报
   let analysisRequest = 0;
+  let cueLoading = false;
+  let cueState;
+
+  function resetCue() {
+    ++analysisRequest;
+    cueState = null;
+    window.speechSynthesis?.cancel();
+    for (const id of ["copilot-label", "copilot-voice", "copilot-provider"]) el(id).textContent = "";
+  }
+
+  // Keep independent belt episodes. An unknown observation ends the old episode.
+  function observeCue(f, driver, passenger) {
+    const kinds = [];
+    if (f[driver + "_present"] && f[driver + "_hand_raised"]) kinds.push("hand");
+    for (const [seat, raw] of [["driver", driver], ["codriver", passenger]]) {
+      const belt = f[raw + "_belt_status"];
+      if (f[raw + "_present"] && (belt === "unfastened" || belt === "waist_only")) {
+        kinds.push(seat + "_" + belt);
+      }
+    }
+    const { active, events } = cueState;
+    for (const [kind, event] of active) {
+      if (!kinds.includes(kind)) {
+        event.end = f.time;
+        active.delete(kind);
+      }
+    }
+    for (const kind of kinds) {
+      if (active.has(kind)) continue;
+      const event = { kind, start: f.time };
+      active.set(kind, event);
+      events.push(event);
+      if (events.length > 5) events.shift();
+    }
+    return kinds.join("|");
+  }
+
+  function nextCue(manual) {
+    const live = !liveImg.hidden;
+    const frames = state.currentClip?.frames;
+    const index = live ? state.liveSeq : state.currentFrameIdx;
+    const f = live ? state.liveFrame : frames?.[index];
+    if (!f || (!live && cueLoading)) return;
+    const source = (live ? "live" + state.liveRunEpoch : "clip" + state.selectToken) + ":" + state.flipSeats;
+    if (source !== cueState?.source || index < cueState.index || f.time < cueState.time) {
+      resetCue();
+      cueState = { source, index: -1, active: new Map(), events: [], risk: "" };
+    }
+    const s = cueState;
+    const flip = !live && state.flipSeats;
+    const d = flip ? "codriver" : "driver";
+    const p = flip ? "driver" : "codriver";
+    if (!live) {
+      for (let i = s.index + 1; i < index; ++i) observeCue(frames[i], d, p);
+    }
+    const risk = observeCue(f, d, p);
+    s.index = index;
+    s.time = f.time;
+    const key = [risk, f[d + "_present"], f[p + "_present"], f[d + "_belt_status"],
+      f[p + "_belt_status"], f[d + "_hand_side"], f[p + "_babyseat_present"]].join(":");
+    if (!manual && key === s.key) return;
+    const alert = Boolean(risk && risk !== s.risk);
+    if (risk !== s.risk) window.speechSynthesis?.cancel();
+    s.risk = risk;
+    s.key = key;
+    return { alert, manual, events: s.events.map(e => ({ ...e })) };
+  }
+
   async function runCopilotAnalysis() {
+    const cue = nextCue(arguments[0]?.type === "click");
+    if (!cue) return;
     const request = ++analysisRequest;
     const live = !liveImg.hidden && state.liveFrame;
     const frame = live
@@ -688,6 +775,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode: "local",
           frame,
           flip_seats: live ? false : state.flipSeats,
           recent_events: live ? [] : state.playbackEvents.slice(0, 24)
@@ -703,6 +791,43 @@
           : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
       el("copilot-provider").textContent = res.provider || "规则基线";
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
+      const voice = el("copilot-voice");
+      voice.title = res.reasons.join(" · ");
+      if (!res.voice_prompt) voice.textContent = "";
+      if (cue.alert && !cue.manual && res.voice_prompt && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+        const speech = new SpeechSynthesisUtterance(res.voice_prompt);
+        speech.lang = "zh-CN";
+        window.speechSynthesis.speak(speech);
+      }
+      // A later explanation may update the card, never speak the same warning twice.
+      if (!cue.manual && !(cue.alert && res.cloud_enabled)) return;
+      const reply = await apiFetch("/api/copilot/analyze", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ frame, flip_seats: live ? false : state.flipSeats,
+          recent_events: cue.events, mode: cue.manual ? "manual" : "auto" })
+      });
+      if (!reply.ok) return;
+      const detail = await reply.json();
+      if (request !== analysisRequest) return;
+      if (detail.source === "model") {
+        el("copilot-provider").textContent = detail.provider;
+        voice.textContent = detail.voice_prompt;
+      }
+      voice.title = detail.reasons.join(" · ");
+      if (cue.manual && detail.review.length) {
+        voice.textContent = "";
+        detail.evidence.forEach((event, i) => {
+          const link = document.createElement(live ? "span" : "button");
+          link.textContent = detail.review[i].split(" · ")[0] + " " + formatSec(event.start);
+          link.title = detail.review[i];
+          if (!live) {
+            link.type = "button";
+            link.className = "jump-pill";
+            link.onclick = () => seekToFrameIndex(findFrameIndexByTime(state.currentClip.frames, event.start));
+          }
+          voice.appendChild(link);
+        });
+      }
     } catch (_) {}
   }
   el("btn-run-copilot").addEventListener("click", runCopilotAnalysis);
@@ -1560,6 +1685,7 @@
   }
 
   function stopLiveLoop(releaseDevice, showPausedPrompt = false) {
+    resetCue();
     state.liveRunning = false;
     state.liveRunEpoch += 1;
     closeLiveEventSource();
@@ -1926,6 +2052,7 @@
     };
     es.onerror = () => {
       if (state.liveEventSource !== es) return;
+      resetCue();
       closeLiveEventSource();
       if (state.liveRunning && state.liveRunEpoch === runEpoch && state.captureEnabled) {
         state.liveLoopTimer = setTimeout(() => {
