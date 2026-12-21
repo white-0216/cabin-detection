@@ -759,6 +759,15 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             self.assertEqual(a["evidence_ids"], ["codriver_unfastened@0", "hand@533", "hand@1000"])
             for word in ("2 次", "0.53", "1.00", "已结束", "副驾未系安全带"):
                 self.assertIn(word, a["answer"])
+            self.assertIn("累计重叠 0.83 秒", cp.analyze_cockpit_context(dict(
+                frame=frame, recent_events=rows, mode="explain"))["assistant"]["answer"])
+            with patch.dict(cp.os.environ, {"CABIN_DEMO_MODE": "mock", "CABIN_LLM_API_KEY": "dummy",
+                                           "CABIN_LLM_BASE_URL": "http://127.0.0.1:1/v1"}):
+                empty = cp.analyze_cockpit_context(dict(
+                    frame=dict(time=2.23, driver_present=False, codriver_present=False),
+                    recent_events=rows[1:], mode="qa", question="How many hand raises?"))
+                self.assertIn("2 次", empty["assistant"]["answer"])
+                self.assertEqual(empty["voice_prompt"], "")
             send.assert_not_called()
 
     def test_copilot_assistant_preserves_local_alert_and_rejects_bad_references(self):
