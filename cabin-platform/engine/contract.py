@@ -165,6 +165,10 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
         "codriver_hand_raised": codriver_raised,
         "codriver_hand_side": codriver_side if codriver_raised and codriver_side in ("left", "right", "both") else None,
         "belt_warning": belt_warn,
+        "codriver_babyseat_present": (raw.get("codriver_babyseat_present")
+            if type(raw.get("codriver_babyseat_present")) is bool else None),
+        "driver_babyseat_present": (raw.get("driver_babyseat_present")
+            if type(raw.get("driver_babyseat_present")) is bool else None),
         "front_pose": compact_pose,
     }
 
