@@ -741,6 +741,75 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(_rule_based_copilot(frames[1], [], True)["risk_level"], "danger")
         self.assertNotEqual(_rule_based_copilot(frames[0], [], True)["risk_level"], "danger")
 
+    def test_copilot_review_separates_ended_and_ongoing_evidence(self):
+        import engine.llm_copilot as cp
+        frame = dict(time=2.23, driver_present=True, driver_hand_raised=False,
+                     driver_belt_status="fastened", codriver_present=True,
+                     codriver_belt_status="unfastened")
+        rows = [dict(kind="codriver_unfastened", start=0),
+                dict(kind="hand", start=.533, end=.633), dict(kind="hand", start=1, end=1.733),
+                dict(kind="hand", start=3)]
+        with patch.dict(cp.os.environ, {"CABIN_LLM_API_KEY": ""}), patch.object(cp, "post") as send:
+            status, result = self._post_json("/api/copilot/analyze", dict(
+                frame=frame, recent_events=rows, mode="review"))
+            self.assertEqual(status, 200)
+            self.assertEqual(result["risk_level"], "warning")
+            a = result["assistant"]
+            self.assertEqual(a["source"], "rules")
+            self.assertEqual(a["evidence_ids"], ["codriver_unfastened@0", "hand@533", "hand@1000"])
+            for word in ("2 次", "0.53", "1.00", "已结束", "副驾未系安全带"):
+                self.assertIn(word, a["answer"])
+            send.assert_not_called()
+
+    def test_copilot_assistant_preserves_local_alert_and_rejects_bad_references(self):
+        import engine.llm_copilot as cp
+        frame = dict(time=3.2, driver_present=True, driver_hand_raised=True,
+                     driver_belt_status="fastened", codriver_present=True,
+                     codriver_belt_status="waist_only")
+        rows = [dict(kind="codriver_waist_only", start=0), dict(kind="hand", start=3)]
+        payload = dict(frame=frame, recent_events=rows, mode="explain")
+        local = cp._rule_based_copilot(frame, rows, False)
+        decision = dict(intent="explain", focus="all", evidence_ids=["codriver_waist_only@0", "hand@3000"])
+        with patch.dict(cp.os.environ, {"CABIN_DEMO_MODE": "mock", "CABIN_LLM_API_KEY": "dummy",
+                                       "CABIN_LLM_BASE_URL": "http://127.0.0.1:1/v1"}), patch.object(cp, "post") as send:
+            for mode in ("auto", "manual"):
+                self.assertFalse(cp.analyze_cockpit_context(dict(payload, mode=mode))["cloud_enabled"])
+            send.assert_not_called()
+            for plan, source in [(decision, "simulation"), (dict(decision, evidence_ids=["hand@9000"]), "rules"),
+                                 (dict(decision, risk_level="normal"), "rules"), (dict(decision, focus=[]), "rules"),
+                                 (dict(decision, answer="invented"), "rules")]:
+                send.return_value = dict(status="received", raw=json.dumps(plan))
+                result = cp.analyze_cockpit_context(payload)
+                for field in cp.FIELDS:
+                    self.assertEqual(result[field], local[field])
+                a = result["assistant"]
+                self.assertEqual(a["source"], source)
+                self.assertEqual(a["evidence_ids"], decision["evidence_ids"])
+                self.assertNotIn("invented", a["answer"])
+                self.assertIn("主驾抬手", a["answer"])
+                self.assertIn("副驾仅系腰带", a["answer"])
+                self.assertIn("已持续 0.20 秒", a["answer"])
+
+    def test_copilot_qa_unsupported_and_offline_only(self):
+        import engine.llm_copilot as cp
+        payload = dict(frame=dict(time=1, driver_present=True, driver_hand_raised=True),
+                       mode="qa", question="Is this a phone call?", previous_focus="hand")
+        with patch.dict(cp.os.environ, {"CABIN_DEMO_MODE": "mock", "CABIN_LLM_API_KEY": "dummy",
+                                       "CABIN_LLM_BASE_URL": "https://example.invalid/v1"}):
+            a = cp.analyze_cockpit_context(payload)["assistant"]
+            self.assertEqual((a["source"], a["validation"]), ("rules", "invalid_endpoint"))
+            with patch.object(cp, "post") as send:
+                send.return_value = dict(status="received", raw=json.dumps(
+                    dict(intent="insufficient", focus="hand", evidence_ids=[])))
+                a = cp.analyze_cockpit_context(payload)["assistant"]
+                self.assertEqual(json.loads(send.call_args.args[-1][1]["content"])["previous_focus"], "hand")
+                self.assertTrue(a["insufficient_evidence"])
+                self.assertEqual(a["evidence_ids"], [])
+                self.assertIn("不足", a["answer"])
+                send.return_value = dict(status="timeout")
+                a = cp.analyze_cockpit_context(payload)["assistant"]
+                self.assertEqual((a["source"], a["validation"]), ("rules", "timeout"))
+
     def test_copilot_grounded_rules_and_history(self):
         import engine.llm_copilot as cp
 
