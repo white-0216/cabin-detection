@@ -741,6 +741,135 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(_rule_based_copilot(frames[1], [], True)["risk_level"], "danger")
         self.assertNotEqual(_rule_based_copilot(frames[0], [], True)["risk_level"], "danger")
 
+    def test_copilot_grounded_rules_and_history(self):
+        import engine.llm_copilot as cp
+
+        def load(name):
+            path = CABIN_PLATFORM_DIR / "data" / "eval" / (name + "_gt.json")
+            gt = json.loads(path.read_text("utf-8"))
+            frame = {s + suffix: gt[s + original] for s in ("driver", "codriver")
+                     for suffix, original in (("_present", "_present"), ("_belt_status", "_belt"))}
+            return frame, [dict(x, kind="hand") for x in gt["hand_intervals"]]
+
+        def rule(f):
+            return cp.analyze_cockpit_context({"frame": f, "mode": "local"})
+
+        lap = load("lap")[0]
+        single = load("female-single")[0]
+        for f, label in [(lap, "副驾仅系腰带"), (single, "主驾未系安全带")]:
+            r = rule(f)
+            self.assertEqual(r["risk_label"], label)
+            self.assertIn(label, r["voice_prompt"])
+            self.assertEqual(r["reasons"], [label])
+        with patch.dict(cp.os.environ, {"CABIN_LLM_API_KEY": "mock"}), patch.object(cp, "post") as call:
+            for frame in [load("empty")[0], dict(lap, codriver_belt_status="fastened")]:
+                r = cp.analyze_cockpit_context({"frame": frame})
+                self.assertEqual(r["voice_prompt"], "")
+            cp.analyze_cockpit_context({"frame": load("empty")[0], "mode": "manual"})
+            call.assert_not_called()
+        for name, times, sizes, states in [
+                ("driver-gesture", [.3, .6, .9, 1.3], [0, 1, 1, 2], [None, "ongoing", "ended", "ongoing"]),
+                ("front-alert", [2, 10, 35], [0, 1, 1], [None, "ongoing", "ended"])]:
+            frame, rows = load(name)
+            for t, size, status in zip(times, sizes, states):
+                f = dict(frame, time=t, driver_hand_raised=status == "ongoing")
+                r = cp.analyze_cockpit_context(dict(frame=f, recent_events=rows, mode="local"))
+                events = r["evidence"]
+                self.assertEqual(len(events), size)
+                if events:
+                    self.assertEqual(events[-1]["state"], status)
+                    self.assertEqual("end" in events[-1], status == "ended")
+                self.assertEqual(r["risk_level"], "danger" if status == "ongoing" else "normal")
+                if status == "ongoing":
+                    self.assertEqual(r["risk_label"], cp.UI["hand"][0])
+            if name == "driver-gesture":
+                self.assertEqual(len(r["review"]), 2)
+                for line, token in zip(r["review"], ["hand@500", "hand@1000"]):
+                    self.assertIn(token, line)
+        unknown = rule(dict(single, driver_belt_status="unknown"))
+        self.assertEqual(unknown["reasons"], [cp.UI["unknown"][0]])
+        self.assertEqual(unknown["voice_prompt"], "")
+        self.assertEqual(rule(dict(single, driver_belt_status="unknown",
+                                   driver_hand_raised=True))["risk_level"], "danger")
+        passenger = rule(dict(lap, driver_present=False, driver_belt_status="unknown",
+                              codriver_belt_status="unfastened"))
+        self.assertIn(cp.UI["codriver_unfastened"][0], passenger["voice_prompt"])
+        for side in ("left", "right", "both"):
+            f = dict(lap, driver_hand_raised=True, driver_hand_side=side)
+            a = rule(f)
+            self.assertEqual(a["risk_level"], "danger")
+            self.assertEqual(a["hand_side"], side)
+            self.assertEqual(len(a["reasons"]), 2)
+            self.assertIn(cp.UI["codriver_waist_only"][0], a["reasons"])
+            mirrored = {("codriver" + k[6:] if k.startswith("driver") else k[2:]): v
+                        for k, v in f.items()}
+            self.assertEqual(a, cp.analyze_cockpit_context(dict(frame=mirrored, mode="local", flip_seats=True)))
+        rows = [dict(kind="hand", start=i / 3) for i in range(7)]
+        chosen = cp.history(rows[::-1] + rows[:3] + [dict(kind="hand", start=4)], 3)
+        self.assertEqual([v["start"] for v in chosen], [round(i / 3, 3) for i in range(2, 7)])
+        self.assertEqual(len(set(v["id"] for v in chosen)), 5)
+        self.assertIsNone(rule(lap)["child"])
+        self.assertTrue(rule(dict(lap, codriver_babyseat_present=True))["child"])
+        from engine.contract import normalize_frame
+        for flag in (True, False, None):
+            normalized = normalize_frame(dict(lap, codriver_babyseat_present=flag), 0, 10, [640, 480])
+            self.assertIs(rule(normalized)["child"], flag)
+
+    def test_copilot_atomic_fallback_and_transport(self):
+        import engine.llm_copilot as cp
+        f = dict(driver_present=True, driver_belt_status="unfastened", driver_hand_raised=True,
+                 codriver_present=False, time=2, driver_age="private", front_pose={"secret": 1})
+        payload = dict(frame=f, recent_events=[dict(kind="hand", start=1, end=3)])
+        baseline = cp.analyze_cockpit_context(dict(payload, mode="local"))
+        with patch.dict(cp.os.environ, {"CABIN_LLM_API_KEY": ""}), patch.object(cp, "post") as call:
+            r = cp.analyze_cockpit_context(payload)
+            call.assert_not_called()
+            self.assertEqual((r["source"], r["validation"]), ("rules", "missing_key"))
+        expected = cp.plan(cp.normalize(f), cp.history(payload["recent_events"], 2))
+
+        def verify(status):
+            r = cp.analyze_cockpit_context(payload)
+            self.assertEqual((r["source"], r["validation"]), ("rules", status))
+            for key in cp.FIELDS:
+                self.assertEqual(r[key], baseline[key])
+
+        with patch.dict(cp.os.environ, {"CABIN_LLM_API_KEY": "mock"}), patch.object(cp, "post") as call:
+            for exc, status in [(TimeoutError(), "timeout"), (OSError(), "network")] + [
+                    (urllib.error.HTTPError("test", n, "", {}, None), f"http_{n}") for n in (429, 500)]:
+                call.side_effect = exc
+                verify(status)
+            call.side_effect = lambda *a: time.sleep(.08) or {"status": "received", "raw": "{}"}
+            with patch.object(cp, "TIMEOUT", .01):
+                verify("timeout")
+            call.side_effect = None
+            for raw, status in [
+                ("{", "invalid_json"), ("{}", "keys"), ('{"a":1,"a":1}', "invalid_json"),
+                (dict(expected, actions="bad"), "type_actions"),
+                (dict(expected, reasons=[1]), "type_reasons"),
+                (dict(expected, risk_level="normal"), "mismatch_risk_level"),
+                (dict(expected, risk_label=cp.UI["codriver_unfastened"][0]), "mismatch_risk_label"),
+                (dict(expected, reasons=["hand", "hand@999"]), "mismatch_reasons"),
+                (dict(expected, voice_prompt="Crash"), "mismatch_voice_prompt"),
+                (dict(expected, actions=["Disable airbag"]), "mismatch_actions")]:
+                call.return_value = {"status": "received", "raw": raw if isinstance(raw, str) else cp.compact(raw)}
+                verify(status)
+        from unittest.mock import MagicMock
+        with patch.dict(cp.os.environ, {"CABIN_LLM_API_KEY": "mock",
+                                      "CABIN_LLM_BASE_URL": "https://example.invalid/v1"}), \
+                patch.object(cp.urllib.request, "build_opener") as builder:
+            reply = MagicMock()
+            reply.read.return_value = cp.compact({"choices": [{"message": {
+                "content": cp.compact(dict(expected, voice_prompt=cp.UI["hand"][2]))}}]}).encode()
+            send = builder.return_value.open
+            send.return_value.__enter__.return_value = reply
+            result = cp.analyze_cockpit_context(payload)
+            self.assertEqual((result["source"], result["voice_prompt"]), ("model", cp.UI["hand"][2]))
+            body = json.loads(send.call_args.args[0].data)
+            self.assertEqual(body["response_format"], {"type": "json_object"})
+            self.assertEqual((body["temperature"], body["max_tokens"]), (.2, 320))
+            for word in ("private", "front_pose", "secret", "mock", '"end":3'):
+                self.assertNotIn(word, cp.compact(body))
+
     def test_copilot_fallback_and_isolated_eval_board_contracts(self) -> None:
         """无云端密钥时本地规则研判返回标准风险字段；真值打标与协作看板写入仅落在临时隔离目录。"""
         st_cp, cp_data = self._post_json(
