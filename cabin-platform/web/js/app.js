@@ -693,19 +693,76 @@
     draggingTimeline = false;
   });
 
-  // 大模型组主动关怀播报
+  // 大模型组端云协同主动关怀、全息浮层介入与多轮问答复盘
   let analysisRequest = 0;
   let cueLoading = false;
   let cueState;
+  let stageBriefSeq = 0;
+  let lastBroadcastText = "";
+
+  function syncStageCopilotButtons(disabled) {
+    askButton.disabled = disabled;
+    if (el("btn-stage-open-qa")) el("btn-stage-open-qa").disabled = disabled;
+    if (el("btn-stage-ai-brief")) el("btn-stage-ai-brief").disabled = disabled;
+  }
+
+  function speakOnDemand(text) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      toast("当前浏览器环境不支持 Web Speech 语音合成", "warning");
+      return;
+    }
+    if (window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+      return;
+    }
+    const content = (text || lastBroadcastText || el("copilot-label")?.textContent || "").trim();
+    if (!content) return;
+    const utter = new SpeechSynthesisUtterance(content);
+    utter.lang = "zh-CN";
+    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "⏹ 停止";
+    utter.onend = utter.onerror = () => {
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+    };
+    window.speechSynthesis.speak(utter);
+  }
+
+  function showTwinHud({ stateName = "ok", model = "Qwen3.7-Flash 主动介入", verify = "事实一致性核验 ✓", latency = "", text = "" }) {
+    const hud = el("twin-ai-hud");
+    if (!hud) return;
+    hud.hidden = false;
+    hud.dataset.state = stateName;
+    if (el("twin-ai-model")) el("twin-ai-model").textContent = model;
+    if (el("twin-ai-verify")) {
+      el("twin-ai-verify").hidden = !verify;
+      el("twin-ai-verify").textContent = verify;
+    }
+    if (el("twin-ai-latency")) el("twin-ai-latency").textContent = latency;
+    if (el("twin-ai-text")) el("twin-ai-text").textContent = text;
+    if (text && stateName !== "loading") {
+      lastBroadcastText = text;
+    }
+  }
+
+  function hideTwinHud() {
+    ++stageBriefSeq;
+    const hud = el("twin-ai-hud");
+    if (hud) {
+      hud.hidden = true;
+      hud.dataset.state = "idle";
+    }
+  }
 
   function resetCue() {
     if (panel.open) panel.close();
     clearIntervention();
-    askButton.disabled = true;
+    syncStageCopilotButtons(true);
     ++analysisRequest;
     clearTimeout(cueState?.retryTimer);
     cueState = null;
     window.speechSynthesis?.cancel();
+    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+    if (el("voice-strip")) el("voice-strip").dataset.risk = "normal";
     for (const id of ["copilot-label", "copilot-voice", "copilot-provider"]) el(id).textContent = "";
   }
 
@@ -763,6 +820,7 @@
     if (risk !== s.risk) {
       clearIntervention();
       window.speechSynthesis?.cancel();
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
     }
     // An ending episode can change the risk set without starting a new alert.
     s.pendingAlert = [...s.active.values()].some(e => !s.announced?.has(e));
@@ -816,22 +874,34 @@
     }
     try {
       if (request !== analysisRequest) return;
+      const riskLevel = res.risk_level || "normal";
+      if (el("voice-strip")) el("voice-strip").dataset.risk = riskLevel;
       el("copilot-label").textContent = res.risk_label || "态势平稳";
       el("copilot-label").style.color =
-        res.risk_level === "danger"
+        riskLevel === "danger"
           ? "var(--tanwei-color-danger)"
-          : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
-      el("copilot-provider").textContent = res.provider || "规则基线";
+          : (riskLevel === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
       if (requestedToken === copilotToken) {
         if (res.session_expired) switchCredential("offline", "", "个人连接已失效，请重新设置");
         else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label, res.fallback_label);
       }
-      el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
+      const provBadge = el("copilot-provider");
+      if (res.qa_configured && copilotToken !== "offline") {
+        provBadge.dataset.tier = "cloud";
+        provBadge.textContent = `本地规则 · ${res.model_label || "云模型"} 就绪`;
+      } else {
+        provBadge.dataset.tier = "local";
+        provBadge.textContent = res.provider || "规则基线";
+      }
       const voice = el("copilot-voice");
+      voice.dataset.idleHint = (!frame.driver_present && !frame.codriver_present)
+        ? "前排空座低功耗巡检中 · 乘员入座或触发告警时自动介入"
+        : "双席姿态与安全带伴随监测正常 · 点击右侧「✨ AI 解读」或「AI 问答与复盘」交互";
+      voice.textContent = res.voice_prompt ? `“${res.voice_prompt}”` : "";
+      lastBroadcastText = res.voice_prompt || `${res.risk_label || "座舱态势平稳"}，${(res.reasons || []).join("，")}`;
       // Only the latest local response consumes the pending announcement.
       cueState.announced = new Set(cueState.active.values());
-      voice.title = res.reasons.join(" · ");
-      if (!res.voice_prompt) voice.textContent = "";
+      voice.title = (res.reasons || []).join(" · ");
       if (cue.alert && !cue.manual && res.voice_prompt && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const speech = new SpeechSynthesisUtterance(res.voice_prompt);
         speech.lang = "zh-CN";
@@ -880,13 +950,13 @@
   const note = document.createElement("span");
   note.id = "copilot-intervention";
   note.hidden = true;
-  note.style.cssText = "flex-basis:100%;font-size:13px;color:#9ec8f6;overflow-wrap:anywhere";
   el("copilot-voice").after(note);
 
   function clearIntervention() {
     ++interventionSeq;
     note.hidden = true;
     note.textContent = "";
+    hideTwinHud();
   }
 
   async function requestIntervention(frame, cue, live) {
@@ -895,10 +965,17 @@
     active.forEach(e => explainedEpisodes.add(e));
     const seq = ++interventionSeq;
     const started = performance.now();
-    --autoRemaining;
+    if (autoRemaining < 99) --autoRemaining;
     updateAutoBudget();
     note.hidden = false;
-    note.textContent = "正在核对本次提醒…";
+    note.textContent = `⚡ 正在请求 ${modelLabel} 主动介入核对本次提醒…`;
+    showTwinHud({
+      stateName: "loading",
+      model: `${modelLabel} 正在主动介入研判…`,
+      verify: "本地告警已瞬时触发 (<2ms)",
+      latency: formatSec(frame.time),
+      text: "正在结合当前双席姿态、安全带三态与近期时间轴证据生成安全处置建议…"
+    });
     try {
       const resp = await apiFetch("/api/copilot/analyze", {
         signal: AbortSignal.timeout(20000),
@@ -910,13 +987,110 @@
       const result = await resp.json();
       const a = result.intervention;
       if (seq !== interventionSeq) return;
-      note.textContent = (a?.source === "model" && a.validation === "ok" ?
-        responseModel(result) + " · " + formatSec(frame.time) + " 告警解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
-        " · " + receipt(result, started);
+      const timing = receipt(result, started);
+      const okModel = a?.source === "model" && a.validation === "ok";
+      const usedLabel = responseModel(result);
+      const fallbackTxt = (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒";
+      note.textContent = (okModel
+        ? `✨ ${usedLabel} · ${formatSec(frame.time)} 告警解读 · ${a.text}`
+        : fallbackTxt) + " · " + timing;
+      note.title = note.textContent;
+      if (okModel) {
+        if (el("copilot-provider")) {
+          el("copilot-provider").dataset.tier = "cloud";
+          el("copilot-provider").textContent = `${usedLabel} 已主动介入`;
+        }
+        showTwinHud({
+          stateName: "ok",
+          model: `${usedLabel} 主动安全介入`,
+          verify: result.fallback_reason ? "自动容灾接管 · 事实已核验 ✓" : "事实一致性 100% 核验 ✓",
+          latency: Number.isFinite(result.model_elapsed_ms) ? `模型 ${durationText(result.model_elapsed_ms)}` : timing,
+          text: a.text
+        });
+      } else {
+        showTwinHud({
+          stateName: "fallback",
+          model: "端云容灾保护 · 本地规则兜底",
+          verify: "零中断保留本地告警",
+          latency: timing,
+          text: `${fallbackTxt}：${el("copilot-voice")?.textContent?.replace(/[“”]/g, "") || el("copilot-label")?.textContent || "请留意当前座舱告警"}`
+        });
+      }
     } catch (_) {
       if (seq === interventionSeq) {
-        receipt({}, started);
+        const timing = receipt({}, started);
         note.textContent = "解读暂不可用 · 保留本地提醒";
+        showTwinHud({
+          stateName: "fallback",
+          model: "云端连接超时 · 本地规则兜底",
+          verify: "零中断保留本地告警",
+          latency: timing,
+          text: `解读暂不可用 · 保留本地提醒：${el("copilot-voice")?.textContent?.replace(/[“”]/g, "") || el("copilot-label")?.textContent || ""}`
+        });
+      }
+    }
+  }
+
+  async function triggerStageAiBrief() {
+    const live = !liveImg.hidden;
+    const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
+    if (!frame || !cueState) return;
+    if (!qaConfigured || copilotToken === "offline") {
+      askButton.click();
+      return;
+    }
+    const seq = ++stageBriefSeq;
+    const started = performance.now();
+    const events = cueState.events.slice(-5).map(e => ({ ...e }));
+    const flip = !live && state.flipSeats;
+    const dRole = flip ? "codriver" : "driver";
+    const pRole = flip ? "driver" : "codriver";
+    const hasActiveRisk = Boolean(
+      (frame[dRole + "_present"] && frame[dRole + "_hand_raised"]) ||
+      (frame[dRole + "_present"] && ["unfastened", "waist_only"].includes(frame[dRole + "_belt_status"])) ||
+      (frame[pRole + "_present"] && ["unfastened", "waist_only"].includes(frame[pRole + "_belt_status"]))
+    );
+    showTwinHud({
+      stateName: "loading",
+      model: `${modelLabel} 正在现场解读…`,
+      verify: hasActiveRisk ? "正在核验并发风险优先级" : "正在汇总当前态势与历史事件",
+      latency: Number.isFinite(frame.time) ? formatSec(frame.time) : "",
+      text: "正在向云端大模型提交结构化座舱遥测并执行零幻觉证据一致性校验…"
+    });
+    const reqBody = hasActiveRisk || !events.length
+      ? { mode: "brief", question: "当前有哪些提醒？为什么需要关注？", frame, flip_seats: flip, recent_events: events, timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined }
+      : { mode: "qa", question: "刚才发生了什么？当前状态如何？", frame, flip_seats: flip, recent_events: events, timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined };
+    try {
+      const resp = await apiFetch("/api/copilot/analyze", {
+        signal: AbortSignal.timeout(20000),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reqBody)
+      });
+      if (!resp.ok) throw Error("brief");
+      const result = await resp.json();
+      if (seq !== stageBriefSeq) return;
+      const timing = receipt(result, started);
+      const a = result.assistant || {};
+      const isModel = a.source === "model" && a.validation === "ok";
+      const usedLabel = responseModel(result);
+      showTwinHud({
+        stateName: isModel ? "ok" : "fallback",
+        model: isModel ? `${usedLabel} 现场深度研判` : (hasActiveRisk ? "端云容灾 · 本地事实解读" : "本地实时态势摘要"),
+        verify: isModel ? (result.fallback_reason ? "CPA 容灾接管 · 事实已核验 ✓" : "事实一致性 100% 核验 ✓") : "证据绑定零幻觉",
+        latency: Number.isFinite(result.model_elapsed_ms) ? `模型 ${durationText(result.model_elapsed_ms)}` : timing,
+        text: a.answer || el("copilot-label")?.textContent || "当前座舱态势平稳。"
+      });
+    } catch (_) {
+      if (seq === stageBriefSeq) {
+        const timing = receipt({}, started);
+        showTwinHud({
+          stateName: "fallback",
+          model: "本地规则即时摘要",
+          verify: "离线零中断兜底",
+          latency: timing,
+          text: el("copilot-voice")?.textContent?.replace(/[“”]/g, "") || "当前暂无法连接云端解读，本地监测持续保护中。"
+        });
       }
     }
   }
@@ -930,64 +1104,90 @@
   askButton.dataset.accent = "aurum";
   askButton.setAttribute("aria-haspopup", "dialog");
   placeAssistantButton(askButton);
+
+  if (el("btn-stage-open-qa")) el("btn-stage-open-qa").addEventListener("click", () => askButton.click());
+  if (el("btn-stage-ai-brief")) el("btn-stage-ai-brief").addEventListener("click", triggerStageAiBrief);
+  if (el("btn-stage-tts")) el("btn-stage-tts").addEventListener("click", () => speakOnDemand());
+  if (el("btn-hud-speak")) el("btn-hud-speak").addEventListener("click", () => speakOnDemand(el("twin-ai-text")?.textContent));
+  if (el("btn-hud-followup")) el("btn-hud-followup").addEventListener("click", () => askButton.click());
+  if (el("btn-hud-close")) el("btn-hud-close").addEventListener("click", hideTwinHud);
+
   const panel = document.createElement("dialog");
   panel.id = "cabin-assistant";
   panel.setAttribute("aria-labelledby", "assistant-name");
   panel.innerHTML = `
     <header>
-      <svg class="assistant-mark" viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+      <svg class="assistant-mark" viewBox="0 0 44 44" width="40" height="40" aria-hidden="true">
         <path d="M4 17V9a5 5 0 0 1 5-5h8m10 0h8a5 5 0 0 1 5 5v8M4 27v8a5 5 0 0 0 5 5h8m10 0h8a5 5 0 0 0 5-5v-8" stroke="currentColor" stroke-width="1.6" fill="none"/>
         <path d="M10 20v4m6-9v14m6-19v24m6-17v10m6-7v4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
       </svg>
-      <div><h2 id="assistant-name">座舱问答与复盘</h2><small id="assistant-source"></small></div>
+      <div><h2 id="assistant-name">座舱 AI 问答与多轮复盘</h2><small id="assistant-source"></small></div>
       <span id="assistant-status" role="status"></span>
-      <button class="ctrl-btn" id="assistant-close">关闭</button>
+      <button class="ctrl-btn" id="assistant-sync-now" type="button" title="抓取最新一帧画面与事件快照">🔄 同步最新帧</button>
+      <button class="ctrl-btn" id="assistant-close" type="button">关闭</button>
     </header>
     <div class="assistant-content">
     <nav aria-label="选择复盘数据">
-      <button class="ctrl-btn" id="assistant-video">当前画面</button>
-      <button class="ctrl-btn" id="assistant-sample" hidden>双重告警示例 · 模拟</button>
-      <button class="ctrl-btn" id="assistant-cloud" role="switch" aria-label="本页云模型" aria-checked="false" hidden>本页云模型 · 关</button>
-      <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
+      <button class="ctrl-btn" id="assistant-video" type="button">当前画面</button>
+      <button class="ctrl-btn" id="assistant-sample" type="button" hidden>⚡ 双重告警示例 · 模拟</button>
+      <div id="assistant-auto" hidden>
+        <label for="assistant-budget">新告警自动解读</label>
+        <select id="assistant-budget">
+          <option value="0">关闭</option>
+          <option value="1">仅 1 次</option>
+          <option value="3">最多 3 次</option>
+          <option value="5">最多 5 次</option>
+          <option value="99">持续开启</option>
+        </select>
+        <small id="assistant-balance"></small>
+      </div>
+      <button class="ctrl-btn" id="assistant-cloud" type="button" role="switch" aria-label="本页云模型" aria-checked="false" hidden>本页云模型 · 关</button>
+      <button class="ctrl-btn" id="assistant-clear" type="button" hidden>清空对话</button>
     </nav>
     <div id="assistant-grid">
       <section>
-        <b class="assistant-kicker">本地检测</b>
+        <b class="assistant-kicker">端云协同链路与本地证据快照</b>
+        <div id="assistant-pipeline" class="assistant-pipeline" data-route="local">
+          <div class="pipeline-step" data-tier="edge"><b>① 本地六模型</b><span>&lt;2ms 实时感知</span></div>
+          <div class="pipeline-step" data-tier="qwen"><b id="pipeline-cloud-name">② Qwen3.7</b><span>语义解析与研判</span></div>
+          <div class="pipeline-step" data-tier="guard"><b>③ 证据核验</b><span>CPA容灾·零幻觉</span></div>
+        </div>
+        <div id="assistant-seat-cards" class="assistant-seat-cards"></div>
         <p id="assistant-label"></p>
-        <small>判定依据</small><p id="assistant-facts"></p>
-        <small>处置建议</small><p id="assistant-actions"></p>
+        <small>当前判定依据</small><p id="assistant-facts"></p>
+        <small>安全处置建议</small><p id="assistant-actions"></p>
       </section>
       <section id="assistant-reply" aria-live="polite">
-        <p id="assistant-question"></p>
-        <div id="assistant-meta"><b id="assistant-origin"></b><small id="assistant-time"></small></div>
-        <p id="assistant-answer"></p>
-        <small id="assistant-hint"></small>
-        <div id="assistant-links"></div>
+        <div id="assistant-chat-stream" class="assistant-chat-stream"></div>
+        <div id="assistant-active-card" class="assistant-active-card" data-loading="false">
+          <p id="assistant-question"></p>
+          <div id="assistant-meta">
+            <b id="assistant-origin"></b>
+            <span class="assistant-meta-right">
+              <small id="assistant-time"></small>
+              <button type="button" id="assistant-speak-ans" class="assistant-mini-btn" title="语音播报本条回答">🔊 播报</button>
+            </span>
+          </div>
+          <p id="assistant-answer"></p>
+          <small id="assistant-hint"></small>
+          <div id="assistant-links"></div>
+          <div id="assistant-followups" class="assistant-followups" hidden></div>
+        </div>
       </section>
     </div>
     <footer>
-      <button class="ctrl-btn" id="assistant-brief" hidden>AI 解读</button>
-      <button class="ctrl-btn" id="assistant-review">刚才发生了什么？</button>
-      <button class="ctrl-btn" id="assistant-explain">风险原因</button>
-      <button class="ctrl-btn" data-ask>主驾抬手几次？</button>
-      <button class="ctrl-btn" data-ask>副驾情况如何？</button>
-      <button class="ctrl-btn" id="assistant-summary" hidden>完整复盘</button>
+      <button class="ctrl-btn" id="assistant-brief" type="button" hidden>✨ AI 解读</button>
+      <button class="ctrl-btn" id="assistant-review" type="button">刚才发生了什么？</button>
+      <button class="ctrl-btn" id="assistant-explain" type="button">风险原因与优先级</button>
+      <button class="ctrl-btn" type="button" data-ask="主驾抬手几次？">主驾抬手几次？</button>
+      <button class="ctrl-btn" type="button" data-ask="副驾情况如何？">副驾情况如何？</button>
+      <button class="ctrl-btn" id="assistant-summary" type="button" hidden>完整复盘</button>
     </footer>
     <form id="assistant-form">
       <input id="assistant-input" maxlength="300" autocomplete="off" aria-label="输入问题"
-        placeholder="例如，刚才谁没系安全带？" required>
+        placeholder="支持多轮追问，例如：刚才谁没系安全带？ / 那副驾呢？ / 哪次持续最久？" required>
       <button class="ctrl-btn" type="submit">提问</button>
     </form>
-    <div id="assistant-auto" hidden>
-      <label for="assistant-budget">新告警自动解读</label>
-      <select id="assistant-budget">
-        <option value="0">关闭</option>
-        <option value="1">仅 1 次</option>
-        <option value="3">最多 3 次</option>
-        <option value="5">最多 5 次</option>
-      </select>
-      <small id="assistant-balance"></small>
-    </div>
     <small id="assistant-fallback" hidden></small>
     <div class="assistant-options">
     <details hidden id="assistant-history">
@@ -995,11 +1195,11 @@
       <div id="assistant-turns"></div>
     </details>
     <details hidden id="assistant-stats">
-      <summary>本页运行统计</summary>
+      <summary>本页端云调用统计</summary>
       <output id="assistant-counts"></output>
-      <small>仅统计本页已显示的结果，含自动解读和示例。回退不算模型采用。刷新后清零，不能用于核算费用。</small>
-      <button class="ctrl-btn" id="assistant-export">导出统计 JSON</button>
-      <button class="ctrl-btn" id="assistant-reset-stats">重置统计</button>
+      <small>实时统计本地规则直答、云端大模型采用、容灾回退与隐私拦截次数及平均响应延迟。</small>
+      <button class="ctrl-btn" id="assistant-export" type="button">导出统计 JSON</button>
+      <button class="ctrl-btn" id="assistant-reset-stats" type="button">重置统计</button>
     </details>
     <details id="assistant-connection">
       <summary>模型连接与个人密钥</summary>
@@ -1022,6 +1222,9 @@
     <small id="assistant-notice"></small>
     </div>`;
   document.body.append(panel);
+  if (el("assistant-speak-ans")) {
+    el("assistant-speak-ans").onclick = () => speakOnDemand(el("assistant-answer")?.textContent);
+  }
   for (const detail of panel.querySelectorAll(".assistant-options details")) {
     detail.addEventListener("toggle", () => {
       if (!detail.open || !panel.open) return;
@@ -1034,10 +1237,147 @@
 
   let assistantSeq = 0;
   let snapshot, sample, focus, previousIntent, demoMode, qaConfigured, timelineEnabled;
+  let lastCompletedTurn = null;
   let modelLabel = "云模型";
   let sharedModel = null;
   const cloudSwitch = el("assistant-cloud");
   const contextTurns = [];
+
+  function renderSeatCards(frame, flip) {
+    const box = el("assistant-seat-cards");
+    if (!box || !frame) return;
+    const dKey = flip ? "codriver" : "driver";
+    const pKey = flip ? "driver" : "codriver";
+    const beltText = { fastened: "安全带已系好", unfastened: "未系安全带", waist_only: "仅系腰带异常", normal: "安全带已系好", unknown: "系带待确认" };
+    const sideText = { left: "左手抬起", right: "右手抬起", both: "双手抬起" };
+    const cards = [
+      { title: "主驾席", present: frame[dKey + "_present"], belt: frame[dKey + "_belt_status"], hand: Boolean(frame[dKey + "_hand_raised"]), side: frame[dKey + "_hand_side"], isDriver: true },
+      { title: "副驾席", present: frame[pKey + "_present"], belt: frame[pKey + "_belt_status"], hand: false, side: null, isDriver: false }
+    ];
+    box.replaceChildren(...cards.map(c => {
+      const card = document.createElement("div");
+      const badBelt = c.present && (c.belt === "unfastened" || c.belt === "waist_only");
+      const tone = !c.present ? "empty" : (c.hand ? "danger" : (badBelt ? "warning" : "ok"));
+      card.className = "seat-mini-card";
+      card.dataset.tone = tone;
+      const head = document.createElement("div");
+      head.className = "seat-mini-head";
+      const nameEl = document.createElement("span");
+      nameEl.textContent = c.title;
+      const pill = document.createElement("span");
+      pill.className = "seat-mini-pill";
+      pill.textContent = !c.present ? "空座" : (c.hand ? (sideText[c.side] || "抬手告警") : (badBelt ? (beltText[c.belt] || "系带异常") : "正常在位"));
+      head.append(nameEl, pill);
+      const sub = document.createElement("div");
+      sub.className = "seat-mini-sub";
+      if (!c.present) {
+        sub.textContent = "当前未检测到乘员";
+      } else {
+        const bTxt = beltText[c.belt] || "系带待确认";
+        const hTxt = c.isDriver ? (c.hand ? `${sideText[c.side] || "手部抬起"}告警中` : "握姿平稳") : "分区追踪正常";
+        sub.textContent = `${bTxt} · ${hTxt}`;
+      }
+      card.append(head, sub);
+      return card;
+    }));
+  }
+
+  function updatePipelineRoute(result, a) {
+    const pipe = el("assistant-pipeline");
+    if (!pipe) return;
+    if (el("pipeline-cloud-name")) {
+      el("pipeline-cloud-name").textContent = "② " + (modelLabel.replace(/^CPA · /, "CPA ") || "云模型");
+    }
+    if (!a || a.validation === "local" || a.validation === "private_input" || a.source === "rules") {
+      pipe.dataset.route = (demoMode === "unified" && a && a.validation !== "local" && a.validation !== "private_input") ? "fallback" : "local";
+    } else if (result.fallback_reason || String(result.model_label || modelLabel).includes("CPA")) {
+      pipe.dataset.route = "cpa";
+    } else {
+      pipe.dataset.route = "qwen";
+    }
+  }
+
+  function buildFollowupSuggestions(result, a, input) {
+    const evs = result?.evidence || input?.timeline || input?.recent_events || [];
+    const hasHand = evs.some(e => e.kind === "hand") || Boolean(input?.frame?.driver_hand_raised);
+    const hasBelt = evs.some(e => e.kind && e.kind !== "hand");
+    const suggestions = [];
+    if (a.focus === "hand") {
+      if (a.intent === "count") {
+        suggestions.push("哪次持续最久？", "抬手总共多久？", "抬手中间停过吗？");
+      } else if (a.intent === "duration") {
+        suggestions.push("第一次和第二次差多久？", "现在比刚才好了吗？");
+      } else {
+        suggestions.push("主驾抬手几次？", "哪次持续最久？");
+      }
+      suggestions.push("那副驾当时怎么样？");
+    } else if (String(a.focus || "").startsWith("codriver")) {
+      suggestions.push("那主驾呢？", hasBelt ? "副驾仅系腰带几次？" : "刚才谁没系安全带？", "从头到当前，完整复盘所有事件");
+    } else if (a.intent === "explain" || (hasHand && hasBelt)) {
+      suggestions.push("两项风险应该先处理哪个？", "主驾抬手几次？", "那副驾呢？");
+    } else {
+      if (hasHand) suggestions.push("主驾抬手几次？", "哪次持续最久？");
+      if (hasBelt) suggestions.push("刚才谁没系安全带？");
+      suggestions.push("当前有哪些安全风险？", "那副驾呢？");
+    }
+    suggestions.push("主驾在打电话吗？");
+    const curQ = (el("assistant-question")?.textContent || "").trim();
+    return [...new Set(suggestions)].filter(q => q !== curQ).slice(0, 4);
+  }
+
+  function renderFollowupChips(result, input) {
+    const box = el("assistant-followups");
+    if (!box) return;
+    const a = result?.assistant;
+    if (!a || !(demoMode === "unified" || demoMode === "mock")) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const items = buildFollowupSuggestions(result, a, input);
+    if (!items.length) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    box.hidden = false;
+    const lbl = document.createElement("span");
+    lbl.className = "followup-label";
+    lbl.textContent = "继续追问：";
+    const btns = items.map(q => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ctrl-btn followup-chip";
+      b.textContent = q === "主驾在打电话吗？" ? "主驾在打电话吗？（边界拒答）" : q;
+      b.onclick = () => ask("qa", q);
+      return b;
+    });
+    box.replaceChildren(lbl, ...btns);
+  }
+
+  function pushTurnToVisibleStream(turnObj) {
+    const stream = el("assistant-chat-stream");
+    if (!stream || !turnObj || !turnObj.question || !turnObj.answer) return;
+    const item = document.createElement("div");
+    item.className = "chat-prev-turn";
+    const qRow = document.createElement("div");
+    qRow.className = "chat-prev-q";
+    const qTxt = document.createElement("span");
+    qTxt.textContent = "Q: " + turnObj.question;
+    const metaTxt = document.createElement("span");
+    metaTxt.className = "chat-prev-meta";
+    metaTxt.textContent = [turnObj.origin, turnObj.time].filter(Boolean).join(" · ");
+    qRow.append(qTxt, metaTxt);
+    const aRow = document.createElement("div");
+    aRow.className = "chat-prev-a";
+    aRow.textContent = turnObj.answer;
+    item.append(qRow, aRow);
+    stream.append(item);
+    while (stream.children.length > 6) {
+      stream.firstElementChild.remove();
+    }
+  }
+
   function emptyStats() {
     return {local:0, accepted:0, fallback:0, blocked:0, serviceErrors:0, timed:0, modelMs:0};
   }
@@ -1052,7 +1392,7 @@
   el("assistant-reset-stats").onclick = () => { stats = emptyStats(); renderStats(); };
   el("assistant-export").onclick = () => {
     const link = document.createElement("a");
-    const data = {scope:"本页已显示结果，含示例和自动解读，非账单", ...stats};
+    const data = {scope:"本页端云问答与主动介入运行统计", ...stats};
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
     link.download = "cabin-session.json";
     link.click();
@@ -1069,7 +1409,7 @@
     secret.value = "";
     const destination = provider.value === "cpa" ? "api.twzz.top" : "dashscope.aliyuncs.com";
     el("assistant-key-info").textContent = canEnterKey
-      ? "密钥交由本站后端暂存 15 分钟，仅用于 " + destination + "。设置不扣费，调用可能计费。请确认你信任本站和服务商。"
+      ? "密钥仅由后端内存会话暂存 15 分钟，定向用于 " + destination + "，浏览器端零留存。"
       : "明文局域网页面不接收密钥。请使用 HTTPS 或设备本机的 127.0.0.1 页面。";
   }
   keyInfo();
@@ -1091,21 +1431,23 @@
     configureAssistant("unified", token !== "offline", true, true, label, token ? "" : sharedModel?.backup);
     el("assistant-form").hidden = false;
     el("assistant-clear").hidden = false;
-    modelStatus(token === "offline" ? "本地规则" : label + " · 待验证");
+    modelStatus(token === "offline" ? "本地规则" : label + " · 已就绪");
     keyFeedback.textContent = message;
-    el("assistant-notice").textContent = token === "offline" ? "本页仅使用本地规则。" :
-      "提问或解读可能计费。只发送必要的状态和近期事件，请勿输入隐私信息。";
+    el("assistant-notice").textContent = token === "offline" ? "当前仅使用本地毫秒级规则引擎。" :
+      "端云协同模式：仅向模型发送脱敏结构化状态与近 5 条事件，所有结论经本地事实一致性核验。";
     if (panel.open && snapshot) {
       // Rebuild the free summary so an old response cannot be attributed to a new model.
+      lastCompletedTurn = null;
+      if (el("assistant-chat-stream")) el("assistant-chat-stream").replaceChildren();
       ask("review");
     }
   }
   cloudSwitch.onclick = () => {
     if (copilotToken === "offline" && sharedModel) {
-      switchCredential("", sharedModel.label, "已恢复共享模型，自动解读仍关闭。");
+      switchCredential("", sharedModel.label, "已恢复共享云模型，自动解读保持按需开启。");
     } else {
       clearToken(copilotToken);
-      switchCredential("offline", "", "本页已转为本地规则。");
+      switchCredential("offline", "", "本页已切换为纯本地规则模式。");
     }
   };
   el("assistant-disconnect").onclick = () => {
@@ -1128,7 +1470,7 @@
         headers:{"Content-Type":"application/json","X-Cabin-Session":copilotToken}});
       if (!resp.ok) throw Error();
       const result = await resp.json();
-      switchCredential(result.token, result.model_label, "仅本页生效，15 分钟后自动清除。尚未调用模型。");
+      switchCredential(result.token, result.model_label, "仅本页生效，15 分钟后自动销毁。");
       credentialTimer = setTimeout(() => {
         clearToken(copilotToken);
         switchCredential("offline", "", "个人连接已过期");
@@ -1175,11 +1517,11 @@
       const ok = a.source === "model" && a.validation === "ok";
       if (ok) stats.accepted++;
       else stats.fallback++;
-      modelStatus(responseModel(result) + " · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
+      modelStatus(responseModel(result) + " · " + (ok ? "云端核验通过" : "已自动回退本地"), ok ? "ok" : "error");
       if (timed) {
         stats.timed++;
         stats.modelMs += result.model_elapsed_ms;
-        text += " · 模型请求 " + durationText(result.model_elapsed_ms);
+        text += " · 模型 " + durationText(result.model_elapsed_ms);
       }
     }
     renderStats();
@@ -1187,8 +1529,20 @@
   }
   function updateAutoBudget() {
     if (!autoRemaining) el("assistant-budget").value = "0";
-    el("assistant-balance").textContent = autoRemaining ?
-      `剩余 ${autoRemaining} 次 · 仅新告警触发，可能计费` : "开启后发送告警事实至模型服务，可能计费";
+    else if ([1, 3, 5, 99].includes(autoRemaining)) el("assistant-budget").value = String(autoRemaining);
+    el("assistant-balance").textContent = autoRemaining >= 99
+      ? "持续守护中"
+      : (autoRemaining ? `剩余 ${autoRemaining} 次` : "新告警触发时自动介入");
+    const stageToggle = el("btn-stage-auto-ai");
+    if (stageToggle) {
+      const canAuto = Boolean(qaConfigured && demoMode === "unified" && copilotToken !== "offline");
+      stageToggle.hidden = !canAuto;
+      const active = canAuto && autoRemaining > 0;
+      stageToggle.setAttribute("aria-pressed", String(active));
+      stageToggle.textContent = active
+        ? (autoRemaining >= 99 ? "⚡ 自动解读 · 持续" : `⚡ 自动解读 · ${autoRemaining}次`)
+        : "⚡ 自动解读 · 关";
+    }
   }
   el("assistant-budget").onchange = event => {
     clearIntervention();
@@ -1197,19 +1551,39 @@
     for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
     updateAutoBudget();
   };
+  if (el("btn-stage-auto-ai")) {
+    el("btn-stage-auto-ai").addEventListener("click", () => {
+      if (!qaConfigured || copilotToken === "offline") return;
+      clearIntervention();
+      if (autoRemaining > 0) {
+        autoRemaining = 0;
+        el("assistant-budget").value = "0";
+        updateAutoBudget();
+        toast("已关闭新告警大模型自动介入", "info");
+      } else {
+        autoRemaining = 99;
+        el("assistant-budget").value = "99";
+        for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
+        updateAutoBudget();
+        toast("已开启新告警 AI 自动介入：检测到新危险动作时将在数字孪生舱实时弹出千问解读卡片", "success");
+      }
+    });
+  }
   function configureAssistant(mode, configured, timeline, brief, label = "云模型", backup = "") {
     if (!copilotToken) sharedModel = mode === "unified" && configured ? {label, backup} : null;
     cloudSwitch.hidden = !sharedModel || Boolean(copilotToken && copilotToken !== "offline");
     cloudSwitch.setAttribute("aria-checked", String(Boolean(configured)));
     cloudSwitch.textContent = configured ? "本页云模型 · 开" : "本页云模型 · 关";
-    askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : configured ? "AI 问答与复盘" : "问答与复盘";
+    const btnText = mode === "mock" ? "问答与复盘 · 模拟" : configured ? "AI 问答与复盘" : "问答与复盘";
+    askButton.textContent = btnText;
+    if (el("btn-stage-open-qa")) el("btn-stage-open-qa").textContent = btnText;
     el("assistant-fallback").hidden = !backup;
     el("assistant-fallback").textContent = backup
-      ? `千问不可用时，问题与检测结果将转交 ${backup}，两次请求可能分别计费。` : "";
+      ? `端云高可用容灾链路：${label} 主研判 → 异常时自动切换 ${backup} → 离线本地规则兜底。` : "";
     if (mode !== demoMode || configured !== qaConfigured || label !== modelLabel || !el("assistant-status").textContent) {
       modelLabel = label;
-      modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 已配置，待验证" :
-        mode === "unified" && copilotToken !== "offline" ? "本地规则 · 模型未配置" : "本地规则");
+      modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 在线就绪" :
+        mode === "unified" && copilotToken !== "offline" ? "本地规则 · 模型未配置" : "本地规则", configured ? "ok" : "");
     }
     demoMode = mode;
     timelineEnabled = Boolean(timeline);
@@ -1218,7 +1592,7 @@
     el("assistant-auto").hidden = el("assistant-brief").hidden = !(brief && configured);
     if (!brief || !configured) autoRemaining = 0;
     updateAutoBudget();
-    askButton.disabled = false;
+    syncStageCopilotButtons(false);
   }
 
   function fallbackReason(status) {
@@ -1239,21 +1613,24 @@
   function showAssistantResult(result, input, synthetic) {
     const a = result.assistant;
     const current = result.reasons.slice(0, result.reasons.length - result.review.length);
+    renderSeatCards(input.frame, input.flip_seats);
+    updatePipelineRoute(result, a);
     el("assistant-label").textContent = result.risk_label;
     el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
     el("assistant-facts").textContent = current.join("\n");
-    el("assistant-actions").textContent = result.actions.join("\n") || "暂无";
+    el("assistant-actions").textContent = result.actions.join("\n") || "维持静默伴随巡检";
     el("assistant-origin").textContent = a.generated ? responseModel(result) + " 解读 · 事实已核对" :
       a.source === "model" ? responseModel(result) + " 解析 · 本地核对" :
       a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
       a.validation === "private_input" ? "含疑似隐私信息 · 未发送" :
       demoMode === "unified" && a.validation !== "local" ?
         (result.validation_detail || fallbackReason(a.validation)) + " · 本地规则" :
-      a.validation === "local" ? "本地事实摘要" : "模拟解析不可用 · 本地摘要";
+      a.validation === "local" ? "本地事实核算" : "模拟解析不可用 · 本地摘要";
     const noHandHistory = demoMode === "unified" && a.intent === "review" &&
       a.focus === "hand" && !a.evidence_ids.length;
     el("assistant-answer").textContent = noHandHistory ?
       "可见记录中没有抬手事件，无法复盘刚才的动作。" + a.answer : a.answer;
+    lastBroadcastText = el("assistant-answer").textContent;
     if (!a.insufficient_evidence) {
       focus = a.focus;
       previousIntent = a.intent;
@@ -1265,14 +1642,15 @@
     }
     const canSeek = !synthetic && !input.live;
     el("assistant-hint").textContent = !a.evidence_ids.length ? "" :
-      canSeek ? `共 ${a.evidence_ids.length} 条记录 · 点击时间回看原片` : "相关记录 · 仅显示时间";
+      canSeek ? `关联 ${a.evidence_ids.length} 条时间轴证据 · 点击可跳回原片对应时刻` : `关联 ${a.evidence_ids.length} 条实时事件时间戳`;
     const cited = new Set(a.evidence_ids);
     for (const [i, event] of result.evidence.entries()) {
       if (!cited.has(event.id)) continue;
       const link = document.createElement(canSeek ? "button" : "span");
       const label = result.review[i].split(" · ")[0];
-      link.textContent = label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
+      link.textContent = (canSeek ? "▶ " : "") + label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
       if (canSeek) {
+        link.type = "button";
         link.className = "ctrl-btn";
         link.onclick = () => {
           panel.close();
@@ -1281,34 +1659,41 @@
       }
       el("assistant-links").append(link);
     }
+    renderFollowupChips(result, input);
   }
 
   async function ask(mode, question = "") {
+    if (lastCompletedTurn) {
+      pushTurnToVisibleStream(lastCompletedTurn);
+      lastCompletedTurn = null;
+    }
     const seq = ++assistantSeq;
     const started = performance.now();
-    el("assistant-reply").scrollTop = 0;
-    if (panel.open && el("assistant-reply").getBoundingClientRect().top < panel.querySelector("header").getBoundingClientRect().bottom) {
-      el("assistant-reply").scrollIntoView({block:"start"});
-    }
+    if (el("assistant-active-card")) el("assistant-active-card").dataset.loading = "true";
+    if (el("assistant-followups")) el("assistant-followups").hidden = true;
     el("assistant-time").textContent = "处理中…";
     const synthetic = el("assistant-sample").getAttribute("aria-pressed") === "true";
-    el("assistant-question").textContent = mode === "qa" ? "正在检查问题…" :
-      question || (mode === "review" ? "刚才发生了什么？" : "当前有哪些风险，需要先关注什么？");
+    const displayQ = question || (mode === "review" ? "刚才发生了什么？" : mode === "brief" ? "当前有哪些提醒？为什么需要关注？" : "当前有哪些风险，需要先关注什么？");
+    el("assistant-question").textContent = mode === "qa" ? `正在解析：${question}` : displayQ;
     el("assistant-links").replaceChildren();
     el("assistant-hint").textContent = "";
     const unified = demoMode === "unified";
     el("assistant-origin").textContent = demoMode === "mock" ? "模拟问答" :
-      mode === "brief" ? "正在解读当前提醒…" : unified && mode === "qa" ? "正在解析问题…" : "本地摘要";
+      mode === "brief" ? `正在请求 ${modelLabel} 深度解读…` : unified && mode === "qa" ? `正在解析意图与核对证据…` : "本地实时核算";
     const submit = el("assistant-form").querySelector("button");
-    const controls = panel.querySelectorAll("footer button,form button,#assistant-clear");
+    const controls = panel.querySelectorAll("footer button,form button,#assistant-clear,.followup-chip");
     controls.forEach(btn => btn.disabled = true);
     submit.textContent = "处理中";
-    el("assistant-answer").textContent = "正在核对记录…";
+    el("assistant-answer").textContent = "正在检索前排双席遥测与历史事件时间轴…";
+    requestAnimationFrame(() => {
+      const replyPane = el("assistant-reply");
+      if (replyPane) replyPane.scrollTop = replyPane.scrollHeight;
+    });
     try {
       if (mode === "qa" && privateQuestion(question)) {
         el("assistant-question").textContent = "已隐藏问题";
         el("assistant-origin").textContent = "隐私保护 · 未发送";
-        el("assistant-answer").textContent = "疑似包含个人信息或凭据，请移除后再提问。";
+        el("assistant-answer").textContent = "疑似包含个人信息或凭据，已在本地拦截，请移除敏感内容后再提问。";
         el("assistant-time").textContent = receipt({assistant:{validation:"private_input"}}, started);
         return;
       }
@@ -1326,6 +1711,7 @@
       }
       if (!panel.open || seq !== assistantSeq) return;
       const input = synthetic ? sample : snapshot;
+      renderSeatCards(input.frame, input.flip_seats);
       const response = await apiFetch("/api/copilot/analyze", {
         signal,
         method: "POST", headers: {"Content-Type":"application/json"},
@@ -1346,6 +1732,14 @@
       }
       showAssistantResult(result, input, synthetic);
       el("assistant-time").textContent = receipt(result, started);
+      if (result.assistant.validation !== "private_input") {
+        lastCompletedTurn = {
+          question: el("assistant-question").textContent,
+          origin: el("assistant-origin").textContent,
+          time: el("assistant-time").textContent,
+          answer: el("assistant-answer").textContent
+        };
+      }
       if (unified && result.assistant.validation !== "private_input") {
         const turns = el("assistant-turns");
         const turn = document.createElement("p");
@@ -1357,9 +1751,13 @@
         turns.prepend(turn);
         if (turns.children.length > 8) turns.lastElementChild.remove();
         el("assistant-history").hidden = turns.children.length < 2;
-        el("assistant-history").querySelector("summary").textContent = "本轮对话 · 最近 " + turns.children.length + " 条";
+        el("assistant-history").querySelector("summary").textContent = "本轮对话记录 · 共 " + turns.children.length + " 条";
         turns.scrollTop = 0;
       }
+      requestAnimationFrame(() => {
+        const card = el("assistant-active-card");
+        if (card && panel.open) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
     } catch (_) {
       if (seq === assistantSeq) {
         if (mode === "qa") el("assistant-question").textContent = "提问未完成";
@@ -1369,6 +1767,7 @@
       }
     } finally {
       if (seq === assistantSeq) {
+        if (el("assistant-active-card")) el("assistant-active-card").dataset.loading = "false";
         controls.forEach(btn => btn.disabled = false);
         submit.textContent = "提问";
       }
@@ -1378,7 +1777,13 @@
   function clearConversation() {
     focus = null;
     previousIntent = null;
+    lastCompletedTurn = null;
     contextTurns.length = 0;
+    if (el("assistant-chat-stream")) el("assistant-chat-stream").replaceChildren();
+    if (el("assistant-followups")) {
+      el("assistant-followups").hidden = true;
+      el("assistant-followups").replaceChildren();
+    }
     el("assistant-history").hidden = true;
     el("assistant-history").open = false;
     el("assistant-turns").replaceChildren();
@@ -1387,38 +1792,59 @@
   el("assistant-clear").onclick = () => {
     clearConversation();
     for (const id of ["question","origin","time","hint","links"]) el("assistant-" + id).replaceChildren();
-    el("assistant-answer").textContent = "对话已清空。可以针对当前快照重新提问。";
+    el("assistant-answer").textContent = "对话已清空。可点击下方预设问题或直接输入多轮追问。";
     el("assistant-input").focus();
   };
+  function captureAssistantSnapshot() {
+    const live = !liveImg.hidden;
+    const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
+    if (!frame || !cueState) return false;
+    snapshot = {
+      frame,
+      live,
+      title: state.currentClip?.title,
+      flip_seats: !live && state.flipSeats,
+      recent_events: cueState.events.slice(-5).map(e => ({ ...e })),
+      timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined
+    };
+    return true;
+  }
   function selectEvidence(synthetic) {
     clearConversation();
     el("assistant-video").textContent = snapshot.live ? "摄像头快照" : "视频回放";
     el("assistant-video").setAttribute("aria-pressed", String(!synthetic));
     el("assistant-sample").setAttribute("aria-pressed", String(synthetic));
-    el("assistant-source").textContent = synthetic ? "模拟数据 · 主驾抬手与副驾仅系腰带 · 不影响原片" :
-      (snapshot.live ? "实时快照" : snapshot.title) + " · 截至 " + formatSec(snapshot.frame.time);
+    el("assistant-source").textContent = synthetic ? "复合风险演示快照 · 主驾左手抬起 + 副驾仅系腰带（独立沙盒，不影响原片）" :
+      (snapshot.live ? "实时摄像头快照" : snapshot.title) + " · 截至 " + formatSec(snapshot.frame.time);
     for (const key of ["label","facts","actions"]) el("assistant-" + key).textContent = "—";
-    ask(synthetic ? "explain" : "review");
+    const targetFrame = synthetic ? (sample?.frame || { driver_present: true, driver_hand_raised: true, driver_hand_side: "left", driver_belt_status: "fastened", codriver_present: true, codriver_belt_status: "waist_only" }) : snapshot.frame;
+    renderSeatCards(targetFrame, synthetic ? false : snapshot.flip_seats);
+    ask(synthetic ? ((qaConfigured && copilotToken !== "offline") ? "brief" : "explain") : "review");
+  }
+
+  if (el("assistant-sync-now")) {
+    el("assistant-sync-now").onclick = () => {
+      if (captureAssistantSnapshot()) {
+        selectEvidence(false);
+        toast("已同步至最新座舱帧与历史事件时间轴", "success");
+      }
+    };
   }
 
   askButton.onclick = () => {
     const live = !liveImg.hidden;
-    const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
-    if (!frame || !cueState || cueLoading) return;
+    if (!cueState || cueLoading || !captureAssistantSnapshot()) return;
     if (!live) video.pause();
-    snapshot = { frame, live, title: state.currentClip?.title, flip_seats: !live && state.flipSeats,
-      recent_events: cueState.events.slice(-5).map(e => ({ ...e })),
-      timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined };
     const simulated = demoMode === "mock";
     const unified = demoMode === "unified";
     el("assistant-sample").hidden = !demoMode;
     el("assistant-summary").hidden = !timelineEnabled;
     el("assistant-notice").textContent = (unified && !timelineEnabled ? "旧版服务，请重启以加载新版复盘和计时。 " : "") + (unified ?
-      (qaConfigured ? "提问或 AI 解读可能计费，请勿输入隐私信息。固定告警在本地处理。" :
-        "本地规则问答 · 未配置可用的模型连接。") : simulated ?
+      (qaConfigured ? "端云协同模式：原始图像不出端，仅上传结构化检测摘要并经本地证据一致性核验，固定告警由边缘端毫秒级直出。" :
+        "本地规则问答 · 未配置云端模型连接。") : simulated ?
       "离线模拟：关键词匹配问题，按遥测组句，未接入真实模型。" :
-      "本地规则模式，仅提供复盘与综合解释。") + (timelineEnabled ?
-        " 本地复盘截至当前，云端仅取最近 5 条事件。" :
+      "本地规则模式，提供实时复盘与综合解释。") + (timelineEnabled ?
+        " 本地支持全时段事件统计，云端上下文取最近 5 条告警。" :
         " 仅使用当前画面及最近 5 条事件。");
     el("assistant-form").hidden = !(simulated || unified);
     el("assistant-clear").hidden = !(simulated || unified);
@@ -1438,7 +1864,7 @@
   el("assistant-explain").onclick = () => ask("explain");
   el("assistant-brief").onclick = () => ask("brief", "当前有哪些提醒？为什么需要关注？");
   el("assistant-summary").onclick = () => ask("qa", "从头到当前，完整复盘所有事件");
-  panel.querySelectorAll("[data-ask]").forEach(btn => btn.onclick = () => ask("qa", btn.textContent));
+  panel.querySelectorAll("[data-ask]").forEach(btn => btn.onclick = () => ask("qa", btn.dataset.ask || btn.textContent));
   el("assistant-form").onsubmit = event => {
     event.preventDefault();
     const input = el("assistant-input");

@@ -719,6 +719,29 @@ srv.serve_forever()
     assert.equal(attempts, 2);
     assert.ok(await live.isEnabled("#copilot-open"));
     console.log("[PASS] Local copilot recovers from 503 on an unchanged frame");
+
+    // 校验主舞台一键开启「自动解读」、孪生视口全息浮层卡零位移弹出，以及弹窗内双席快照卡 + 多轮对话历史流 + 智能追问胶囊
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "false");
+    await live.click("#btn-stage-auto-ai");
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "true");
+    await live.click("#btn-stage-auto-ai");
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "false");
+
+    await live.click('[data-clip-id="driver-gesture"]');
+    await live.waitForFunction(() => !document.querySelector("#copilot-open").disabled);
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.locator("#assistant-seat-cards .seat-mini-card").count(), 2);
+    assert.equal(await live.locator("#assistant-pipeline .pipeline-step").count(), 3);
+    await live.waitForSelector("#assistant-followups .followup-chip:visible");
+    const firstQ = await live.innerText("#assistant-question");
+    await live.locator("#assistant-followups .followup-chip").first().click();
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.locator("#assistant-chat-stream .chat-prev-turn").count(), 1);
+    assert.match(await live.innerText("#assistant-chat-stream"), new RegExp(firstQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 4)));
+    await live.click("#assistant-close");
+    console.log("[PASS] Stage auto-AI toggle, dual-seat cards, 3-tier pipeline and multi-turn visible chat stream verified");
+
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");

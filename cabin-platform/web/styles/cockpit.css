@@ -1664,140 +1664,731 @@ body[data-terminal="car_screen"] .layer-toggle {
   }
 }
 
-/* 座舱助手。车机以触控为主，网页保留键盘操作和视频回看。 */
-.voice-strip .voice-main { flex: 1 1 380px; min-width: 0; gap: 4px 14px; }
-.voice-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.cockpit-shell:has(#space-demo[hidden]) #copilot-open { display: none; }
-#copilot-open { font-weight: 650; color: #141b21; background: #f4cd8d; border-color: #f4cd8d; }
-#copilot-open:disabled { opacity: .6; }
-#copilot-open, .voice-strip #btn-run-copilot { min-height: 42px; font-size: 14px; }
+/* 座舱智能助手：主舞台端云协同横栏 + 数字孪生全息介入浮层卡 + 旗舰级多轮问答复盘舱 */
+.voice-strip {
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 26%, transparent);
+  border-left: 3px solid var(--tanwei-color-aurum);
+  background: linear-gradient(95deg, rgba(14, 21, 33, 0.92), rgba(10, 15, 24, 0.88));
+  transition: border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+  gap: 8px 14px;
+}
+.voice-strip[data-risk="warning"] {
+  border-color: color-mix(in srgb, var(--tanwei-color-aurum) 58%, transparent);
+  border-left-color: var(--tanwei-color-aurum-bright);
+  box-shadow: 0 0 18px rgba(229, 184, 105, 0.12);
+}
+.voice-strip[data-risk="danger"] {
+  border-color: color-mix(in srgb, var(--tanwei-color-danger) 68%, transparent);
+  border-left-color: var(--tanwei-color-danger);
+  background: linear-gradient(95deg, rgba(38, 14, 22, 0.88), rgba(13, 18, 29, 0.92));
+  box-shadow: 0 0 22px rgba(255, 93, 108, 0.18);
+}
+.voice-strip .voice-main {
+  flex: 1 1 320px;
+  min-width: 0;
+  gap: 4px 10px;
+  align-items: center;
+}
+.voice-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  color: var(--tanwei-color-aurum-bright);
+  background: color-mix(in srgb, var(--tanwei-color-aurum) 14%, rgba(8, 12, 20, 0.9));
+  border: 1px solid color-mix(in srgb, var(--tanwei-color-aurum) 38%, transparent);
+  white-space: nowrap;
+}
+.voice-ai-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ee3d4;
+  box-shadow: 0 0 8px #4ee3d4;
+}
+.voice-strip[data-risk="danger"] .voice-ai-dot {
+  background: var(--tanwei-color-danger);
+  box-shadow: 0 0 9px var(--tanwei-color-danger);
+}
+.copilot-voice-text {
+  color: var(--tanwei-color-text-secondary);
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.copilot-voice-text:empty::before {
+  content: attr(data-idle-hint);
+  color: var(--tanwei-color-text-muted);
+  font-size: 12.5px;
+}
+#copilot-intervention {
+  flex-basis: 100%;
+  font-size: 12.5px;
+  color: #8ce8dc;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.copilot-engine-pill {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #9de8de;
+  background: rgba(78, 227, 212, 0.09);
+  border: 1px solid rgba(78, 227, 212, 0.3);
+  white-space: nowrap;
+}
+.copilot-engine-pill[data-tier="local"] {
+  color: var(--tanwei-color-text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.stage-auto-pill[aria-pressed="true"] {
+  color: #071918;
+  font-weight: 650;
+  background: linear-gradient(90deg, #5ce6d6, #8ef2c9);
+  border-color: #6cead9;
+  box-shadow: 0 0 14px rgba(78, 227, 212, 0.28);
+}
+body[data-terminal="car_screen"] #btn-stage-open-qa {
+  display: none !important;
+}
+.cockpit-shell:has(#space-demo[hidden]) #copilot-open {
+  display: none;
+}
+#copilot-open,
+#btn-stage-open-qa {
+  font-weight: 650;
+  color: #141b21;
+  background: linear-gradient(135deg, #f6d598, #e5b869);
+  border-color: #f4cd8d;
+}
+#copilot-open:hover,
+#btn-stage-open-qa:hover {
+  color: #0b1017;
+  filter: brightness(1.05);
+}
+#copilot-open:disabled,
+#btn-stage-open-qa:disabled,
+#btn-stage-ai-brief:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.top-actions #copilot-open {
+  min-height: 36px;
+  font-size: 13px;
+  padding: 6px 14px;
+}
+.voice-strip .ctrl-btn {
+  min-height: 34px;
+  font-size: 12.5px;
+}
+
+/* 数字孪生视口内嵌「端云协同 AI 主动介入」全息浮层卡（零布局推移） */
+@keyframes twinHudRise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes aiWaveBar {
+  0%, 100% { transform: scaleY(0.38); opacity: 0.55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+.twin-ai-hud {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 6;
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: linear-gradient(125deg, rgba(10, 18, 30, 0.93), rgba(14, 24, 38, 0.91));
+  border: 1px solid rgba(129, 227, 211, 0.48);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+  animation: twinHudRise 0.2s ease-out;
+}
+.twin-ai-hud[data-state="loading"] {
+  border-color: rgba(243, 205, 145, 0.55);
+}
+.twin-ai-hud[data-state="fallback"] {
+  border-color: rgba(243, 205, 145, 0.45);
+}
+.twin-ai-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.twin-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #81e3d3;
+}
+.twin-ai-hud[data-state="loading"] .twin-ai-badge,
+.twin-ai-hud[data-state="fallback"] .twin-ai-badge {
+  color: #f3cd91;
+}
+.twin-ai-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+.twin-ai-wave i {
+  display: block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: aiWaveBar 0.9s ease-in-out infinite;
+}
+.twin-ai-wave i:nth-child(2) { animation-delay: 0.18s; }
+.twin-ai-wave i:nth-child(3) { animation-delay: 0.36s; }
+.twin-ai-hud[data-state="ok"] .twin-ai-wave i,
+.twin-ai-hud[data-state="fallback"] .twin-ai-wave i {
+  animation: none;
+  transform: scaleY(0.75);
+}
+.twin-ai-verify {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #7ef0c8;
+  background: rgba(78, 227, 178, 0.13);
+  border: 1px solid rgba(78, 227, 178, 0.35);
+}
+.twin-ai-hud[data-state="fallback"] .twin-ai-verify {
+  color: #f3cd91;
+  background: rgba(243, 205, 145, 0.13);
+  border-color: rgba(243, 205, 145, 0.35);
+}
+.twin-ai-latency {
+  font-family: var(--tanwei-font-mono);
+  font-size: 11px;
+  color: #9cb2c9;
+}
+.twin-ai-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.twin-ai-btn {
+  appearance: none;
+  border: 1px solid rgba(148, 175, 204, 0.35);
+  background: rgba(20, 33, 49, 0.85);
+  color: #dce8f5;
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.twin-ai-btn[data-primary="true"] {
+  background: rgba(243, 205, 145, 0.18);
+  border-color: rgba(243, 205, 145, 0.58);
+  color: #f7d9a4;
+  font-weight: 600;
+}
+.twin-ai-btn:hover {
+  border-color: #f3cd91;
+  color: #f3cd91;
+}
+.twin-ai-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #9cb2c9;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+.twin-ai-text {
+  font-size: 13px;
+  line-height: 1.52;
+  color: #eef5fc;
+}
+
+/* 座舱 AI 问答与复盘旗舰弹窗 */
 #cabin-assistant {
   --ink: #e7eef6;
-  --muted: #aabacb;
-  --edge: #304050;
+  --muted: #9fb2c7;
+  --edge: #2b3b4c;
   --gold: #f3cd91;
   --teal: #81e3d3;
   color-scheme: dark;
   margin: auto;
   padding: 0;
-  width: min(1060px, 96vw);
+  width: min(1120px, 96vw);
   max-width: none;
   max-height: 94vh;
   max-height: 94dvh;
-  border: 1px solid #415365;
-  border-radius: 18px;
-  background: #0c141f;
+  border: 1px solid rgba(229, 184, 105, 0.42);
+  border-radius: 16px;
+  background: radial-gradient(circle at 15% 0%, rgba(28, 46, 68, 0.65), transparent 52%), #0b121c;
   color: var(--ink);
-  font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif;
-  box-shadow: 0 24px 90px #0009;
+  font: 14.5px/1.55 var(--tanwei-font-sans, system-ui, "Microsoft YaHei", sans-serif);
+  box-shadow: 0 28px 96px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 #cabin-assistant[open] { display: flex; flex-direction: column; }
-#cabin-assistant::backdrop { background: rgb(1 6 12 / 78%); }
+#cabin-assistant::backdrop { background: rgba(2, 6, 13, 0.8); backdrop-filter: blur(4px); }
 #cabin-assistant header, #cabin-assistant nav, #cabin-assistant form,
 #assistant-meta, #assistant-links, #assistant-auto, .connect-row, #cabin-assistant footer {
-  display: flex; gap: 9px; flex-wrap: wrap; align-items: center;
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
 }
 #cabin-assistant header {
-  flex: none; gap: 16px; padding: 16px 24px;
-  background: linear-gradient(100deg,#182635,#101b29); border-bottom: 1px solid var(--edge);
+  flex: none; gap: 14px; padding: 14px 22px;
+  background: linear-gradient(100deg, rgba(23, 36, 53, 0.96), rgba(13, 22, 34, 0.96));
+  border-bottom: 1px solid var(--edge);
 }
 #cabin-assistant header div { min-width: 0; flex: 1; }
-.assistant-mark { color: var(--gold); }
-#cabin-assistant h2 { font-size: 22px; font-weight: 650; line-height: 1.35; margin: 0 0 3px; }
-#cabin-assistant small { display: block; color: var(--muted); font-size: .87em; overflow-wrap: anywhere; }
+.assistant-mark { color: var(--gold); flex-shrink: 0; }
+#cabin-assistant h2 { font-size: 19px; font-weight: 650; line-height: 1.3; margin: 0 0 2px; letter-spacing: 0.01em; }
+#cabin-assistant small { display: block; color: var(--muted); font-size: 0.86em; overflow-wrap: anywhere; }
 #assistant-source, #assistant-time { font-variant-numeric: tabular-nums; }
-#assistant-status { font-size: .93em; color: #bed3e7; overflow-wrap: anywhere; }
-#assistant-status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin: 0 8px 2px 0; }
-#assistant-status[data-state="ok"], #assistant-origin { color: var(--teal); }
-#assistant-status[data-state="error"] { color: var(--gold); }
-.assistant-content { overflow: auto; overscroll-behavior: contain; padding: 16px 24px 18px; scroll-padding: 12px; }
+#assistant-status {
+  font-size: 0.88em;
+  color: #bed3e7;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 26, 40, 0.9);
+  border: 1px solid #33485d;
+  overflow-wrap: anywhere;
+}
+#assistant-status::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: currentColor; margin: 0 7px 1px 0;
+}
+#assistant-status[data-state="ok"] { color: var(--teal); border-color: rgba(129, 227, 211, 0.45); background: rgba(14, 46, 45, 0.55); }
+#assistant-status[data-state="error"] { color: var(--gold); border-color: rgba(243, 205, 145, 0.45); background: rgba(48, 38, 22, 0.5); }
+.assistant-content { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 22px 16px; scroll-padding: 12px; }
 #cabin-assistant :is(button, select, input) {
-  border: 1px solid #3a4d60; border-radius: 8px; background: #142131;
-  padding: 8px 14px; min-width: 0; min-height: 42px;
-  color: var(--ink); font: inherit; line-height: 1.4; touch-action: manipulation;
+  border: 1px solid #36495c; border-radius: 8px; background: #132030;
+  padding: 7px 13px; min-width: 0; min-height: 40px;
+  color: var(--ink); font: inherit; line-height: 1.38; touch-action: manipulation;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
 #cabin-assistant button:not(:disabled), #cabin-assistant select, #cabin-assistant summary { cursor: pointer; }
-#cabin-assistant button:disabled { opacity: .55; }
-#cabin-assistant :is(button,summary,select):hover { border-color: var(--gold); color: var(--gold); }
+#cabin-assistant button:disabled { opacity: 0.52; }
+#cabin-assistant :is(button, summary, select):hover { border-color: var(--gold); color: var(--gold); }
 #cabin-assistant :focus-visible, .voice-tools button:focus-visible { outline: 2px solid #91e4db; outline-offset: 2px; }
-#cabin-assistant button[aria-pressed="true"] { color: var(--gold); border-color: #b69763; background: #30291f; }
-#cabin-assistant #assistant-cloud { margin-left: auto; }
-#cabin-assistant #assistant-cloud[aria-checked="true"] { color: var(--teal); background: #0e302f; border-color: #387b72; }
-#assistant-cloud[hidden] + #assistant-clear { margin-left: auto; }
-#cabin-assistant #assistant-clear { background: transparent; border-color: transparent; color: var(--muted); }
-#assistant-grid { display: grid; grid-template-columns: minmax(0, 32fr) minmax(0, 68fr); margin: 14px 0; border-block: 1px solid var(--edge); }
-#assistant-grid section { min-width: 0; padding: 17px 20px; overflow: auto; overflow-wrap: anywhere; height: clamp(220px, 30vh, 340px); }
-#assistant-grid section:first-child { padding-left: 0; border-right: 1px solid var(--edge); }
-#assistant-reply { background: linear-gradient(120deg, #132132, #0e1927); }
-#assistant-grid p { margin: 3px 0 10px; white-space: pre-line; }
-#assistant-grid p:last-child { margin-bottom: 0; }
-#assistant-grid .assistant-kicker { color: var(--gold); font-size: .94em; letter-spacing: .1em; }
-#assistant-grid #assistant-label { font-size: 1.18em; font-weight: 650; }
-#assistant-grid #assistant-facts, #assistant-grid #assistant-actions { font-size: .94em; }
-#assistant-grid #assistant-question { font-size: 1.15em; color: var(--ink); font-weight: 650; margin-top: 0; }
-#assistant-meta { justify-content: space-between; margin: 6px 0 12px; font-size: .94em; }
-#assistant-grid #assistant-answer { font-size: 1.12em; line-height: 1.72; }
-#assistant-links:not(:empty) { margin-top: 8px; font-size: .9em; color: var(--gold); }
-#assistant-links button { color: var(--gold); border-color: #786545; min-height: 38px; }
-#cabin-assistant footer { gap: 8px; }
-#cabin-assistant footer button { flex: 1 0 auto; }
-#cabin-assistant #assistant-brief, #assistant-form button, #cabin-assistant #assistant-connect {
-  background: var(--gold); border-color: var(--gold); color: #19202a; font-weight: 650;
+#cabin-assistant button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: #c8a263;
+  background: linear-gradient(135deg, rgba(64, 50, 29, 0.82), rgba(38, 30, 19, 0.9));
+  box-shadow: inset 0 0 0 1px rgba(243, 205, 145, 0.22);
 }
-#cabin-assistant form { margin: 12px 0; flex-wrap: nowrap; }
-#cabin-assistant input { flex: 1; background: #070e17; padding: 10px 14px; user-select: text; }
+#cabin-assistant #assistant-auto {
+  margin-left: auto;
+  font-size: 0.9em;
+  padding: 3px 8px;
+  border-radius: 9px;
+  background: rgba(15, 25, 38, 0.78);
+  border: 1px solid #2b3c4e;
+}
+#cabin-assistant #assistant-auto select { min-height: 34px; padding: 4px 9px; font-size: 0.95em; }
+#cabin-assistant #assistant-auto small { display: inline; font-size: 0.84em; }
+#cabin-assistant #assistant-cloud[aria-checked="true"] {
+  color: var(--teal); background: #0e302f; border-color: #387b72; font-weight: 600;
+}
+#assistant-auto[hidden] + #assistant-cloud { margin-left: auto; }
+#assistant-auto[hidden] + #assistant-cloud[hidden] + #assistant-clear { margin-left: auto; }
+#cabin-assistant #assistant-clear { background: transparent; border-color: #2c3d4f; color: var(--muted); }
+
+/* 双栏核心工作区：左证据与端云链路舱 | 右可视化多轮对话流 */
+#assistant-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 35fr) minmax(0, 65fr);
+  gap: 14px;
+  margin: 12px 0;
+}
+#assistant-grid > section {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: rgba(15, 24, 37, 0.72);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  height: clamp(255px, 37vh, 390px);
+}
+#assistant-reply {
+  background: linear-gradient(145deg, rgba(18, 31, 48, 0.94), rgba(11, 20, 32, 0.96));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#assistant-grid p { margin: 3px 0 8px; white-space: pre-line; }
+#assistant-grid p:last-child { margin-bottom: 0; }
+.assistant-kicker {
+  display: inline-block;
+  color: var(--gold);
+  font-size: 0.82em;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  margin-bottom: 6px;
+}
+
+/* 左栏：三级端云协同实时链路指示器 + 前排双席态势卡 */
+.assistant-pipeline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pipeline-step {
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: rgba(9, 15, 24, 0.78);
+  border: 1px solid #263647;
+  font-size: 11.5px;
+  line-height: 1.32;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.pipeline-step b {
+  display: block;
+  font-size: 11.5px;
+  color: #cddbeb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pipeline-step span {
+  display: block;
+  font-size: 10.5px;
+  color: #8499b0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.assistant-pipeline[data-route="local"] .pipeline-step[data-tier="edge"],
+.assistant-pipeline[data-route="qwen"] .pipeline-step[data-tier="edge"],
+.assistant-pipeline[data-route="cpa"] .pipeline-step[data-tier="edge"],
+.assistant-pipeline[data-route="fallback"] .pipeline-step[data-tier="edge"] {
+  border-color: rgba(129, 227, 211, 0.48);
+  background: rgba(16, 44, 46, 0.55);
+}
+.assistant-pipeline[data-route="qwen"] .pipeline-step[data-tier="qwen"] {
+  border-color: #63e2d0;
+  background: rgba(16, 56, 55, 0.78);
+  box-shadow: 0 0 12px rgba(99, 226, 208, 0.18);
+}
+.assistant-pipeline[data-route="qwen"] .pipeline-step[data-tier="qwen"] b,
+.assistant-pipeline[data-route="qwen"] .pipeline-step[data-tier="guard"] b {
+  color: #89f0df;
+}
+.assistant-pipeline[data-route="qwen"] .pipeline-step[data-tier="guard"] {
+  border-color: rgba(129, 227, 211, 0.45);
+}
+.assistant-pipeline[data-route="cpa"] .pipeline-step[data-tier="guard"],
+.assistant-pipeline[data-route="fallback"] .pipeline-step[data-tier="guard"] {
+  border-color: var(--gold);
+  background: rgba(58, 44, 22, 0.65);
+}
+.assistant-pipeline[data-route="cpa"] .pipeline-step[data-tier="guard"] b,
+.assistant-pipeline[data-route="fallback"] .pipeline-step[data-tier="guard"] b {
+  color: var(--gold);
+}
+
+.assistant-seat-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.seat-mini-card {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(9, 15, 25, 0.8);
+  border: 1px solid #273749;
+  font-size: 12px;
+}
+.seat-mini-card[data-tone="danger"] {
+  border-color: rgba(255, 93, 108, 0.6);
+  background: rgba(45, 16, 24, 0.55);
+}
+.seat-mini-card[data-tone="warning"] {
+  border-color: rgba(243, 205, 145, 0.55);
+  background: rgba(46, 35, 18, 0.5);
+}
+.seat-mini-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: #dce7f3;
+  margin-bottom: 3px;
+}
+.seat-mini-pill {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(129, 227, 211, 0.13);
+  color: #8ce5d6;
+}
+.seat-mini-card[data-tone="danger"] .seat-mini-pill {
+  background: rgba(255, 93, 108, 0.2);
+  color: #ffb3ba;
+}
+.seat-mini-card[data-tone="warning"] .seat-mini-pill {
+  background: rgba(243, 205, 145, 0.2);
+  color: #ffe0a8;
+}
+.seat-mini-card[data-tone="empty"] .seat-mini-pill {
+  background: rgba(255, 255, 255, 0.07);
+  color: #96a8bc;
+}
+.seat-mini-sub {
+  font-size: 11.5px;
+  color: #9eb2c7;
+  line-height: 1.38;
+}
+
+#assistant-grid #assistant-label { font-size: 1.08em; font-weight: 650; margin-bottom: 6px; }
+#assistant-grid #assistant-facts, #assistant-grid #assistant-actions {
+  font-size: 0.91em;
+  color: #c9d8e8;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(8, 13, 22, 0.55);
+  border-left: 2px solid rgba(243, 205, 145, 0.45);
+}
+
+/* 右栏：可视化多轮对话历史流 + 当前回答主卡 + 智能追问胶囊 */
+.assistant-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.assistant-chat-stream:empty {
+  display: none;
+}
+.chat-prev-turn {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(9, 16, 27, 0.72);
+  border: 1px solid #253648;
+  font-size: 0.92em;
+}
+.chat-prev-q {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  color: #f3cd91;
+  margin-bottom: 4px;
+}
+.chat-prev-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: #88a0b8;
+}
+.chat-prev-a {
+  color: #cddbeb;
+  line-height: 1.55;
+}
+
+.assistant-active-card {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: rgba(11, 20, 33, 0.88);
+  border: 1px solid rgba(129, 227, 211, 0.34);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.assistant-active-card[data-loading="true"] {
+  border-color: rgba(243, 205, 145, 0.45);
+}
+#assistant-grid #assistant-question {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 1.04em;
+  color: #fff3dc;
+  font-weight: 650;
+  margin: 0 0 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(243, 205, 145, 0.13);
+  border: 1px solid rgba(243, 205, 145, 0.32);
+}
+#assistant-meta {
+  justify-content: space-between;
+  margin: 4px 0 10px;
+  font-size: 0.89em;
+}
+#assistant-origin {
+  color: var(--teal);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(129, 227, 211, 0.12);
+  border: 1px solid rgba(129, 227, 211, 0.32);
+  font-size: 0.94em;
+}
+.assistant-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#cabin-assistant .assistant-mini-btn {
+  min-height: 28px;
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  background: rgba(20, 34, 50, 0.9);
+}
+#assistant-grid #assistant-answer {
+  font-size: 1.06em;
+  line-height: 1.68;
+  color: #edf4fc;
+}
+#assistant-links:not(:empty) {
+  margin-top: 8px;
+  font-size: 0.88em;
+  color: var(--gold);
+}
+#assistant-links button {
+  color: var(--gold);
+  border-color: #7d6742;
+  background: rgba(54, 42, 22, 0.55);
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 0.94em;
+}
+
+.assistant-followups {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(143, 170, 198, 0.22);
+}
+.assistant-followups[hidden] {
+  display: none !important;
+}
+.followup-label {
+  font-size: 11.5px;
+  color: #93a8bf;
+  font-weight: 600;
+}
+#cabin-assistant .followup-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  background: rgba(21, 36, 54, 0.9);
+  border-color: rgba(129, 227, 211, 0.34);
+  color: #bfece4;
+}
+#cabin-assistant .followup-chip:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+/* 预设问题栏与输入栏 */
+#cabin-assistant footer { gap: 7px; }
+#cabin-assistant footer button { flex: 1 0 auto; font-size: 0.95em; }
+#cabin-assistant #assistant-brief, #assistant-form button, #cabin-assistant #assistant-connect {
+  background: linear-gradient(135deg, #f6d598, #e5b869);
+  border-color: var(--gold);
+  color: #161d26;
+  font-weight: 650;
+}
+#cabin-assistant #assistant-brief:hover, #assistant-form button:hover, #cabin-assistant #assistant-connect:hover {
+  color: #0b1017;
+  filter: brightness(1.05);
+}
+#cabin-assistant form { margin: 10px 0 8px; flex-wrap: nowrap; }
+#cabin-assistant input { flex: 1; background: #070e17; padding: 9px 14px; user-select: text; }
 #cabin-assistant input::placeholder { color: #8c9bae; }
-#assistant-form button { min-width: 90px; }
-#assistant-auto { font-size: .94em; }
-#assistant-auto select { padding: 5px 10px; }
-#cabin-assistant #assistant-fallback { margin-top: 6px; }
-.assistant-options { display: flex; flex-wrap: wrap; column-gap: 24px; border-top: 1px solid var(--edge); margin-top: 12px; }
-.assistant-options details { color: #bcd1e4; font-size: .94em; max-width: 100%; }
+#assistant-form button { min-width: 92px; }
+#cabin-assistant #assistant-fallback { margin-top: 4px; }
+.assistant-options { display: flex; flex-wrap: wrap; column-gap: 22px; border-top: 1px solid var(--edge); margin-top: 8px; }
+.assistant-options details { color: #bcd1e4; font-size: 0.92em; max-width: 100%; }
 .assistant-options details[open] { width: 100%; padding-bottom: 8px; }
-#cabin-assistant summary { padding: 10px 0; }
+#cabin-assistant summary { padding: 8px 0; }
 #assistant-counts { display: block; white-space: pre-line; }
 #assistant-stats button, .connect-row { margin: 8px 0; }
-#assistant-turns { max-height: 210px; overflow: auto; overflow-wrap: anywhere; }
+#assistant-turns { max-height: 200px; overflow: auto; overflow-wrap: anywhere; }
 #assistant-turns p { border-left: 2px solid #415365; padding-left: 12px; white-space: pre-line; }
 #assistant-turns strong { display: block; color: var(--ink); }
+
 body[data-terminal="car_screen"] #cabin-assistant {
-  width: min(1220px, 97vw); font-size: clamp(16px,1.22vw,18px); max-height: 97dvh;
+  width: min(1220px, 97vw);
+  font-size: clamp(15.5px, 1.18vw, 17.5px);
+  max-height: 97dvh;
 }
-body[data-terminal="car_screen"] #cabin-assistant :is(button,select,input) { min-height: 48px; }
-body[data-terminal="car_screen"] #cabin-assistant summary { min-height: 46px; }
-body[data-terminal="car_screen"] #cabin-assistant #assistant-grid section { height: clamp(228px,31vh,348px); }
-body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 46px; font-size: 15px; }
+body[data-terminal="car_screen"] #cabin-assistant footer button,
+body[data-terminal="car_screen"] #cabin-assistant nav button,
+body[data-terminal="car_screen"] #assistant-form :is(input, button),
+body[data-terminal="car_screen"] #cabin-assistant header button {
+  min-height: 48px;
+}
+body[data-terminal="car_screen"] #cabin-assistant .followup-chip {
+  min-height: 40px;
+  font-size: 14px;
+  padding: 6px 13px;
+}
+body[data-terminal="car_screen"] #cabin-assistant summary { min-height: 44px; }
+body[data-terminal="car_screen"] #cabin-assistant #assistant-grid > section { height: clamp(245px, 34vh, 360px); }
+body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 40px; font-size: 13.5px; padding: 6px 12px; }
+
 @media (max-width: 940px) {
-  #cabin-assistant footer { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #cabin-assistant footer { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #cabin-assistant footer button { padding-inline: 5px; }
   #cabin-assistant header { gap: 10px; padding: 12px 14px; }
   .assistant-content { padding: 10px 14px; }
-  #assistant-grid { grid-template-columns: minmax(0,38fr) minmax(0,62fr); }
-  #assistant-grid section { padding: 12px; }
+  #assistant-grid { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 10px; }
+  #assistant-grid > section { padding: 12px; }
+  #cabin-assistant #assistant-auto { margin-left: 0; }
 }
 @media (max-width: 680px) {
   .top-actions { width: 100%; gap: 8px; }
   #web-space-nav { width: 100%; }
   #web-space-nav .space-btn { flex: 1; font-size: 13px; padding-inline: 4px; }
-  .voice-tools { width: 100%; gap: 8px; }
+  .voice-tools { width: 100%; gap: 6px; }
   .voice-tools #copilot-provider { flex-basis: 100%; }
-  .voice-tools button { flex: 1; }
+  .voice-tools button { flex: 1 1 auto; }
   #cabin-assistant, body[data-terminal="car_screen"] #cabin-assistant { width: 100vw; border-radius: 0; max-height: 100dvh; font-size: 15px; }
   .assistant-mark { display: none; }
   #cabin-assistant h2 { font-size: 18px; }
-  #assistant-status { order: 3; flex-basis: 100%; font-size: 13px; }
-  #cabin-assistant header { gap: 5px; }
-  #cabin-assistant nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  #assistant-status { order: 3; flex-basis: 100%; font-size: 12.5px; }
+  #cabin-assistant header { gap: 6px; }
+  #cabin-assistant nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  #cabin-assistant #assistant-auto { grid-column: 1 / -1; width: 100%; justify-content: space-between; }
   #cabin-assistant #assistant-cloud { margin-left: 0; }
   #cabin-assistant nav button { padding-inline: 6px; font-size: 13px; }
-  #assistant-grid { display: flex; flex-direction: column; margin: 10px 0; }
-  #cabin-assistant #assistant-grid section, body[data-terminal="car_screen"] #cabin-assistant #assistant-grid section { height: auto; max-height: 35dvh; border-right: 0; }
-  #assistant-grid section:first-child { max-height: 21dvh; }
-  #cabin-assistant footer { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
-  #cabin-assistant form { position: sticky; bottom: -10px; padding-block: 8px; background: #0c141f; gap: 6px; }
+  #assistant-grid { display: flex; flex-direction: column; margin: 10px 0; gap: 10px; }
+  #cabin-assistant #assistant-grid > section, body[data-terminal="car_screen"] #cabin-assistant #assistant-grid > section { height: auto; max-height: 36dvh; }
+  #assistant-grid > section:first-child { max-height: 24dvh; }
+  .assistant-pipeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #cabin-assistant footer { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  #cabin-assistant form { position: sticky; bottom: -10px; padding-block: 8px; background: #0b121c; gap: 6px; }
   #cabin-assistant input { font-size: 16px; }
-  #assistant-form button { min-width: 65px; padding-inline: 8px; }
+  #assistant-form button { min-width: 68px; padding-inline: 8px; }
   #assistant-auto small, #assistant-secret { flex-basis: 100%; }
   .assistant-options { column-gap: 12px; }
 }

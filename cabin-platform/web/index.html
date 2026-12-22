@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222pilot4" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222pilot5" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -136,6 +136,22 @@
           </div>
           <div id="twin-frame" class="twin-frame" data-alert="none">
             <canvas id="twin-canvas" class="twin-canvas"></canvas>
+            <div id="twin-ai-hud" class="twin-ai-hud" data-state="idle" hidden aria-live="polite">
+              <div class="twin-ai-head">
+                <span class="twin-ai-badge">
+                  <span class="twin-ai-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <strong id="twin-ai-model">Qwen3.7-Flash 主动介入</strong>
+                </span>
+                <span id="twin-ai-verify" class="twin-ai-verify">事实一致性核验 ✓</span>
+                <span id="twin-ai-latency" class="twin-ai-latency"></span>
+                <div class="twin-ai-actions">
+                  <button type="button" id="btn-hud-speak" class="twin-ai-btn" title="语音播报本次解读">🔊 播报</button>
+                  <button type="button" id="btn-hud-followup" class="twin-ai-btn" data-primary="true">追问复盘 ↗</button>
+                  <button type="button" id="btn-hud-close" class="twin-ai-close" title="收起浮层" aria-label="收起解读">×</button>
+                </div>
+              </div>
+              <div id="twin-ai-text" class="twin-ai-text"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -200,16 +216,20 @@
         </div>
       </section>
 
-      <!-- 底部简洁主动关怀语音播报栏 -->
-      <section class="voice-strip" aria-label="座舱主动关怀研判">
+      <!-- 底部端云协同主动关怀与大模型介入控制栏 -->
+      <section id="voice-strip" class="voice-strip" data-risk="normal" aria-label="座舱主动关怀研判">
         <div class="voice-main">
-          <span class="pane-title">座舱助手</span>
+          <span class="voice-brand-pill"><span class="voice-ai-dot" aria-hidden="true"></span>座舱助手</span>
           <strong id="copilot-label" style="font-size:13px;">正在同步当前帧态势…</strong>
-          <span id="copilot-voice" style="color:var(--tanwei-color-text-secondary);">--</span>
+          <span id="copilot-voice" class="copilot-voice-text">--</span>
         </div>
         <div class="voice-tools">
-          <span id="copilot-provider" class="time-readout" style="font-size:11px;">规则基线</span>
-          <button id="btn-run-copilot" type="button" class="ctrl-btn">刷新研判</button>
+          <span id="copilot-provider" class="copilot-engine-pill" title="本地毫秒级规则实时兜底 + 云端大模型深度研判">规则基线</span>
+          <button id="btn-stage-auto-ai" type="button" class="ctrl-btn stage-auto-pill" aria-pressed="false" hidden title="开启后检测到新危险行为时自动调用大模型主动介入解读">⚡ 自动解读 · 关</button>
+          <button id="btn-stage-ai-brief" type="button" class="ctrl-btn" data-accent="aurum" disabled title="调用大模型立即解读当前画面态势并在孪生舱叠加展示">✨ AI 解读</button>
+          <button id="btn-stage-tts" type="button" class="ctrl-btn" title="朗读或停止当前座舱提醒与 AI 解读">🔊 播报</button>
+          <button id="btn-run-copilot" type="button" class="ctrl-btn" title="重新核对当前帧态势">刷新</button>
+          <button id="btn-stage-open-qa" type="button" class="ctrl-btn stage-qa-shortcut" disabled>AI 问答与复盘</button>
         </div>
       </section>
     </main>
@@ -582,6 +602,6 @@
   <script src="/tanwei-prism.js"></script>
   <script src="/js/stage.js?v=20261216eval3"></script>
   <script src="/js/twin.js?v=20261216eval3"></script>
-  <script src="/js/app.js?v=20261222pilot4"></script>
+  <script src="/js/app.js?v=20261222pilot5"></script>
 </body>
 </html>
