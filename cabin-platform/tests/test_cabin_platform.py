@@ -92,6 +92,114 @@ class CabinHttpTestBase(unittest.TestCase):
 class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
     """01 边缘设备桥接与实时摄像头采集租约契约回归。"""
 
+    def test_vision_evidence_and_triggers(self):
+        from engine.driver_vision import candidate, interpret, review_images
+        from engine import llm_copilot as llm
+        raw = dict(object="none", contact="head", support=True, both_hands=False,
+                   wheel_visible=True, grip="left_only")
+        for obj, contact, expected in (("none", "head", "单手托头"), ("phone", "ear", "手机贴耳"),
+                                       ("phone", "screen", "低头看手机"), ("cup", "mouth", "饮水"),
+                                       ("food", "mouth", "进食"), ("cigarette", "mouth", "吸烟")):
+            data = dict(raw, object=obj, contact=contact, support=obj == "none")
+            self.assertEqual(interpret(json.dumps(data)), [expected])
+        raw.update(object="unclear", support=False, both_hands=True)
+        self.assertEqual(interpret(json.dumps(raw)), ["单手握盘"])
+        raw.update(wheel_visible=False)
+        self.assertEqual(interpret(json.dumps(raw)), [])
+        with self.assertRaises(ValueError):
+            interpret(json.dumps(dict(raw, wheel_visible="true")))
+        with self.assertRaises(ValueError):
+            review_images([b"a", b"b"], llm.personal_config("cpa", "fixture-credential"))
+        pts = [None] * 13
+        pts[0], pts[3], pts[5], pts[6] = [100, 40], [60, 40], [50, 120], [150, 120]
+        frame = {"front_pose": {"driver": {"points": pts}}}
+        self.assertEqual(candidate(frame), "")
+        pts[9] = [54, 45]
+        self.assertEqual(candidate(frame), "手靠近耳侧")
+        pts[9] = [110, 55]
+        self.assertEqual(candidate(frame), "手靠近口鼻")
+        pts[9], pts[0] = None, [100, 113]
+        self.assertEqual(candidate(frame), "持续低头候选")
+
+    def test_vision_requires_local_consent_and_lease(self):
+        path = "/api/device/vision"
+        body = dict(action="auto", client_id="A", flip=False, consent=True)
+
+        def post(**overrides):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+            try:
+                conn.request("POST", path, json.dumps(dict(body, **overrides)),
+                             {"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"})
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+            finally:
+                conn.close()
+
+        self.assertFalse(self.ctx.vision_available())
+        self.assertEqual(post(), 403)
+        with patch.object(self.ctx, "vision_available", return_value=True):
+            self.assertEqual(self._post_json(path, body)[0], 403)
+            self.assertEqual(post(), 409)
+            self.assertTrue(self.ctx.can_open_live_stream("A"))
+            self.assertEqual(post(consent=False), 400)
+            self.assertEqual(post(client_id="B"), 409)
+            self.assertEqual(post(), 200)
+            self.assertEqual(post(action="ping"), 200)
+            self.assertEqual(post(action="off"), 200)
+            self.assertEqual(post(action="ping"), 409)
+
+    def test_vision_single_flight_revocation_and_expiry(self):
+        from engine import driver_vision as dv
+        review = self.ctx.vision
+        payload = dict(seq=8, frame=dict(driver_present=True, driver_hand_raised=True,
+                                        front_pose={"driver": {"box": [5, 4, 160, 230]}}))
+        feed = lambda: review.feed("A", False, payload, b"synthetic")
+        gate, started = threading.Event(), threading.Event()
+
+        def blocked(images, config):
+            started.set()
+            gate.wait(3)
+            return ["饮水"]
+
+        with patch.object(dv.llm, "model_config", return_value=Mock(provider="qwen")), \
+                patch.object(review.budget, "reserve", return_value=None), \
+                patch.object(dv, "crop_jpeg", return_value=b"fixture"), \
+                patch.object(dv, "review_images", side_effect=blocked) as call:
+            self.assertIsNone(feed())
+            review.control("A", "once", False)
+            self.assertEqual(feed()["state"], "sampling")
+            review.close()
+            with review.cv:
+                self.assertTrue(review.cv.wait_for(lambda: not review.worker, timeout=2))
+            call.assert_not_called()
+            review.control("A", "auto", False)
+            self.assertEqual(feed()["state"], "idle")
+            review.since -= 1
+            self.assertEqual(feed()["state"], "sampling")
+            with review.cv:
+                review.pair["at"] -= .4
+            feed()
+            self.assertTrue(started.wait(2))
+            try:
+                self.assertEqual(feed()["state"], "loading")
+                self.assertFalse(review.control("A", "once", False))
+            finally:
+                gate.set()
+            with review.cv:
+                self.assertTrue(review.cv.wait_for(lambda: not review.worker, timeout=2))
+            review.last_submit -= 20
+            self.assertEqual(feed()["labels"], ["饮水"])
+            self.assertEqual(call.call_count, 1)
+            review.deadline -= 13
+            self.assertIsNone(feed())
+            self.assertFalse(review.control("A", "ping", False))
+            review.control("A", "once", False)
+            payload["frame"]["codriver_present"] = True
+            self.assertFalse(feed()["present"])
+            self.assertIsNone(review.feed("B", False, payload, b"synthetic"))
+            self.assertEqual(call.call_count, 1)
+
     def test_non_pi_linux_and_untrusted_ssh_port_rejected(self) -> None:
         """普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
         bridge = pi_bridge_mod.PiDeviceBridge(enable_lan_probe=False)

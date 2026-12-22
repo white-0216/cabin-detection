@@ -534,6 +534,7 @@ srv.serve_forever()
         camera: "本机 USB 摄像头 /dev/video1",
         capture_enabled: true,
         sse_stream: true,
+        vision_available: true,
         mjpeg_stream: false,
         terminal_mode: "car_screen",
         hardware: { cpu_temp_c: 48.5, rss_mb: 210.0, cpu_freq_ghz: 2.4, power_w: 2.56 },
@@ -561,6 +562,44 @@ srv.serve_forever()
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), makeValidPayload(16, 53));
     await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
     assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
+
+    const visionCommands = [];
+    await live.route("**/api/device/vision", route => {
+      visionCommands.push(route.request().postDataJSON());
+      return route.fulfill({json: {ok: true}});
+    });
+    await live.click("#vision-trial", {timeout: 4000});
+    await live.click("#vision-cancel", {timeout: 3000});
+    assert.equal(visionCommands.length, 0);
+    await live.click("#vision-trial");
+    await live.click("#vision-enable");
+    await live.waitForSelector("#vision-once:visible", {timeout: 4000});
+    assert.equal(visionCommands[0].action, "auto");
+    assert.equal(visionCommands[0].consent, true);
+    for (const [width, height] of [[1506,941],[1280,800]]) {
+      await live.setViewportSize({width,height});
+      assert.ok(await live.evaluate(() => {
+        const button = document.querySelector("#vision-once").getBoundingClientRect();
+        const switches = document.querySelector(".mini-switches").getBoundingClientRect();
+        return button.right <= switches.left && button.x >= 0 && button.bottom <= innerHeight;
+      }), "Camera controls overlap at " + width);
+    }
+    const reviewFrame = {...makeValidPayload(16, 53), vision: {
+      seq: 15, state: "match", auto: true, ms: 1650, labels: ["单手托头", "单手握盘"]}};
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
+    await live.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似单手托头、单手握盘"));
+    await live.click("#vision-trial");
+    await live.waitForSelector("#vision-result", {state: "hidden"});
+    await live.click("#vision-trial");
+    await live.click("#vision-single");
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "取消复核");
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "视觉复核 · 关");
+    assert.equal(await live.isVisible("#vision-result"), true);
+    await live.click("#vision-trial");
+    await live.click("#vision-cancel");
+    assert.deepEqual(visionCommands.map(c => c.action).filter(a => a !== "ping"), ["auto", "off", "once", "off"]);
+    console.log("[PASS] Pi-only visual consent, cancellation, automatic and single review, dual viewport layouts");
 
     // 双手告警与三位数倾角不得推移下方双视口，覆盖车载屏原尺寸和 0.85 缩放。
     for (const [width, height] of [[1506, 941], [1280, 800]]) {

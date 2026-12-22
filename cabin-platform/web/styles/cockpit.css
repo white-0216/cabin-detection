@@ -2437,3 +2437,36 @@ body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 38px; font
   #assistant-auto small, #assistant-secret { flex-basis: 100%; }
   .assistant-options { column-gap: 12px; }
 }
+
+
+/* Pi camera trial. Keep both viewports fixed while results change. */
+.car-cam-banner:has(#vision-trial:not([hidden])) { min-width: 0; white-space: nowrap; }
+.car-cam-banner:has(#vision-trial:not([hidden])) #car-cam-source-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.vision-btn {
+  background: #172536; color: #dfeafa; border: 1px solid #46637a;
+  font: inherit; font-weight: 600; padding: 6px 12px; border-radius: 8px;
+  cursor: pointer; white-space: nowrap; min-height: 34px;
+}
+.vision-btn:hover { border-color: #83dfd4; }
+.vision-btn[aria-pressed="true"], #vision-enable { background: #8be3d2; border-color: #8be3d2; color: #09161c; }
+.vision-btn:disabled { opacity: .6; cursor: wait; }
+#vision-result {
+  position: absolute; z-index: 6; top: 8px; left: 10px; right: 10px;
+  padding: 8px 12px; background: rgba(10,20,32,.94); border-radius: 9px;
+  color: #aff4e9; border: 1px solid #386462; font-size: 14px; line-height: 1.45;
+  font-variant-numeric: tabular-nums; text-align: center; pointer-events: none;
+}
+#vision-result[data-state="match"], #vision-result[data-state="error"] { color: #ffe1a1; border-color: #b89451; }
+#vision-consent {
+  margin: auto; width: min(520px, 92vw); max-height: 92vh; padding: 25px 28px;
+  background: #101b29; border: 1px solid #45607b; border-radius: 16px;
+  box-shadow: 0 20px 80px #0009; color: #e3eef9; font-size: 16px;
+}
+#vision-consent::backdrop { background: rgba(2,7,16,.76); }
+#vision-consent h2 { margin: 0 0 12px; font-size: 21px; }
+#vision-consent p { margin: 12px 0; line-height: 1.6; color: #c2d0e2; }
+#vision-consent strong { color: #94ead8; }
+#vision-consent div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+#vision-consent button { min-height: 44px; }

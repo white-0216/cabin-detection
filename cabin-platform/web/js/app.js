@@ -64,6 +64,118 @@
   }
 
   let copilotToken = "";
+  // Image consent is scoped to this local camera session, independent of text alerts.
+  let visionAvailable = false, visionMode = "", visionEpoch = 0, visionTimer = null;
+  let visionSending = false, visionBusy = false, visionOff = Promise.resolve();
+  const consent = el("vision-consent"), trial = el("vision-trial"), once = el("vision-once");
+  const visionResult = el("vision-result");
+
+  async function visionRequest(action) {
+    const response = await apiFetch("/api/device/vision", {
+      method: "POST", keepalive: action === "off", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: CLIENT_ID, flip: state.flipSeats, action,
+        consent: action === "auto" || action === "once" }),
+      signal: AbortSignal.timeout(3500)
+    });
+    return response.ok;
+  }
+
+  function syncVision() {
+    const visible = visionAvailable && state.carMode === "camera" && state.liveRunning;
+    if ((!visible || copilotToken || !qaConfigured) && (visionMode || consent.open || visionSending)) endVision();
+    trial.hidden = !visible;
+    trial.disabled = visionSending;
+    trial.setAttribute("aria-pressed", String(Boolean(visionMode)));
+    trial.textContent = visionMode === "auto" ? "视觉复核 · 开" : visionMode ? "取消复核" : "视觉复核 · 关";
+    once.hidden = !visible || visionMode !== "auto";
+    once.disabled = visionBusy || visionSending;
+  }
+
+  function endVision(keepResult = false) {
+    ++visionEpoch;
+    if (consent.open) consent.close();
+    clearInterval(visionTimer);
+    if (visionMode || visionSending) visionOff = visionRequest("off").catch(() => false);
+    visionMode = "";
+    visionBusy = visionSending = false;
+    if (!keepResult) visionResult.hidden = true;
+    syncVision();
+  }
+
+  function showVision(text, status) {
+    if (visionResult.textContent !== text) {
+      visionResult.textContent = text;
+      visionResult.dataset.state = status;
+    }
+    visionResult.hidden = false;
+  }
+
+  function renderVision(v) {
+    if (!visionMode || !v || visionSending) return;
+    const busy = ["waiting", "sampling", "loading"].includes(v.state);
+    if (busy !== visionBusy) {
+      visionBusy = busy;
+      once.disabled = busy;
+    }
+    const frame = v.seq ? " · #" + v.seq : "";
+    const time = Number.isFinite(v.ms) ? " · " + (v.ms / 1000).toFixed(1) + " 秒" : "";
+    let text;
+    if (v.state === "match") text = "上次千问视觉 · 疑似" + v.labels.join("、") + frame + time;
+    else if (v.state === "unclear") text = v.detail || ("千问视觉 · 无法确认" + frame + time);
+    else if (v.state === "error") text = "复核失败 · " + v.detail;
+    else if (v.state === "loading") text = "千问视觉 · 正在复核" + frame;
+    else if (v.state === "sampling") text = "本地采样 · " + v.reason + frame;
+    else text = "本地观察 · " + (!v.present ? "等待主驾入镜" : v.candidate || "等待动作");
+    if (v.auto && !busy && v.state !== "idle") {
+      if (v.cooldown) text += " · " + v.cooldown + " 秒后可自动复核";
+      else if (!v.present) text += " · 等待主驾";
+    }
+    showVision(text, v.state);
+    if (visionMode === "once" && ["match", "unclear", "error"].includes(v.state)) endVision(true);
+  }
+
+  async function startVision(action) {
+    if (consent.open) consent.close();
+    if (visionSending || trial.hidden || copilotToken || !qaConfigured) return;
+    const epoch = visionEpoch;
+    visionSending = true;
+    syncVision();
+    await visionOff;
+    if (epoch !== visionEpoch) return;
+    const ok = await visionRequest(action).catch(() => false);
+    if (epoch !== visionEpoch) return;
+    visionSending = false;
+    if (!ok) {
+      endVision();
+      toast("复核未开启，请确认本机已取得实时画面后重试", "warning");
+      return;
+    }
+    visionMode = visionMode || action;
+    visionBusy = action === "once";
+    showVision(visionBusy ? "本地观察 · 等待主驾入镜" : "自动复核已开启 · 等待动作", "idle");
+    clearInterval(visionTimer);
+    visionTimer = setInterval(async () => {
+      const active = await visionRequest("ping").catch(() => false);
+      if (!active && epoch === visionEpoch) {
+        endVision();
+        toast("视觉复核连接中断，已关闭", "warning");
+      }
+    }, 4000);
+    syncVision();
+  }
+
+  trial.onclick = () => {
+    if (visionMode) return endVision();
+    if (copilotToken || !qaConfigured) return toast("请先开启共享千问大模型", "warning");
+    if (!state.liveFrame) return toast("请先等待实时首帧", "warning");
+    consent.showModal();
+  };
+  el("vision-cancel").onclick = () => consent.close();
+  el("vision-enable").onclick = () => startVision("auto");
+  el("vision-single").onclick = once.onclick = () => startVision("once");
+  window.addEventListener("pagehide", () => endVision());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) endVision(); });
+
   async function apiFetch(url, opts) {
     if (url === "/api/copilot/analyze" && copilotToken) {
       opts.headers = { ...opts.headers, "X-Cabin-Session": copilotToken };
@@ -123,6 +235,7 @@
 
   // 树莓派车载大屏模式：顶栏一键直切「▶ 基准实测回放」与「● 实时摄像头推理」
   function syncCarModeUI() {
+    syncVision();
     const inCam = state.carMode === "camera";
     document.querySelectorAll("#car-mode-nav [data-car-mode]").forEach((btn) => {
       btn.dataset.active = String(btn.dataset.carMode === state.carMode);
@@ -221,6 +334,7 @@
 
   // 左右席位镜像、实景人体骨架与原片参考角标开关
   el("tog-flip").addEventListener("change", () => {
+    endVision();
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
@@ -1422,6 +1536,7 @@
       body:JSON.stringify({action:"clear"})}).catch(() => {});
   }
   function switchCredential(token, label, message) {
+    endVision();
     clearTimeout(credentialTimer);
     // Ignore any outstanding answer billed to the previous credentials.
     ++assistantSeq;
@@ -1435,7 +1550,7 @@
     modelStatus(token === "offline" ? "本地规则" : label + " · 已就绪");
     keyFeedback.textContent = message;
     el("assistant-notice").textContent = token === "offline" ? "当前仅使用本地毫秒级规则引擎。" :
-      "端云协同模式：仅向模型发送脱敏结构化状态与近 5 条事件，所有结论经本地事实一致性核验。";
+      "文字解读仅发送脱敏状态与近 5 条事件。主驾视觉复核需另行同意上传局部图。";
     if (panel.open && snapshot) {
       // Rebuild the free summary so an old response cannot be attributed to a new model.
       lastCompletedTurn = null;
@@ -1609,6 +1724,7 @@
     demoMode = mode;
     timelineEnabled = Boolean(timeline);
     qaConfigured = configured;
+    syncVision();
     el("assistant-stats").hidden = mode !== "unified";
     el("assistant-auto").hidden = el("assistant-brief").hidden = !(brief && configured);
     if (!brief || !configured) autoRemaining = 0;
@@ -1861,7 +1977,7 @@
     el("assistant-sample").hidden = !demoMode;
     el("assistant-summary").hidden = !timelineEnabled;
     el("assistant-notice").textContent = (unified && !timelineEnabled ? "旧版服务，请重启以加载新版复盘和计时。 " : "") + (unified ?
-      (qaConfigured ? "端云协同模式：原始图像不出端，仅上传结构化检测摘要并经本地证据一致性核验，固定告警由边缘端毫秒级直出。" :
+      (qaConfigured ? "文字解读仅上传结构化检测摘要，固定告警由本地处理。主驾视觉复核需另行同意上传局部图。" :
         "本地规则问答 · 未配置云端模型连接。") : simulated ?
       "离线模拟：关键词匹配问题，按遥测组句，未接入真实模型。" :
       "本地规则模式，提供实时复盘与综合解释。") + (timelineEnabled ?
@@ -2645,6 +2761,8 @@
       const resp = await apiFetch("/api/device/status");
       if (!resp.ok) return;
       const st = await resp.json();
+      visionAvailable = st.vision_available === true && ["127.0.0.1", "localhost"].includes(location.hostname);
+      syncVision();
       if (st.terminal_mode) {
         applyTerminalMode(st.terminal_mode);
       }
@@ -2748,6 +2866,7 @@
   function stopLiveLoop(releaseDevice, showPausedPrompt = false) {
     const freeze = showPausedPrompt && !liveImg.hidden && state.liveFrame && cueState;
     state.liveRunning = false;
+    endVision();
     state.liveRunEpoch += 1;
     if (freeze) {
       // Invalidate the capture loop, but keep the frozen frame's chronology until resume.
@@ -2974,6 +3093,7 @@
         attachLiveMjpegStream(callEpoch);
       }
       state.liveFrame = data.frame;
+      renderVision(data.vision);
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
       if (data.backend) state.activeBackend = data.backend;
@@ -3090,6 +3210,7 @@
               return;
             }
             state.liveFrame = latest.frame;
+            renderVision(latest.vision);
             state.livePoseSize = latest.pose_size;
             state.liveSeq = latest.seq || state.liveSeq + 1;
             if (latest.backend) state.activeBackend = latest.backend;

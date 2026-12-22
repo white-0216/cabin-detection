@@ -48,7 +48,8 @@ for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
 
 from engine.accel_backends import pin_current_thread_if_pi5
 from engine.contract import ShowcaseRepository
-from engine.llm_copilot import RequestBudget, analyze_cockpit_context, personal_config
+from engine.driver_vision import DriverVision
+from engine.llm_copilot import RequestBudget, analyze_cockpit_context, model_config, personal_config
 from engine.local_infer import (
     SixModelCabinEngine,
     capture_pi_camera_jpeg,
@@ -567,6 +568,7 @@ class AppContext:
         self.engine = SixModelCabinEngine(self.models_dir)
         self.evaluator = MetricsEvaluator(self.eval_dir)
         self.copilot_budget = RequestBudget(self.data_dir)
+        self.vision = DriverVision(self.copilot_budget)
         self.copilot_sessions = CopilotSessions()
         self.allowed_host = allowed_host.strip()
         self.car_screen = bool(car_screen and not self.allowed_host)
@@ -596,6 +598,12 @@ class AppContext:
             return False
         return bool(self.pi_bridge.is_capture_enabled())
 
+    def vision_available(self) -> bool:
+        if not self.car_screen or self.allowed_host or os.getenv("CABIN_PI_VISION") != "1":
+            return False
+        config = model_config()
+        return bool(config and config.provider == "qwen" and self.pi_bridge.has_local_v4l2_camera())
+
     def get_device_status(self) -> Dict[str, Any]:
         status = self.pi_bridge.get_status()
         if self.allowed_host:
@@ -608,6 +616,7 @@ class AppContext:
                 and status.get("mjpeg_stream")
                 and self.pi_bridge.has_local_v4l2_camera()
             )
+        status["vision_available"] = self.vision_available()
         status["active_backend"] = self.engine.accel.active_id
         status["backend_label"] = self.engine.accel.active_spec()["label"]
         status["backends"] = self.engine.accel.list_profiles()
@@ -636,6 +645,7 @@ class AppContext:
             if lease_active and self._live_owner_id != norm_cid:
                 return False
             if self._live_owner_id is None or not lease_active:
+                self.vision.close()
                 self._live_owner_id = norm_cid
             self._live_owner_seen = now
             return True
@@ -670,14 +680,22 @@ class AppContext:
             self._live_capture_gen += 1
         try:
             if expired:
+                self.vision.close()
                 self.engine.reset_live_state()
             last_exc: Optional[Exception] = None
             for attempt in range(2):
                 try:
                     raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
-                    if omit_image:
-                        return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, omit_image=True)
-                    return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+                    opts = {"omit_image": True} if omit_image else {}
+                    payload = self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, **opts)
+                    try:
+                        review = self.vision.feed(norm_cid, flip_seats, payload, raw_jpg)
+                        if review is not None:
+                            payload["vision"] = review
+                    except Exception:
+                        # Optional review must never trigger another capture/inference.
+                        self.vision.close()
+                    return payload
                 except Exception as exc:
                     last_exc = exc
                     if attempt == 0:
@@ -723,6 +741,7 @@ class AppContext:
                     return {"ok": True, "released": False, "reason": "superseded"}
                 if self._live_owner_id is not None and self._live_owner_id != norm_cid and (time.monotonic() - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC:
                     return {"ok": True, "released": False, "reason": "held_by_other"}
+                self.vision.close()
                 self._live_owner_id = None
                 self._live_owner_seen = 0.0
             release_local_camera(self.engine)
@@ -1334,6 +1353,27 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(answer)
             return
 
+        if path == "/api/device/vision":
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            if (self.client_address[0] != "127.0.0.1" or self.headers.get("X-Forwarded-For") is not None
+                    or host not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                    or self.headers.get("Origin") != "http://" + host or not CTX.vision_available()):
+                self._send_json({"ok": False}, 403)
+                return
+            body = self._read_json_body(1024) or {}
+            cid, action = body.get("client_id"), body.get("action")
+            if (not isinstance(cid, str) or not cid or action not in ("auto", "once", "ping", "off")
+                    or type(body.get("flip")) is not bool
+                    or (action in ("auto", "once") and body.get("consent") is not True)):
+                self._send_json({"ok": False}, 400)
+                return
+            with CTX._live_meta_lock:
+                ok = (cid == CTX._live_owner_id
+                      and time.monotonic() - CTX._live_owner_seen < CTX.LIVE_OWNER_LEASE_SEC
+                      and CTX.vision.control(cid, action, body["flip"]))
+            self._send_json({"ok": bool(ok)}, 200 if ok else 409)
+            return
         if path == "/api/device/capture":
             if not CTX.is_capture_enabled():
                 self._send_json(
