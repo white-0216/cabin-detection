@@ -1601,8 +1601,30 @@ body[data-terminal="car_screen"] .layer-toggle {
   padding: 4px 2px;
 }
 
-/* 1280px 紧凑桌面与车载屏横向自适应：保障六项硬件仪表 + 四档后端胶囊 + 三枚控制键单行零溢出 */
+/* 1280px 紧凑桌面与车载屏横向自适应：保障片库胶囊与六项硬件仪表 + 四档后端胶囊 + 三枚控制键单行零溢出 */
 @media (max-width: 1380px) and (min-width: 1081px) {
+  .scenario-bar {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .clip-strip {
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+  }
+  .clip-chip,
+  body[data-terminal="car_screen"] .clip-chip {
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+  .mini-switches {
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .layer-toggle,
+  body[data-terminal="car_screen"] .layer-toggle {
+    font-size: 11.5px;
+  }
   .live-hw-strip {
     gap: 8px;
     padding: 7px 10px;
@@ -1812,10 +1834,10 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: 10px;
+  bottom: 8px;
   z-index: 6;
-  padding: 10px 13px;
-  border-radius: 11px;
+  padding: 8px 11px;
+  border-radius: 10px;
   background: linear-gradient(125deg, rgba(10, 18, 30, 0.93), rgba(14, 24, 38, 0.91));
   border: 1px solid rgba(129, 227, 211, 0.48);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -1831,16 +1853,18 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 .twin-ai-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 5px;
+  gap: 6px;
+  flex-wrap: nowrap;
+  margin-bottom: 4px;
+  min-width: 0;
 }
 .twin-ai-badge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: 5px;
+  font-size: 11.5px;
   color: #81e3d3;
+  white-space: nowrap;
 }
 .twin-ai-hud[data-state="loading"] .twin-ai-badge,
 .twin-ai-hud[data-state="fallback"] .twin-ai-badge {
@@ -1850,12 +1874,12 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 12px;
+  height: 11px;
 }
 .twin-ai-wave i {
   display: block;
   width: 2.5px;
-  height: 11px;
+  height: 10px;
   border-radius: 2px;
   background: currentColor;
   animation: aiWaveBar 0.9s ease-in-out infinite;
@@ -1868,12 +1892,13 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   transform: scaleY(0.75);
 }
 .twin-ai-verify {
-  font-size: 11px;
-  padding: 1px 7px;
+  font-size: 10.5px;
+  padding: 1px 6px;
   border-radius: 999px;
   color: #7ef0c8;
   background: rgba(78, 227, 178, 0.13);
   border: 1px solid rgba(78, 227, 178, 0.35);
+  white-space: nowrap;
 }
 .twin-ai-hud[data-state="fallback"] .twin-ai-verify {
   color: #f3cd91;
@@ -1882,24 +1907,29 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 }
 .twin-ai-latency {
   font-family: var(--tanwei-font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: #9cb2c9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .twin-ai-actions {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 .twin-ai-btn {
   appearance: none;
   border: 1px solid rgba(148, 175, 204, 0.35);
   background: rgba(20, 33, 49, 0.85);
   color: #dce8f5;
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: 6px;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .twin-ai-btn[data-primary="true"] {
   background: rgba(243, 205, 145, 0.18);
@@ -1916,14 +1946,14 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   border: 0;
   background: transparent;
   color: #9cb2c9;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
-  padding: 2px 5px;
+  padding: 1px 4px;
   cursor: pointer;
 }
 .twin-ai-text {
-  font-size: 13px;
-  line-height: 1.52;
+  font-size: 12.2px;
+  line-height: 1.46;
   color: #eef5fc;
 }
 
@@ -1956,19 +1986,19 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
 }
 #cabin-assistant header {
-  flex: none; gap: 14px; padding: 14px 22px;
+  flex: none; gap: 12px; padding: 11px 20px;
   background: linear-gradient(100deg, rgba(23, 36, 53, 0.96), rgba(13, 22, 34, 0.96));
   border-bottom: 1px solid var(--edge);
 }
 #cabin-assistant header div { min-width: 0; flex: 1; }
 .assistant-mark { color: var(--gold); flex-shrink: 0; }
-#cabin-assistant h2 { font-size: 19px; font-weight: 650; line-height: 1.3; margin: 0 0 2px; letter-spacing: 0.01em; }
-#cabin-assistant small { display: block; color: var(--muted); font-size: 0.86em; overflow-wrap: anywhere; }
+#cabin-assistant h2 { font-size: 18px; font-weight: 650; line-height: 1.28; margin: 0 0 2px; letter-spacing: 0.01em; }
+#cabin-assistant small { display: block; color: var(--muted); font-size: 0.84em; overflow-wrap: anywhere; }
 #assistant-source, #assistant-time { font-variant-numeric: tabular-nums; }
 #assistant-status {
-  font-size: 0.88em;
+  font-size: 0.86em;
   color: #bed3e7;
-  padding: 5px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: rgba(15, 26, 40, 0.9);
   border: 1px solid #33485d;
@@ -1980,7 +2010,7 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 }
 #assistant-status[data-state="ok"] { color: var(--teal); border-color: rgba(129, 227, 211, 0.45); background: rgba(14, 46, 45, 0.55); }
 #assistant-status[data-state="error"] { color: var(--gold); border-color: rgba(243, 205, 145, 0.45); background: rgba(48, 38, 22, 0.5); }
-.assistant-content { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 22px 16px; scroll-padding: 12px; }
+.assistant-content { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 11px 20px 13px; scroll-padding: 10px; }
 #cabin-assistant :is(button, select, input) {
   border: 1px solid #36495c; border-radius: 8px; background: #132030;
   padding: 7px 13px; min-width: 0; min-height: 40px;
@@ -2018,43 +2048,43 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 #assistant-grid {
   display: grid;
   grid-template-columns: minmax(0, 35fr) minmax(0, 65fr);
-  gap: 14px;
-  margin: 12px 0;
+  gap: 12px;
+  margin: 9px 0;
 }
 #assistant-grid > section {
   min-width: 0;
-  padding: 14px 16px;
+  padding: 11px 14px;
   border-radius: 12px;
   border: 1px solid var(--edge);
   background: rgba(15, 24, 37, 0.72);
   overflow-y: auto;
   overflow-x: hidden;
   overflow-wrap: anywhere;
-  height: clamp(255px, 37vh, 390px);
+  height: clamp(295px, 42vh, 430px);
 }
 #assistant-reply {
   background: linear-gradient(145deg, rgba(18, 31, 48, 0.94), rgba(11, 20, 32, 0.96));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
-#assistant-grid p { margin: 3px 0 8px; white-space: pre-line; }
+#assistant-grid p { margin: 2px 0 6px; white-space: pre-line; }
 #assistant-grid p:last-child { margin-bottom: 0; }
 .assistant-kicker {
   display: inline-block;
   color: var(--gold);
-  font-size: 0.82em;
+  font-size: 0.8em;
   font-weight: 650;
   letter-spacing: 0.09em;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 /* 左栏：三级端云协同实时链路指示器 + 前排双席态势卡 */
 .assistant-pipeline {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 5px;
+  margin-bottom: 8px;
 }
 .pipeline-step {
   padding: 6px 7px;
@@ -2113,8 +2143,8 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 .assistant-seat-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-  margin-bottom: 10px;
+  gap: 6px;
+  margin-bottom: 7px;
 }
 .seat-mini-card {
   padding: 7px 9px;
@@ -2179,17 +2209,17 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
 .assistant-chat-stream {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .assistant-chat-stream:empty {
   display: none;
 }
 .chat-prev-turn {
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: rgba(9, 16, 27, 0.72);
-  border: 1px solid #253648;
-  font-size: 0.92em;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(9, 16, 27, 0.76);
+  border: 1px solid #26384b;
+  font-size: 0.86em;
 }
 .chat-prev-q {
   display: flex;
@@ -2198,21 +2228,25 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   gap: 8px;
   font-weight: 600;
   color: #f3cd91;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 .chat-prev-meta {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 400;
   color: #88a0b8;
 }
 .chat-prev-a {
-  color: #cddbeb;
-  line-height: 1.55;
+  color: #c7d6e6;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .assistant-active-card {
-  padding: 12px 14px;
-  border-radius: 11px;
+  padding: 10px 12px;
+  border-radius: 10px;
   background: rgba(11, 20, 33, 0.88);
   border: 1px solid rgba(129, 227, 211, 0.34);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
@@ -2352,9 +2386,9 @@ body[data-terminal="car_screen"] #cabin-assistant .followup-chip {
   font-size: 14px;
   padding: 6px 13px;
 }
-body[data-terminal="car_screen"] #cabin-assistant summary { min-height: 44px; }
-body[data-terminal="car_screen"] #cabin-assistant #assistant-grid > section { height: clamp(245px, 34vh, 360px); }
-body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 40px; font-size: 13.5px; padding: 6px 12px; }
+body[data-terminal="car_screen"] #cabin-assistant summary { min-height: 40px; }
+body[data-terminal="car_screen"] #cabin-assistant #assistant-grid > section { height: clamp(290px, 41vh, 410px); }
+body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 38px; font-size: 13px; padding: 5px 11px; }
 
 @media (max-width: 940px) {
   #cabin-assistant footer { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
