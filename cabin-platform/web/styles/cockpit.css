@@ -1780,6 +1780,17 @@ body[data-terminal="car_screen"] .layer-toggle {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.14);
 }
+.stage-llm-switch[aria-checked="true"] {
+  color: #7ef0db;
+  background: rgba(14, 48, 47, 0.88);
+  border-color: rgba(92, 230, 214, 0.58);
+  font-weight: 650;
+}
+.stage-llm-switch[aria-checked="false"] {
+  color: var(--tanwei-color-text-muted);
+  background: rgba(18, 25, 36, 0.8);
+  border-color: rgba(148, 168, 190, 0.25);
+}
 .stage-auto-pill[aria-pressed="true"] {
   color: #071918;
   font-weight: 650;

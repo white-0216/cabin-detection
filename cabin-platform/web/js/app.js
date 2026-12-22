@@ -1131,7 +1131,7 @@
       <button class="ctrl-btn" id="assistant-video" type="button">当前画面</button>
       <button class="ctrl-btn" id="assistant-sample" type="button" hidden>⚡ 双重告警示例 · 模拟</button>
       <div id="assistant-auto" hidden>
-        <label for="assistant-budget">新告警自动解读</label>
+        <label for="assistant-budget">新告警主动介入</label>
         <select id="assistant-budget">
           <option value="0">关闭</option>
           <option value="1">仅 1 次</option>
@@ -1141,7 +1141,7 @@
         </select>
         <small id="assistant-balance"></small>
       </div>
-      <button class="ctrl-btn" id="assistant-cloud" type="button" role="switch" aria-label="本页云模型" aria-checked="false" hidden>本页云模型 · 关</button>
+      <button class="ctrl-btn" id="assistant-cloud" type="button" role="switch" aria-label="本页云模型" aria-checked="false" hidden>大模型 · 关</button>
       <button class="ctrl-btn" id="assistant-clear" type="button" hidden>清空对话</button>
     </nav>
     <div id="assistant-grid">
@@ -1202,7 +1202,8 @@
       <button class="ctrl-btn" id="assistant-reset-stats" type="button">重置统计</button>
     </details>
     <details id="assistant-connection">
-      <summary>模型连接与个人密钥</summary>
+      <summary>临时换用其他个人密钥（可选 · 服务端已内置双模型，无需填写）</summary>
+      <small id="assistant-builtin-tip" style="color:#81e3d3;margin-bottom:6px;" hidden>✓ 当前服务端已内置 Qwen3.7-Flash + CPA 双模型密钥，默认直接可用，无需在此填写。</small>
       <div class="connect-row" id="assistant-key-row">
         <select id="assistant-provider" aria-label="模型服务">
           <option value="qwen">百炼 · Qwen3.7-Flash</option>
@@ -1442,14 +1443,20 @@
       ask("review");
     }
   }
-  cloudSwitch.onclick = () => {
+  function toggleCloudModel() {
     if (copilotToken === "offline" && sharedModel) {
-      switchCredential("", sharedModel.label, "已恢复共享云模型，自动解读保持按需开启。");
+      switchCredential("", sharedModel.label, "已开启云端大模型，主动介入可按需点亮。");
+      toast(`已开启云端大模型（${sharedModel.label}）`, "success");
     } else {
       clearToken(copilotToken);
-      switchCredential("offline", "", "本页已切换为纯本地规则模式。");
+      switchCredential("offline", "", "已关闭云端大模型，当前仅使用本地毫秒级规则。");
+      toast("已关闭云端大模型，当前切换为纯本地规则引擎", "info");
     }
-  };
+  }
+  cloudSwitch.onclick = toggleCloudModel;
+  if (el("btn-stage-llm-switch")) {
+    el("btn-stage-llm-switch").addEventListener("click", toggleCloudModel);
+  }
   el("assistant-disconnect").onclick = () => {
     clearToken(copilotToken);
     switchCredential("offline", "", "已停用本页云模型");
@@ -1536,12 +1543,13 @@
     const stageToggle = el("btn-stage-auto-ai");
     if (stageToggle) {
       const canAuto = Boolean(qaConfigured && demoMode === "unified" && copilotToken !== "offline");
-      stageToggle.hidden = !canAuto;
+      stageToggle.hidden = !(sharedModel || canAuto);
+      stageToggle.disabled = !canAuto;
       const active = canAuto && autoRemaining > 0;
       stageToggle.setAttribute("aria-pressed", String(active));
       stageToggle.textContent = active
-        ? (autoRemaining >= 99 ? "⚡ 自动解读 · 持续" : `⚡ 自动解读 · ${autoRemaining}次`)
-        : "⚡ 自动解读 · 关";
+        ? (autoRemaining >= 99 ? "⚡ 主动介入 · 开" : `⚡ 主动介入 · ${autoRemaining}次`)
+        : "⚡ 主动介入 · 关";
     }
   }
   el("assistant-budget").onchange = event => {
@@ -1553,27 +1561,40 @@
   };
   if (el("btn-stage-auto-ai")) {
     el("btn-stage-auto-ai").addEventListener("click", () => {
-      if (!qaConfigured || copilotToken === "offline") return;
+      if (!qaConfigured || copilotToken === "offline") {
+        toast("请先打开左侧「大模型 · 开」开关后再启用主动介入", "warning");
+        return;
+      }
       clearIntervention();
       if (autoRemaining > 0) {
         autoRemaining = 0;
         el("assistant-budget").value = "0";
         updateAutoBudget();
-        toast("已关闭新告警大模型自动介入", "info");
+        toast("已关闭新告警大模型主动介入", "info");
       } else {
         autoRemaining = 99;
         el("assistant-budget").value = "99";
         for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
         updateAutoBudget();
-        toast("已开启新告警 AI 自动介入：检测到新危险动作时将在数字孪生舱实时弹出千问解读卡片", "success");
+        toast("已开启大模型主动介入：出现新危险动作或未系安全带时，自动在右侧孪生舱弹出千问解读卡片", "success");
       }
     });
   }
   function configureAssistant(mode, configured, timeline, brief, label = "云模型", backup = "") {
     if (!copilotToken) sharedModel = mode === "unified" && configured ? {label, backup} : null;
-    cloudSwitch.hidden = !sharedModel || Boolean(copilotToken && copilotToken !== "offline");
+    const hasModelSwitch = Boolean(sharedModel || (copilotToken && copilotToken !== "offline"));
+    cloudSwitch.hidden = !hasModelSwitch;
     cloudSwitch.setAttribute("aria-checked", String(Boolean(configured)));
-    cloudSwitch.textContent = configured ? "本页云模型 · 开" : "本页云模型 · 关";
+    cloudSwitch.textContent = configured ? "大模型 · 开" : "大模型 · 关";
+    const stageLlmBtn = el("btn-stage-llm-switch");
+    if (stageLlmBtn) {
+      stageLlmBtn.hidden = !hasModelSwitch;
+      stageLlmBtn.setAttribute("aria-checked", String(Boolean(configured)));
+      stageLlmBtn.textContent = configured ? "大模型 · 开" : "大模型 · 关";
+    }
+    if (el("assistant-builtin-tip")) {
+      el("assistant-builtin-tip").hidden = !sharedModel;
+    }
     const btnText = mode === "mock" ? "问答与复盘 · 模拟" : configured ? "AI 问答与复盘" : "问答与复盘";
     askButton.textContent = btnText;
     if (el("btn-stage-open-qa")) el("btn-stage-open-qa").textContent = btnText;

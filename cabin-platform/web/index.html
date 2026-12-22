@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222pilot6" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222pilot7" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -225,8 +225,9 @@
         </div>
         <div class="voice-tools">
           <span id="copilot-provider" class="copilot-engine-pill" title="本地毫秒级规则实时兜底 + 云端大模型深度研判">规则基线</span>
-          <button id="btn-stage-auto-ai" type="button" class="ctrl-btn stage-auto-pill" aria-pressed="false" hidden title="开启后检测到新危险行为时自动调用大模型主动介入解读">⚡ 自动解读 · 关</button>
-          <button id="btn-stage-ai-brief" type="button" class="ctrl-btn" data-accent="aurum" disabled title="调用大模型立即解读当前画面态势并在孪生舱叠加展示">✨ AI 解读</button>
+          <button id="btn-stage-llm-switch" type="button" class="ctrl-btn stage-llm-switch" role="switch" aria-checked="false" hidden title="一键开启或关闭云端大模型（关闭后退回纯本地规则，用于对比端云容错）">大模型 · 关</button>
+          <button id="btn-stage-auto-ai" type="button" class="ctrl-btn stage-auto-pill" aria-pressed="false" hidden title="开启后：一旦检测到新危险动作或未系安全带，大模型自动主动介入并在右侧孪生舱弹出解读卡片">⚡ 主动介入 · 关</button>
+          <button id="btn-stage-ai-brief" type="button" class="ctrl-btn" data-accent="aurum" disabled title="手动调用大模型立即解读当前画面态势">✨ AI 解读</button>
           <button id="btn-stage-tts" type="button" class="ctrl-btn" title="朗读或停止当前座舱提醒与 AI 解读">🔊 播报</button>
           <button id="btn-run-copilot" type="button" class="ctrl-btn" title="重新核对当前帧态势">刷新</button>
           <button id="btn-stage-open-qa" type="button" class="ctrl-btn stage-qa-shortcut" disabled>AI 问答与复盘</button>
@@ -602,6 +603,6 @@
   <script src="/tanwei-prism.js"></script>
   <script src="/js/stage.js?v=20261216eval3"></script>
   <script src="/js/twin.js?v=20261216eval3"></script>
-  <script src="/js/app.js?v=20261222pilot6"></script>
+  <script src="/js/app.js?v=20261222pilot7"></script>
 </body>
 </html>
