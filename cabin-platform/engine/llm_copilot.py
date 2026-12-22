@@ -132,11 +132,14 @@ class RequestBudget:
         self.path = Path(data_dir) / "llm-budget.sqlite3"
         self.qwen_retry_at = 0.0
         try:
-            self.limit = max(0, int(os.getenv("CABIN_LLM_MAX_REQUESTS", "10")))
+            raw = os.getenv("CABIN_LLM_MAX_REQUESTS", "10").strip()
+            self.limit = None if raw == "unlimited" else max(0, int(raw))
         except ValueError:
             self.limit = 0
 
     def reserve(self):
+        if self.limit is None:
+            return None
         if not self.limit:
             return "budget_exhausted"
         try:

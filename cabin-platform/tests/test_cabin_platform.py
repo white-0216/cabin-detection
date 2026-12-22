@@ -1102,6 +1102,18 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
                 self.assertEqual(results.count(None), 1)
                 self.assertEqual(results.count("budget_exhausted"), 5)
 
+    def test_copilot_unlimited_is_explicit_and_does_not_reset_existing_usage(self):
+        import engine.llm_copilot as cp
+        with patch.dict(cp.os.environ, CABIN_LLM_MAX_REQUESTS="1"):
+            self.assertIsNone(cp.RequestBudget(self.ctx.data_dir).reserve())
+            with patch.dict(cp.os.environ, CABIN_LLM_MAX_REQUESTS="unlimited"):
+                unlimited = cp.RequestBudget(self.ctx.data_dir)
+                for _ in range(25):
+                    self.assertIsNone(unlimited.reserve())
+            for invalid in ("1", "0", "-1", "unlimted"):
+                with patch.dict(cp.os.environ, CABIN_LLM_MAX_REQUESTS=invalid):
+                    self.assertEqual(cp.RequestBudget(self.ctx.data_dir).reserve(), "budget_exhausted")
+
     def test_copilot_full_history_stays_local(self):
         import engine.llm_copilot as cp
         rows = [dict(kind="hand", start=i, end=i+.5) for i in range(8)]

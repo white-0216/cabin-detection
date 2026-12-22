@@ -1663,3 +1663,137 @@ body[data-terminal="car_screen"] .layer-toggle {
     padding: 7px 12px;
   }
 }
+
+/* 座舱助手。车机以触控为主，网页保留键盘操作和视频回看。 */
+.voice-strip .voice-main { flex: 1 1 380px; min-width: 0; gap: 4px 14px; }
+.voice-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cockpit-shell:has(#space-demo[hidden]) #copilot-open { display: none; }
+#copilot-open { font-weight: 650; color: #141b21; background: #f4cd8d; border-color: #f4cd8d; }
+#copilot-open:disabled { opacity: .6; }
+#copilot-open, .voice-strip #btn-run-copilot { min-height: 42px; font-size: 14px; }
+#cabin-assistant {
+  --ink: #e7eef6;
+  --muted: #aabacb;
+  --edge: #304050;
+  --gold: #f3cd91;
+  --teal: #81e3d3;
+  color-scheme: dark;
+  margin: auto;
+  padding: 0;
+  width: min(1060px, 96vw);
+  max-width: none;
+  max-height: 94vh;
+  max-height: 94dvh;
+  border: 1px solid #415365;
+  border-radius: 18px;
+  background: #0c141f;
+  color: var(--ink);
+  font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+  box-shadow: 0 24px 90px #0009;
+  overflow: hidden;
+}
+#cabin-assistant[open] { display: flex; flex-direction: column; }
+#cabin-assistant::backdrop { background: rgb(1 6 12 / 78%); }
+#cabin-assistant header, #cabin-assistant nav, #cabin-assistant form,
+#assistant-meta, #assistant-links, #assistant-auto, .connect-row, #cabin-assistant footer {
+  display: flex; gap: 9px; flex-wrap: wrap; align-items: center;
+}
+#cabin-assistant header {
+  flex: none; gap: 16px; padding: 16px 24px;
+  background: linear-gradient(100deg,#182635,#101b29); border-bottom: 1px solid var(--edge);
+}
+#cabin-assistant header div { min-width: 0; flex: 1; }
+.assistant-mark { color: var(--gold); }
+#cabin-assistant h2 { font-size: 22px; font-weight: 650; line-height: 1.35; margin: 0 0 3px; }
+#cabin-assistant small { display: block; color: var(--muted); font-size: .87em; overflow-wrap: anywhere; }
+#assistant-source, #assistant-time { font-variant-numeric: tabular-nums; }
+#assistant-status { font-size: .93em; color: #bed3e7; overflow-wrap: anywhere; }
+#assistant-status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin: 0 8px 2px 0; }
+#assistant-status[data-state="ok"], #assistant-origin { color: var(--teal); }
+#assistant-status[data-state="error"] { color: var(--gold); }
+.assistant-content { overflow: auto; overscroll-behavior: contain; padding: 16px 24px 18px; scroll-padding: 12px; }
+#cabin-assistant :is(button, select, input) {
+  border: 1px solid #3a4d60; border-radius: 8px; background: #142131;
+  padding: 8px 14px; min-width: 0; min-height: 42px;
+  color: var(--ink); font: inherit; line-height: 1.4; touch-action: manipulation;
+}
+#cabin-assistant button:not(:disabled), #cabin-assistant select, #cabin-assistant summary { cursor: pointer; }
+#cabin-assistant button:disabled { opacity: .55; }
+#cabin-assistant :is(button,summary,select):hover { border-color: var(--gold); color: var(--gold); }
+#cabin-assistant :focus-visible, .voice-tools button:focus-visible { outline: 2px solid #91e4db; outline-offset: 2px; }
+#cabin-assistant button[aria-pressed="true"] { color: var(--gold); border-color: #b69763; background: #30291f; }
+#cabin-assistant #assistant-clear { margin-left: auto; background: transparent; border-color: transparent; color: var(--muted); }
+#assistant-grid { display: grid; grid-template-columns: minmax(0, 32fr) minmax(0, 68fr); margin: 14px 0; border-block: 1px solid var(--edge); }
+#assistant-grid section { min-width: 0; padding: 17px 20px; overflow: auto; overflow-wrap: anywhere; height: clamp(220px, 30vh, 340px); }
+#assistant-grid section:first-child { padding-left: 0; border-right: 1px solid var(--edge); }
+#assistant-reply { background: linear-gradient(120deg, #132132, #0e1927); }
+#assistant-grid p { margin: 3px 0 10px; white-space: pre-line; }
+#assistant-grid p:last-child { margin-bottom: 0; }
+#assistant-grid .assistant-kicker { color: var(--gold); font-size: .94em; letter-spacing: .1em; }
+#assistant-grid #assistant-label { font-size: 1.18em; font-weight: 650; }
+#assistant-grid #assistant-facts, #assistant-grid #assistant-actions { font-size: .94em; }
+#assistant-grid #assistant-question { font-size: 1.15em; color: var(--ink); font-weight: 650; margin-top: 0; }
+#assistant-meta { justify-content: space-between; margin: 6px 0 12px; font-size: .94em; }
+#assistant-grid #assistant-answer { font-size: 1.12em; line-height: 1.72; }
+#assistant-links:not(:empty) { margin-top: 8px; font-size: .9em; color: var(--gold); }
+#assistant-links button { color: var(--gold); border-color: #786545; min-height: 38px; }
+#cabin-assistant footer { gap: 8px; }
+#cabin-assistant footer button { flex: 1 0 auto; }
+#cabin-assistant #assistant-brief, #assistant-form button, #cabin-assistant #assistant-connect {
+  background: var(--gold); border-color: var(--gold); color: #19202a; font-weight: 650;
+}
+#cabin-assistant form { margin: 12px 0; flex-wrap: nowrap; }
+#cabin-assistant input { flex: 1; background: #070e17; padding: 10px 14px; user-select: text; }
+#cabin-assistant input::placeholder { color: #8c9bae; }
+#assistant-form button { min-width: 90px; }
+#assistant-auto { font-size: .94em; }
+#assistant-auto select { padding: 5px 10px; }
+#cabin-assistant #assistant-fallback { margin-top: 6px; }
+.assistant-options { display: flex; flex-wrap: wrap; column-gap: 24px; border-top: 1px solid var(--edge); margin-top: 12px; }
+.assistant-options details { color: #bcd1e4; font-size: .94em; max-width: 100%; }
+.assistant-options details[open] { width: 100%; padding-bottom: 8px; }
+#cabin-assistant summary { padding: 10px 0; }
+#assistant-counts { display: block; white-space: pre-line; }
+#assistant-stats button, .connect-row { margin: 8px 0; }
+#assistant-turns { max-height: 210px; overflow: auto; overflow-wrap: anywhere; }
+#assistant-turns p { border-left: 2px solid #415365; padding-left: 12px; white-space: pre-line; }
+#assistant-turns strong { display: block; color: var(--ink); }
+body[data-terminal="car_screen"] #cabin-assistant {
+  width: min(1220px, 97vw); font-size: clamp(16px,1.22vw,18px); max-height: 97dvh;
+}
+body[data-terminal="car_screen"] #cabin-assistant :is(button,select,input) { min-height: 48px; }
+body[data-terminal="car_screen"] #cabin-assistant summary { min-height: 46px; }
+body[data-terminal="car_screen"] #cabin-assistant #assistant-grid section { height: clamp(228px,31vh,348px); }
+body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 46px; font-size: 15px; }
+@media (max-width: 940px) {
+  #cabin-assistant footer { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #cabin-assistant footer button { padding-inline: 5px; }
+  #cabin-assistant header { gap: 10px; padding: 12px 14px; }
+  .assistant-content { padding: 10px 14px; }
+  #assistant-grid { grid-template-columns: minmax(0,38fr) minmax(0,62fr); }
+  #assistant-grid section { padding: 12px; }
+}
+@media (max-width: 680px) {
+  .top-actions { width: 100%; gap: 8px; }
+  #web-space-nav { width: 100%; }
+  #web-space-nav .space-btn { flex: 1; font-size: 13px; padding-inline: 4px; }
+  .voice-tools { width: 100%; gap: 8px; }
+  .voice-tools #copilot-provider { flex-basis: 100%; }
+  .voice-tools button { flex: 1; }
+  #cabin-assistant, body[data-terminal="car_screen"] #cabin-assistant { width: 100vw; border-radius: 0; max-height: 100dvh; font-size: 15px; }
+  .assistant-mark { display: none; }
+  #cabin-assistant h2 { font-size: 18px; }
+  #assistant-status { order: 3; flex-basis: 100%; font-size: 13px; }
+  #cabin-assistant header { gap: 5px; }
+  #cabin-assistant nav { gap: 4px; }
+  #cabin-assistant nav button { padding-inline: 6px; font-size: 13px; }
+  #assistant-grid { display: flex; flex-direction: column; margin: 10px 0; }
+  #cabin-assistant #assistant-grid section, body[data-terminal="car_screen"] #cabin-assistant #assistant-grid section { height: auto; max-height: 35dvh; border-right: 0; }
+  #assistant-grid section:first-child { max-height: 21dvh; }
+  #cabin-assistant footer { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  #cabin-assistant form { position: sticky; bottom: -10px; padding-block: 8px; background: #0c141f; gap: 6px; }
+  #cabin-assistant input { font-size: 16px; }
+  #assistant-form button { min-width: 65px; padding-inline: 8px; }
+  #assistant-auto small, #assistant-secret { flex-basis: 100%; }
+  .assistant-options { column-gap: 12px; }
+}

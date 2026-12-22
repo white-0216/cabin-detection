@@ -232,6 +232,23 @@ srv.serve_forever()
     console.log("[PASS P2-2] ?mode=car and /#camera stay disabled with 0 capture requests when no Pi is attached");
     await pageCarNoPi.close();
 
+    await pageHashNoPi.click('[data-space="demo"]');
+    await pageHashNoPi.waitForSelector(".top-actions #copilot-open:enabled");
+    for (const [width,height] of [[1366,768], [390,844]]) {
+      await pageHashNoPi.setViewportSize({width, height});
+      await pageHashNoPi.click("#copilot-open");
+      await pageHashNoPi.waitForSelector("#assistant-form button:enabled");
+      assert.equal(await pageHashNoPi.innerText("#assistant-video"), "视频回放");
+      assert.ok(await pageHashNoPi.locator(".assistant-content").evaluate(
+        node => node.scrollWidth <= node.clientWidth + 1), "assistant must fit the viewport");
+      await pageHashNoPi.click("#assistant-close");
+    }
+    await pageHashNoPi.setViewportSize({width:1280, height:800});
+    await pageHashNoPi.click('[data-space="collab"]');
+    assert.ok(await pageHashNoPi.locator("#copilot-open").isHidden());
+    assert.equal(captureReqsHashNoPi, 0);
+    console.log("[PASS] Web video assistant opens at desktop and mobile widths without a camera request");
+
     // 当前片段与汇总共用详情区，切换统计范围不改写真值。测试数据仅写入临时目录。
     const evalLink = await ctx.newPage();
     let cameraRequests = 0;
@@ -622,6 +639,10 @@ srv.serve_forever()
     await live.click("#btn-car-live-pause");
     await live.click("#copilot-open");
     await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.innerText("#assistant-video"), "摄像头快照");
+    const touchTargets = await live.locator("#cabin-assistant footer button:visible").evaluateAll(
+      buttons => buttons.map(button => button.getBoundingClientRect().height));
+    assert.ok(touchTargets.length && touchTargets.every(h => h >= 48));
     await live.fill("#assistant-input", "主驾抬手几次？");
     await live.click("#assistant-form button");
     await live.waitForSelector("#assistant-form button:enabled");

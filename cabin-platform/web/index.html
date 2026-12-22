@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222a" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261222pilot3" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -203,13 +203,13 @@
       <!-- 底部简洁主动关怀语音播报栏 -->
       <section class="voice-strip" aria-label="座舱主动关怀研判">
         <div class="voice-main">
-          <span class="pane-title">座舱态势关怀</span>
+          <span class="pane-title">座舱助手</span>
           <strong id="copilot-label" style="font-size:13px;">正在同步当前帧态势…</strong>
           <span id="copilot-voice" style="color:var(--tanwei-color-text-secondary);">--</span>
         </div>
-        <div style="display:flex; align-items:center; gap:10px;">
+        <div class="voice-tools">
           <span id="copilot-provider" class="time-readout" style="font-size:11px;">规则基线</span>
-          <button id="btn-run-copilot" type="button" class="ctrl-btn" data-accent="aurum">刷新当前帧研判</button>
+          <button id="btn-run-copilot" type="button" class="ctrl-btn">刷新研判</button>
         </div>
       </section>
     </main>
@@ -582,6 +582,6 @@
   <script src="/tanwei-prism.js"></script>
   <script src="/js/stage.js?v=20261216eval3"></script>
   <script src="/js/twin.js?v=20261216eval3"></script>
-  <script src="/js/app.js?v=20261222copilot2"></script>
+  <script src="/js/app.js?v=20261222pilot3"></script>
 </body>
 </html>

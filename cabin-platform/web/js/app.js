@@ -76,11 +76,18 @@
     return resp;
   }
 
+  function placeAssistantButton(button) {
+    if (!button) return;
+    const anchor = el(state.terminalMode === "car_screen" ? "btn-run-copilot" : "web-space-nav");
+    if (anchor.nextElementSibling !== button) anchor.after(button);
+  }
+
   function applyTerminalMode(mode) {
     if (!mode) return;
     const isCar = requestedMode === "car" || (mode === "car_screen" && requestedMode !== "eval");
     state.terminalMode = isCar ? "car_screen" : "web_full";
     document.body.dataset.terminal = state.terminalMode;
+    placeAssistantButton(el("copilot-open"));
     if (el("web-space-nav")) el("web-space-nav").hidden = isCar;
     if (el("car-mode-nav")) el("car-mode-nav").hidden = !isCar;
     if (isCar && state.space !== "demo") {
@@ -928,91 +935,79 @@
   askButton.className = "ctrl-btn";
   askButton.textContent = "问答与复盘";
   askButton.disabled = true;
-  el("btn-run-copilot").after(askButton);
+  askButton.dataset.accent = "aurum";
+  askButton.setAttribute("aria-haspopup", "dialog");
+  placeAssistantButton(askButton);
   const panel = document.createElement("dialog");
   panel.id = "cabin-assistant";
   panel.setAttribute("aria-labelledby", "assistant-name");
   panel.innerHTML = `
-    <style>
-      #cabin-assistant {box-sizing:border-box;width:min(940px,96vw);max-height:94dvh;padding:18px 22px;overflow:auto;
-        color:#edf1f8;background:#0d141f;border:1px solid #394455;border-radius:15px;
-        font:14px/1.65 var(--tanwei-font-sans,sans-serif);box-shadow:0 20px 80px #0009}
-      #cabin-assistant [hidden] {display:none}
-      #cabin-assistant::backdrop {background:#030711b8;backdrop-filter:blur(4px)}
-      #cabin-assistant header,#cabin-assistant footer,#cabin-assistant form {display:flex;align-items:center;gap:8px}
-      #cabin-assistant header {flex-wrap:wrap}
-      #cabin-assistant header div {flex:1;min-width:145px;overflow-wrap:anywhere}
-      #assistant-status {padding:4px 10px;border-radius:20px;background:#182739;color:#bad7fa;font-size:12px}
-      #assistant-status[data-state=ok] {color:#8ae4c2;background:#11332f}
-      #assistant-status[data-state=error] {color:#ffcf88;background:#392c20}
-      #assistant-clear {margin-left:auto}
-      #assistant-time {font-variant-numeric:tabular-nums;color:#b1c4dc}
-      #assistant-meta {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px}
-      #cabin-assistant h2 {font-size:20px;margin:0}
-      #cabin-assistant small {display:block;color:#acb9ca;font-size:12px}
-      #cabin-assistant button {font:inherit;line-height:1.4;padding:7px 11px}
-      #cabin-assistant button:hover {border-color:#efc472}
-      #cabin-assistant nav,#assistant-links {display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
-      #cabin-assistant [aria-pressed=true] {background:#31291f;border-color:#d4ae69;color:#ffdc98}
-      #assistant-grid {display:grid;grid-template-columns: 29% 1fr;gap:12px}
-      #assistant-grid section {border:1px solid #2e3948;background:#111c2b;border-radius:10px;padding:14px;min-width:0;max-height:40vh;overflow:auto}
-      #assistant-grid #assistant-reply {background:#101a28;border-color:#364a64}
-      #assistant-grid b {color:#f2c677;font-size:13px}
-      #assistant-grid p {white-space:pre-line;margin:5px 0 12px;overflow-wrap:anywhere}
-      #assistant-grid #assistant-question {color:#c6e1ff;font-size:14px;background:#20344e;border-radius:10px 10px 2px 10px;width:fit-content;max-width:95%;padding:6px 12px;margin:0 0 12px auto}
-      #assistant-answer {font-size:16px}
-      #assistant-links {margin:5px 0 0}
-      #assistant-links:empty {display:none}
-      #assistant-links button,#assistant-links span {font-size:12px;color:#b8d8ff;white-space:nowrap}
-      #assistant-links span {background:#202e42;border-radius:5px;padding:4px 8px}
-      #cabin-assistant footer {margin:12px 0 10px;flex-wrap:wrap;gap:6px}
-      #cabin-assistant input:focus-visible {outline:2px solid #efc472}
-      #cabin-assistant button:disabled {opacity:.55;cursor:wait}
-      #cabin-assistant footer button {font-size:13px}
-      #cabin-assistant input {flex:1;min-width:0;padding:10px 12px;background:#070d16;border:1px solid #445268;
-        font:inherit;color:inherit;border-radius:7px}
-      #cabin-assistant form button {background:#f0c679;color:#17202e;font-weight:600;padding:11px 17px}
-      #assistant-notice {margin-top:10px}
-      #assistant-connection {margin:8px 0;padding:8px 12px;border:1px solid #354760;border-radius:10px}
-      #assistant-connection summary {cursor:pointer;font-size:13px;color:#bcd8fa}
-      #assistant-connection .connect-row {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-      #assistant-connection input,#assistant-connection select {
-        background:#0e1726;color:#edf5ff;border:1px solid #4a607d;border-radius:7px;padding:8px;max-width:100%}
-      #assistant-secret {flex:1;min-width:120px}
-      #assistant-key-feedback {color:#ffcf88;overflow-wrap:anywhere}
-      #assistant-auto {margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
-      #assistant-budget {background:#152132;color:#ffdc98;border:1px solid #52637a;border-radius:6px;padding:5px}
-      #cabin-assistant details {margin-top:8px;color:#b9c9dc;font-size:13px}
-      #cabin-assistant summary {cursor:pointer;color:#9ec8f6}
-      #assistant-stats {background:#141f30;border-radius:8px;padding:6px 10px}
-      #assistant-stats output {display:block;color:#e0eafa;padding:6px 0;white-space:pre-line}
-      #assistant-stats button {margin-top:6px;font-size:12px}
-      #assistant-turns {max-height:140px;overflow:auto;overflow-wrap:anywhere}
-      #assistant-turns p {border-left:2px solid #445268;padding-left:10px;white-space:pre-line}
-      #assistant-turns strong {display:block;color:#c6e1ff}
-      @media(max-width:700px){
-        #assistant-grid{grid-template-columns:1fr;gap:8px}
-        #cabin-assistant{padding:12px}
-        #assistant-grid section{padding:10px}
-        #assistant-grid section:first-child{max-height:20vh}
-        #assistant-grid p{margin:2px 0 5px}
-        #cabin-assistant button{font-size:12px;padding:6px 8px}
-        #cabin-assistant h2{font-size:17px}
-        #assistant-status{order:3;width:100%;text-align:center}
-        #cabin-assistant form{position:sticky;bottom:0;background:#0d141f;padding:5px 0}
-      }
-    </style>
     <header>
+      <svg class="assistant-mark" viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+        <path d="M4 17V9a5 5 0 0 1 5-5h8m10 0h8a5 5 0 0 1 5 5v8M4 27v8a5 5 0 0 0 5 5h8m10 0h8a5 5 0 0 0 5-5v-8" stroke="currentColor" stroke-width="1.6" fill="none"/>
+        <path d="M10 20v4m6-9v14m6-19v24m6-17v10m6-7v4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+      </svg>
       <div><h2 id="assistant-name">座舱问答与复盘</h2><small id="assistant-source"></small></div>
       <span id="assistant-status" role="status"></span>
       <button class="ctrl-btn" id="assistant-close">关闭</button>
     </header>
-    <nav>
+    <div class="assistant-content">
+    <nav aria-label="选择复盘数据">
       <button class="ctrl-btn" id="assistant-video">当前画面</button>
-      <button class="ctrl-btn" id="assistant-sample" hidden>并发示例 · 模拟数据</button>
+      <button class="ctrl-btn" id="assistant-sample" hidden>双重告警示例 · 模拟</button>
       <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
     </nav>
+    <div id="assistant-grid">
+      <section>
+        <b class="assistant-kicker">本地检测</b>
+        <p id="assistant-label"></p>
+        <small>判定依据</small><p id="assistant-facts"></p>
+        <small>处置建议</small><p id="assistant-actions"></p>
+      </section>
+      <section id="assistant-reply" aria-live="polite">
+        <p id="assistant-question"></p>
+        <div id="assistant-meta"><b id="assistant-origin"></b><small id="assistant-time"></small></div>
+        <p id="assistant-answer"></p>
+        <small id="assistant-hint"></small>
+        <div id="assistant-links"></div>
+      </section>
+    </div>
+    <footer>
+      <button class="ctrl-btn" id="assistant-brief" hidden>AI 解读</button>
+      <button class="ctrl-btn" id="assistant-review">刚才发生了什么？</button>
+      <button class="ctrl-btn" id="assistant-explain">风险原因</button>
+      <button class="ctrl-btn" data-ask>主驾抬手几次？</button>
+      <button class="ctrl-btn" data-ask>副驾情况如何？</button>
+      <button class="ctrl-btn" id="assistant-summary" hidden>完整复盘</button>
+    </footer>
+    <form id="assistant-form">
+      <input id="assistant-input" maxlength="300" autocomplete="off" aria-label="输入问题"
+        placeholder="例如，刚才谁没系安全带？" required>
+      <button class="ctrl-btn" type="submit">提问</button>
+    </form>
+    <div id="assistant-auto" hidden>
+      <label for="assistant-budget">新告警自动解读</label>
+      <select id="assistant-budget">
+        <option value="0">关闭</option>
+        <option value="1">仅 1 次</option>
+        <option value="3">最多 3 次</option>
+        <option value="5">最多 5 次</option>
+      </select>
+      <small id="assistant-balance"></small>
+    </div>
     <small id="assistant-fallback" hidden></small>
+    <div class="assistant-options">
+    <details hidden id="assistant-history">
+      <summary>本轮对话</summary>
+      <div id="assistant-turns"></div>
+    </details>
+    <details hidden id="assistant-stats">
+      <summary>本页运行统计</summary>
+      <output id="assistant-counts"></output>
+      <small>仅统计本页已显示的结果，含自动解读和示例。回退不算模型采用。刷新后清零，不能用于核算费用。</small>
+      <button class="ctrl-btn" id="assistant-export">导出统计 JSON</button>
+      <button class="ctrl-btn" id="assistant-reset-stats">重置统计</button>
+    </details>
     <details id="assistant-connection">
       <summary>模型连接与个人密钥</summary>
       <div class="connect-row" id="assistant-key-row">
@@ -1030,57 +1025,19 @@
         <small id="assistant-key-feedback" role="status"></small>
       </div>
     </details>
-    <div id="assistant-grid">
-      <section>
-        <b>本地规则</b>
-        <p id="assistant-label"></p>
-        <small>判定依据</small><p id="assistant-facts"></p>
-        <small>处置建议</small><p id="assistant-actions"></p>
-      </section>
-      <section id="assistant-reply" aria-live="polite">
-        <p id="assistant-question"></p>
-        <div id="assistant-meta"><b id="assistant-origin"></b><small id="assistant-time"></small></div>
-        <p id="assistant-answer"></p>
-        <small id="assistant-hint"></small>
-        <div id="assistant-links"></div>
-      </section>
     </div>
-    <footer>
-      <button class="ctrl-btn" id="assistant-review">刚才发生了什么？</button>
-      <button class="ctrl-btn" id="assistant-explain">综合解释</button>
-      <button class="ctrl-btn" data-ask>抬手中间停过吗？</button>
-      <button class="ctrl-btn" data-ask>那副驾呢？</button>
-      <button class="ctrl-btn" id="assistant-summary" hidden>完整复盘</button>
-      <button class="ctrl-btn" id="assistant-brief" hidden>AI 解读</button>
-    </footer>
-    <form id="assistant-form">
-      <input id="assistant-input" maxlength="300" autocomplete="off" aria-label="输入问题"
-        placeholder="试问「主驾抬手几次？」或「他在打电话吗？」" required>
-      <button class="ctrl-btn" type="submit">提问</button>
-    </form>
-    <div id="assistant-auto" hidden>
-      <label for="assistant-budget">新告警自动解读</label>
-      <select id="assistant-budget">
-        <option value="0">关闭</option>
-        <option value="1">仅 1 次</option>
-        <option value="3">最多 3 次</option>
-        <option value="5">最多 5 次</option>
-      </select>
-      <small id="assistant-balance"></small>
-    </div>
-    <details hidden id="assistant-history">
-      <summary>本轮对话</summary>
-      <div id="assistant-turns"></div>
-    </details>
-    <details hidden id="assistant-stats">
-      <summary>本页运行统计</summary>
-      <output id="assistant-counts"></output>
-      <small>仅统计本页已显示的结果，含自动解读和示例。回退不算模型采用。刷新后清零，不能用于核算费用。</small>
-      <button class="ctrl-btn" id="assistant-export">导出统计 JSON</button>
-      <button class="ctrl-btn" id="assistant-reset-stats">重置统计</button>
-    </details>
-    <small id="assistant-notice"></small>`;
+    <small id="assistant-notice"></small>
+    </div>`;
   document.body.append(panel);
+  for (const detail of panel.querySelectorAll(".assistant-options details")) {
+    detail.addEventListener("toggle", () => {
+      if (!detail.open || !panel.open) return;
+      for (const other of panel.querySelectorAll(".assistant-options details")) {
+        if (other !== detail) other.open = false;
+      }
+      detail.scrollIntoView({block:"nearest"});
+    });
+  }
 
   let assistantSeq = 0;
   let snapshot, sample, focus, previousIntent, demoMode, qaConfigured, timelineEnabled;
@@ -1230,9 +1187,10 @@
     updateAutoBudget();
   };
   function configureAssistant(mode, configured, timeline, brief, label = "云模型", backup = "") {
+    askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : configured ? "AI 问答与复盘" : "问答与复盘";
     el("assistant-fallback").hidden = !backup;
     el("assistant-fallback").textContent = backup
-      ? `默认使用千问。千问不可用时，问题及相关检测结果会自动转给 ${backup}。两次请求分别计入额度。` : "";
+      ? `千问不可用时，问题与检测结果将转交 ${backup}，两次请求可能分别计费。` : "";
     if (mode !== demoMode || configured !== qaConfigured || label !== modelLabel || !el("assistant-status").textContent) {
       modelLabel = label;
       modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 已配置，待验证" :
@@ -1246,7 +1204,6 @@
     if (!brief || !configured) autoRemaining = 0;
     updateAutoBudget();
     askButton.disabled = false;
-    askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : "问答与复盘";
   }
 
   function fallbackReason(status) {
@@ -1315,6 +1272,9 @@
     const seq = ++assistantSeq;
     const started = performance.now();
     el("assistant-reply").scrollTop = 0;
+    if (panel.open && el("assistant-reply").getBoundingClientRect().top < panel.querySelector("header").getBoundingClientRect().bottom) {
+      el("assistant-reply").scrollIntoView({block:"start"});
+    }
     el("assistant-time").textContent = "处理中…";
     const synthetic = el("assistant-sample").getAttribute("aria-pressed") === "true";
     el("assistant-question").textContent = mode === "qa" ? "正在检查问题…" :
@@ -1414,6 +1374,7 @@
   };
   function selectEvidence(synthetic) {
     clearConversation();
+    el("assistant-video").textContent = snapshot.live ? "摄像头快照" : "视频回放";
     el("assistant-video").setAttribute("aria-pressed", String(!synthetic));
     el("assistant-sample").setAttribute("aria-pressed", String(synthetic));
     el("assistant-source").textContent = synthetic ? "模拟数据 · 主驾抬手与副驾仅系腰带 · 不影响原片" :
@@ -1445,7 +1406,9 @@
     el("assistant-clear").hidden = !(simulated || unified);
     panel.querySelectorAll("[data-ask]").forEach(btn => btn.hidden = !(simulated || unified));
     renderStats();
+    for (const detail of panel.querySelectorAll("details")) detail.open = false;
     panel.showModal();
+    panel.querySelector(".assistant-content").scrollTop = 0;
     selectEvidence(false);
   };
   el("assistant-close").onclick = () => panel.close();
