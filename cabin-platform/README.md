@@ -220,6 +220,28 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 <a id="module-03"></a>
 ### 03 · 大模型态势介入
 
+**成员 C 联调（Ref #28）**　统一模式提供自由提问、多轮追问、历史复盘、AI 解读与耗时统计。告警先由本地规则判定。启用模型后，解读和问答仍需通过本地事实校验。未配置、超时或校验失败时保留本地结果。
+
+在已安装平台依赖的树莓派上，从仓库根目录用 Bash 运行下列命令。首次离线验收直接回车。要测试百炼北京地域 Qwen3.7-Flash，经授权后在隐藏提示处输入测试专用密钥。退出服务后子 Shell 自动结束。
+
+```bash
+(
+  set +x
+  export CABIN_DEMO_MODE=unified
+  export CABIN_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+  export CABIN_LLM_MODEL=qwen3.7-flash
+  unset CABIN_LLM_API_KEY
+  read -rs -p 'API Key (Enter for offline): ' CABIN_LLM_API_KEY || exit 1
+  echo
+  export CABIN_LLM_API_KEY
+  python3.11 cabin-platform/server.py --host 127.0.0.1 --port 18768 --local-open
+)
+```
+
+1. 在本机打开 http://127.0.0.1:18768/ ，进入「问答与复盘」。离线选择「并发示例」，问“主驾抬手几次？”，应为 3 次。追问“中间有没有停过？”，应有间隔。示例不作为相机实测证据。
+2. 真机联调切回当前画面，检查双席状态、事件时刻、回答来源与耗时。分别测试问答、追问和 AI 解读。新告警自动解读需要单独开启。仅配置成功或本地回退不能算模型成功。结束后导出脱敏统计，停止采集并按 Ctrl+C 退出。
+3. 云端请求可能包含问题、话题及脱敏状态和近期事件。只用获准数据，不输入个人信息或凭据。不要将密钥放入代码、截图、日志或 PR。常规平台没有独立联调包的 10 次硬限制，需要该限制时请使用专用联调包。
+
 - **成员互动与进度登记**：[💬 进入 03 板块 GitHub 交流专帖（#28，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/28) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`engine/llm_copilot.py`](./engine/llm_copilot.py)（消费接口 `POST /api/copilot/analyze`，特性分支可参考：`feat/llm-copilot-xxx`）
 - **目前已打通的基础能力**：

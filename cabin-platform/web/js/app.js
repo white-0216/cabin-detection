@@ -698,6 +698,7 @@
 
   function resetCue() {
     if (panel.open) panel.close();
+    clearIntervention();
     askButton.disabled = true;
     ++analysisRequest;
     cueState = null;
@@ -727,7 +728,6 @@
       const event = { kind, start: f.time };
       active.set(kind, event);
       events.push(event);
-      if (events.length > 5) events.shift();
     }
     return kinds.map(kind => kind + "@" + active.get(kind).start).join("|");
   }
@@ -762,12 +762,13 @@
     }
     s.risk = risk;
     s.key = key;
-    return { alert: s.pendingAlert, manual, events: s.events.map(e => ({ ...e })) };
+    return { alert: s.pendingAlert, manual, events: s.events.slice(-5).map(e => ({ ...e })) };
   }
 
   async function runCopilotAnalysis() {
     const cue = nextCue(arguments[0]?.type === "click");
     if (!cue) return;
+    clearIntervention();
     const request = ++analysisRequest;
     const live = !liveImg.hidden && state.liveFrame;
     const frame = live
@@ -796,7 +797,7 @@
           ? "var(--tanwei-color-danger)"
           : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
       el("copilot-provider").textContent = res.provider || "规则基线";
-      configureAssistant(res.demo_mode);
+      configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled);
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
       // Only the latest local response consumes the pending announcement.
@@ -807,6 +808,10 @@
         const speech = new SpeechSynthesisUtterance(res.voice_prompt);
         speech.lang = "zh-CN";
         window.speechSynthesis.speak(speech);
+      }
+      if (res.brief_enabled && res.qa_configured && cue.alert && !cue.manual &&
+          res.risk_level !== "normal" && autoRemaining > 0) {
+        requestIntervention(frame, cue, live);
       }
       // A later explanation may update the card, never speak the same warning twice.
       if (!cue.manual && !(cue.alert && res.cloud_enabled)) return;
@@ -841,6 +846,53 @@
   }
   el("btn-run-copilot").addEventListener("click", runCopilotAnalysis);
 
+  // Tab-local opt-in. Never replace the fixed warning or use the speech channel.
+  let autoRemaining = 0, interventionSeq = 0;
+  const explainedEpisodes = new WeakSet();
+  const note = document.createElement("span");
+  note.id = "copilot-intervention";
+  note.hidden = true;
+  note.style.cssText = "flex-basis:100%;font-size:13px;color:#9ec8f6;overflow-wrap:anywhere";
+  el("copilot-voice").after(note);
+
+  function clearIntervention() {
+    ++interventionSeq;
+    note.hidden = true;
+    note.textContent = "";
+  }
+
+  async function requestIntervention(frame, cue, live) {
+    const active = [...cueState.active.values()];
+    if (!active.some(e => !explainedEpisodes.has(e))) return;
+    active.forEach(e => explainedEpisodes.add(e));
+    const seq = ++interventionSeq;
+    const started = performance.now();
+    --autoRemaining;
+    updateAutoBudget();
+    note.hidden = false;
+    note.textContent = "正在核对本次提醒…";
+    try {
+      const resp = await apiFetch("/api/copilot/analyze", {
+        signal: AbortSignal.timeout(12000),
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({mode:"intervene", opt_in:true, frame,
+          flip_seats: !live && state.flipSeats, recent_events:cue.events})
+      });
+      if (!resp.ok) throw Error("intervention");
+      const result = await resp.json();
+      const a = result.intervention;
+      if (seq !== interventionSeq) return;
+      note.textContent = (a?.source === "model" && a.validation === "ok" ?
+        "AI 解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
+        " · " + receipt(result, started);
+    } catch (_) {
+      if (seq === interventionSeq) {
+        receipt({}, started);
+        note.textContent = "解读暂不可用 · 保留本地提醒";
+      }
+    }
+  }
+
   // This panel reads a snapshot. Its responses never update the alert or TTS.
   const askButton = document.createElement("button");
   askButton.id = "copilot-open";
@@ -853,43 +905,76 @@
   panel.setAttribute("aria-labelledby", "assistant-name");
   panel.innerHTML = `
     <style>
-      #cabin-assistant {width:min(840px,95vw);max-height:92vh;padding:22px 24px;
+      #cabin-assistant {box-sizing:border-box;width:min(940px,96vw);max-height:94dvh;padding:18px 22px;overflow:auto;
         color:#edf1f8;background:#0d141f;border:1px solid #394455;border-radius:15px;
         font:14px/1.65 var(--tanwei-font-sans,sans-serif);box-shadow:0 20px 80px #0009}
       #cabin-assistant [hidden] {display:none}
       #cabin-assistant::backdrop {background:#030711b8;backdrop-filter:blur(4px)}
       #cabin-assistant header,#cabin-assistant footer,#cabin-assistant form {display:flex;align-items:center;gap:8px}
-      #cabin-assistant header {justify-content:space-between}
+      #cabin-assistant header {flex-wrap:wrap}
+      #cabin-assistant header div {flex:1;min-width:145px;overflow-wrap:anywhere}
+      #assistant-status {padding:4px 10px;border-radius:20px;background:#182739;color:#bad7fa;font-size:12px}
+      #assistant-status[data-state=ok] {color:#8ae4c2;background:#11332f}
+      #assistant-status[data-state=error] {color:#ffcf88;background:#392c20}
+      #assistant-clear {margin-left:auto}
+      #assistant-time {font-variant-numeric:tabular-nums;color:#b1c4dc}
+      #assistant-meta {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px}
       #cabin-assistant h2 {font-size:20px;margin:0}
       #cabin-assistant small {display:block;color:#acb9ca;font-size:12px}
       #cabin-assistant button {font:inherit;line-height:1.4;padding:7px 11px}
       #cabin-assistant button:hover {border-color:#efc472}
       #cabin-assistant nav,#assistant-links {display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
       #cabin-assistant [aria-pressed=true] {background:#31291f;border-color:#d4ae69;color:#ffdc98}
-      #assistant-grid {display:grid;grid-template-columns: 36% 1fr;gap:12px}
-      #assistant-grid section {border:1px solid #2e3948;background:#111c2b;border-radius:10px;padding:16px;min-width:0}
+      #assistant-grid {display:grid;grid-template-columns: 29% 1fr;gap:12px}
+      #assistant-grid section {border:1px solid #2e3948;background:#111c2b;border-radius:10px;padding:14px;min-width:0;max-height:40vh;overflow:auto}
+      #assistant-grid #assistant-reply {background:#101a28;border-color:#364a64}
       #assistant-grid b {color:#f2c677;font-size:13px}
       #assistant-grid p {white-space:pre-line;margin:5px 0 12px;overflow-wrap:anywhere}
-      #assistant-question {color:#9ec8f6;font-size:13px}
+      #assistant-grid #assistant-question {color:#c6e1ff;font-size:14px;background:#20344e;border-radius:10px 10px 2px 10px;width:fit-content;max-width:95%;padding:6px 12px;margin:0 0 12px auto}
       #assistant-answer {font-size:16px}
-      #assistant-links {margin-bottom:0}
+      #assistant-links {margin:5px 0 0}
+      #assistant-links:empty {display:none}
       #assistant-links button,#assistant-links span {font-size:12px;color:#b8d8ff;white-space:nowrap}
       #assistant-links span {background:#202e42;border-radius:5px;padding:4px 8px}
-      #cabin-assistant footer {margin:15px 0 10px;flex-wrap:wrap}
+      #cabin-assistant footer {margin:12px 0 10px;flex-wrap:wrap;gap:6px}
+      #cabin-assistant input:focus-visible {outline:2px solid #efc472}
+      #cabin-assistant button:disabled {opacity:.55;cursor:wait}
       #cabin-assistant footer button {font-size:13px}
       #cabin-assistant input {flex:1;min-width:0;padding:10px 12px;background:#070d16;border:1px solid #445268;
         font:inherit;color:inherit;border-radius:7px}
       #cabin-assistant form button {background:#f0c679;color:#17202e;font-weight:600;padding:11px 17px}
       #assistant-notice {margin-top:10px}
-      @media(max-width:620px){#assistant-grid{grid-template-columns:1fr}#cabin-assistant{padding:14px}}
+      #assistant-auto {margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+      #assistant-budget {background:#152132;color:#ffdc98;border:1px solid #52637a;border-radius:6px;padding:5px}
+      #cabin-assistant details {margin-top:8px;color:#b9c9dc;font-size:13px}
+      #cabin-assistant summary {cursor:pointer;color:#9ec8f6}
+      #assistant-stats {background:#141f30;border-radius:8px;padding:6px 10px}
+      #assistant-stats output {display:block;color:#e0eafa;padding:6px 0;white-space:pre-line}
+      #assistant-stats button {margin-top:6px;font-size:12px}
+      #assistant-turns {max-height:140px;overflow:auto;overflow-wrap:anywhere}
+      #assistant-turns p {border-left:2px solid #445268;padding-left:10px;white-space:pre-line}
+      #assistant-turns strong {display:block;color:#c6e1ff}
+      @media(max-width:700px){
+        #assistant-grid{grid-template-columns:1fr;gap:8px}
+        #cabin-assistant{padding:12px}
+        #assistant-grid section{padding:10px}
+        #assistant-grid section:first-child{max-height:20vh}
+        #assistant-grid p{margin:2px 0 5px}
+        #cabin-assistant button{font-size:12px;padding:6px 8px}
+        #cabin-assistant h2{font-size:17px}
+        #assistant-status{order:3;width:100%;text-align:center}
+        #cabin-assistant form{position:sticky;bottom:0;background:#0d141f;padding:5px 0}
+      }
     </style>
     <header>
       <div><h2 id="assistant-name">座舱问答与复盘</h2><small id="assistant-source"></small></div>
+      <span id="assistant-status" role="status"></span>
       <button class="ctrl-btn" id="assistant-close">关闭</button>
     </header>
     <nav>
       <button class="ctrl-btn" id="assistant-video">当前画面</button>
       <button class="ctrl-btn" id="assistant-sample" hidden>并发示例 · 模拟数据</button>
+      <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
     </nav>
     <div id="assistant-grid">
       <section>
@@ -898,9 +983,9 @@
         <small>判定依据</small><p id="assistant-facts"></p>
         <small>处置建议</small><p id="assistant-actions"></p>
       </section>
-      <section aria-live="polite">
-        <b id="assistant-origin"></b>
+      <section id="assistant-reply" aria-live="polite">
         <p id="assistant-question"></p>
+        <div id="assistant-meta"><b id="assistant-origin"></b><small id="assistant-time"></small></div>
         <p id="assistant-answer"></p>
         <small id="assistant-hint"></small>
         <div id="assistant-links"></div>
@@ -911,21 +996,133 @@
       <button class="ctrl-btn" id="assistant-explain">综合解释</button>
       <button class="ctrl-btn" data-ask>抬手中间停过吗？</button>
       <button class="ctrl-btn" data-ask>那副驾呢？</button>
+      <button class="ctrl-btn" id="assistant-summary" hidden>完整复盘</button>
+      <button class="ctrl-btn" id="assistant-brief" hidden>AI 解读</button>
     </footer>
     <form id="assistant-form">
       <input id="assistant-input" maxlength="300" autocomplete="off" aria-label="输入问题"
         placeholder="试问「主驾抬手几次？」或「他在打电话吗？」" required>
       <button class="ctrl-btn" type="submit">提问</button>
     </form>
+    <div id="assistant-auto" hidden>
+      <label for="assistant-budget">新告警自动解读</label>
+      <select id="assistant-budget">
+        <option value="0">关闭</option>
+        <option value="1">仅 1 次</option>
+        <option value="3">最多 3 次</option>
+        <option value="5">最多 5 次</option>
+      </select>
+      <small id="assistant-balance"></small>
+    </div>
+    <details hidden id="assistant-history">
+      <summary>本轮对话</summary>
+      <div id="assistant-turns"></div>
+    </details>
+    <details hidden id="assistant-stats">
+      <summary>本页运行统计</summary>
+      <output id="assistant-counts"></output>
+      <small>仅统计本页已显示的结果，含自动解读和示例。回退不算模型采用。刷新后清零，不能用于核算费用。</small>
+      <button class="ctrl-btn" id="assistant-export">导出统计 JSON</button>
+      <button class="ctrl-btn" id="assistant-reset-stats">重置统计</button>
+    </details>
     <small id="assistant-notice"></small>`;
   document.body.append(panel);
 
   let assistantSeq = 0;
-  let snapshot, sample, focus, demoMode;
-  function configureAssistant(mode) {
+  let snapshot, sample, focus, previousIntent, demoMode, qaConfigured, timelineEnabled;
+  const contextTurns = [];
+  function emptyStats() {
+    return {local:0, accepted:0, fallback:0, blocked:0, serviceErrors:0, timed:0, modelMs:0};
+  }
+  let stats = emptyStats();
+  function renderStats() {
+    const average = stats.timed ? durationText(stats.modelMs / stats.timed) : "暂无";
+    el("assistant-counts").textContent = [
+      "纯本地 " + stats.local + " 次　模型采用 " + stats.accepted + " 次　回退 " + stats.fallback + " 次",
+      "隐私拦截 " + stats.blocked + " 次　服务异常 " + stats.serviceErrors + " 次　模型请求平均耗时 " + average
+    ].join("\n");
+  }
+  el("assistant-reset-stats").onclick = () => { stats = emptyStats(); renderStats(); };
+  el("assistant-export").onclick = () => {
+    const link = document.createElement("a");
+    const data = {scope:"本页已显示结果，含示例和自动解读，非账单", ...stats};
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+    link.download = "cabin-session.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  function privateQuestion(value) {
+    const text = value.normalize("NFKC").replace(/[\s\u200b-\u200f\ufeff]/g, "");
+    return /sk-.|(?:\p{Nd}[-()]*){7}|[^\s@]+@[^\s@]+\.[^\s@]+|https?:\/\/|www\.|bearer/iu.test(text) ||
+      /(?:api[_-]?key|密码|口令|密钥|身份证|手机号|车牌号|家庭住址)[:=是]|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}/i.test(text);
+  }
+  function modelStatus(text, state = "") {
+    const badge = el("assistant-status");
+    badge.textContent = text;
+    badge.dataset.state = state;
+  }
+  function durationText(ms) {
+    return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " 秒";
+  }
+  function receipt(result, started) {
+    let text = "总耗时 " + durationText(performance.now() - started);
+    const a = result.assistant || result.intervention;
+    const timed = Number.isFinite(result.model_elapsed_ms);
+    if (!a) stats.serviceErrors++;
+    else if (a.validation === "private_input") stats.blocked++;
+    else if (a.validation === "local") stats.local++;
+    else if (demoMode === "unified") {
+      const ok = a.source === "model" && a.validation === "ok";
+      if (ok) stats.accepted++;
+      else stats.fallback++;
+      modelStatus("Qwen3.7-Flash · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
+      if (timed) {
+        stats.timed++;
+        stats.modelMs += result.model_elapsed_ms;
+        text += " · 模型请求 " + durationText(result.model_elapsed_ms);
+      }
+    }
+    renderStats();
+    return text;
+  }
+  function updateAutoBudget() {
+    if (!autoRemaining) el("assistant-budget").value = "0";
+    el("assistant-balance").textContent = autoRemaining ?
+      `剩余 ${autoRemaining} 次 · 仅新告警触发，可能计费` : "开启后发送告警事实至百炼，可能计费";
+  }
+  el("assistant-budget").onchange = event => {
+    clearIntervention();
+    autoRemaining = Number(event.target.value);
+    updateAutoBudget();
+  };
+  function configureAssistant(mode, configured, timeline, brief) {
+    if (mode !== demoMode || configured !== qaConfigured || !el("assistant-status").textContent) {
+      modelStatus(mode === "mock" ? "离线模拟" : configured ? "Qwen3.7-Flash · 已配置，待验证" :
+        mode === "unified" ? "本地规则 · 模型未配置" : "本地规则");
+    }
     demoMode = mode;
+    timelineEnabled = Boolean(timeline);
+    qaConfigured = configured;
+    el("assistant-stats").hidden = mode !== "unified";
+    el("assistant-auto").hidden = el("assistant-brief").hidden = !(brief && configured);
+    if (!brief || !configured) autoRemaining = 0;
+    updateAutoBudget();
     askButton.disabled = false;
     askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : "问答与复盘";
+  }
+
+  function fallbackReason(status) {
+    if (/^http_\d{3}$/.test(status)) return "百炼请求返回 HTTP " + status.slice(5);
+    return ({
+      timeout: "模型请求超时", network: "模型网络连接失败", busy: "模型请求繁忙",
+      tls: "百炼 TLS 连接中断，请检查代理路由", dns: "百炼域名解析失败",
+      certificate: "百炼 HTTPS 证书校验失败",
+      invalid_plan: "意图或引用校验未通过", invalid_endpoint: "模型地址无效",
+      invalid_explanation: "解释与座舱事实不一致", mismatch_risk_level: "风险等级不一致",
+      wrong_model: "返回模型不匹配", unfinished: "模型输出未完成",
+      invalid_envelope: "模型响应解析失败", oversize: "响应过长",
+      invalid_question: "问题格式无效"
+    })[status] || "模型不可用";
   }
 
   function showAssistantResult(result, input, synthetic) {
@@ -935,15 +1132,32 @@
     el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
     el("assistant-facts").textContent = current.join("\n");
     el("assistant-actions").textContent = result.actions.join("\n") || "暂无";
-    el("assistant-origin").textContent = a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
+    el("assistant-origin").textContent = a.generated ? "Qwen3.7-Flash 解读 · 事实已核对" :
+      a.source === "model" ? "Qwen3.7-Flash 解析 · 本地核对" :
+      a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
+      a.validation === "private_input" ? "含疑似隐私信息 · 未发送" :
+      demoMode === "unified" && a.validation !== "local" ?
+        (result.validation_detail || fallbackReason(a.validation)) + " · 本地规则" :
       a.validation === "local" ? "本地事实摘要" : "模拟解析不可用 · 本地摘要";
-    el("assistant-answer").textContent = a.answer;
-    if (!a.insufficient_evidence) focus = a.focus;
+    const noHandHistory = demoMode === "unified" && a.intent === "review" &&
+      a.focus === "hand" && !a.evidence_ids.length;
+    el("assistant-answer").textContent = noHandHistory ?
+      "可见记录中没有抬手事件，无法复盘刚才的动作。" + a.answer : a.answer;
+    if (!a.insufficient_evidence) {
+      focus = a.focus;
+      previousIntent = a.intent;
+      if (timelineEnabled) {
+        if (focus === "all" && !a.selection?.length) contextTurns.length = 0;
+        contextTurns.push({focus, intent: a.intent, selection: a.selection || []});
+        if (contextTurns.length > 4) contextTurns.shift();
+      }
+    }
     const canSeek = !synthetic && !input.live;
     el("assistant-hint").textContent = !a.evidence_ids.length ? "" :
-      canSeek ? "点击时间回看原片" : "相关记录 · 仅显示时间";
+      canSeek ? `共 ${a.evidence_ids.length} 条记录 · 点击时间回看原片` : "相关记录 · 仅显示时间";
+    const cited = new Set(a.evidence_ids);
     for (const [i, event] of result.evidence.entries()) {
-      if (!a.evidence_ids.includes(event.id)) continue;
+      if (!cited.has(event.id)) continue;
       const link = document.createElement(canSeek ? "button" : "span");
       const label = result.review[i].split(" · ")[0];
       link.textContent = label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
@@ -960,37 +1174,106 @@
 
   async function ask(mode, question = "") {
     const seq = ++assistantSeq;
+    const started = performance.now();
+    el("assistant-reply").scrollTop = 0;
+    el("assistant-time").textContent = "处理中…";
     const synthetic = el("assistant-sample").getAttribute("aria-pressed") === "true";
-    el("assistant-question").textContent = question || (mode === "review" ? "刚才发生了什么？" : "当前有哪些风险，需要先关注什么？");
+    el("assistant-question").textContent = mode === "qa" ? "正在检查问题…" :
+      question || (mode === "review" ? "刚才发生了什么？" : "当前有哪些风险，需要先关注什么？");
     el("assistant-links").replaceChildren();
     el("assistant-hint").textContent = "";
-    el("assistant-origin").textContent = demoMode === "mock" ? "模拟问答" : "本地摘要";
+    const unified = demoMode === "unified";
+    el("assistant-origin").textContent = demoMode === "mock" ? "模拟问答" :
+      mode === "brief" ? "正在解读当前提醒…" : unified && mode === "qa" ? "正在解析问题…" : "本地摘要";
+    const submit = el("assistant-form").querySelector("button");
+    const controls = panel.querySelectorAll("footer button,form button,#assistant-clear");
+    controls.forEach(btn => btn.disabled = true);
+    submit.textContent = "处理中";
     el("assistant-answer").textContent = "正在核对记录…";
     try {
+      if (mode === "qa" && privateQuestion(question)) {
+        el("assistant-question").textContent = "已隐藏问题";
+        el("assistant-origin").textContent = "隐私保护 · 未发送";
+        el("assistant-answer").textContent = "疑似包含个人信息或凭据，请移除后再提问。";
+        el("assistant-time").textContent = receipt({assistant:{validation:"private_input"}}, started);
+        return;
+      }
+      const signal = AbortSignal.timeout(12000);
       if (synthetic && !sample) {
-        const resp = await apiFetch("/api/demo/concurrent");
-        if (!resp.ok) throw Error("sample");
-        sample = await resp.json();
+        // Keep synthetic evidence separate from live frames, alarms and speech.
+        sample = {
+          frame: {time:3.2, driver_present:true, driver_hand_raised:true,
+            driver_hand_side:"left", driver_belt_status:"fastened",
+            codriver_present:true, codriver_belt_status:"waist_only"},
+          recent_events: [{kind:"codriver_waist_only", start:0},
+            {kind:"hand", start:0.5, end:0.7}, {kind:"hand", start:1, end:1.8},
+            {kind:"hand", start:3}]
+        };
       }
       if (!panel.open || seq !== assistantSeq) return;
       const input = synthetic ? sample : snapshot;
       const response = await apiFetch("/api/copilot/analyze", {
+        signal,
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ frame: input.frame, recent_events: input.recent_events,
-          flip_seats: input.flip_seats, mode, question, previous_focus: focus })
+          timeline: timelineEnabled ? input.timeline || input.recent_events : undefined,
+          turns: timelineEnabled ? contextTurns : undefined,
+          flip_seats: input.flip_seats, mode, question, previous_focus: focus,
+          previous_intent: unified ? previousIntent : undefined })
       });
       if (!response.ok) throw Error("assistant");
       const result = await response.json();
       if (!panel.open || seq !== assistantSeq) return;
+      if (mode === "qa") el("assistant-question").textContent =
+        result.assistant.validation === "private_input" ? "已隐藏问题" : question;
       showAssistantResult(result, input, synthetic);
+      el("assistant-time").textContent = receipt(result, started);
+      if (unified && result.assistant.validation !== "private_input") {
+        const turns = el("assistant-turns");
+        const turn = document.createElement("p");
+        const title = document.createElement("strong");
+        title.textContent = el("assistant-question").textContent;
+        const meta = document.createElement("small");
+        meta.textContent = el("assistant-origin").textContent + " · " + el("assistant-time").textContent;
+        turn.append(title, el("assistant-answer").textContent, meta);
+        turns.prepend(turn);
+        if (turns.children.length > 8) turns.lastElementChild.remove();
+        el("assistant-history").hidden = turns.children.length < 2;
+        el("assistant-history").querySelector("summary").textContent = "本轮对话 · 最近 " + turns.children.length + " 条";
+        turns.scrollTop = 0;
+      }
     } catch (_) {
-      if (seq === assistantSeq) el("assistant-answer").textContent = "暂时无法读取记录，请重试。";
+      if (seq === assistantSeq) {
+        if (mode === "qa") el("assistant-question").textContent = "提问未完成";
+        el("assistant-origin").textContent = "本机服务未响应";
+        el("assistant-time").textContent = receipt({}, started);
+        el("assistant-answer").textContent = "暂时无法读取记录，请重试。";
+      }
+    } finally {
+      if (seq === assistantSeq) {
+        controls.forEach(btn => btn.disabled = false);
+        submit.textContent = "提问";
+      }
     }
   }
 
-  function selectEvidence(synthetic) {
+  function clearConversation() {
     focus = null;
+    previousIntent = null;
+    contextTurns.length = 0;
+    el("assistant-history").hidden = true;
+    el("assistant-history").open = false;
+    el("assistant-turns").replaceChildren();
     el("assistant-input").value = "";
+  }
+  el("assistant-clear").onclick = () => {
+    clearConversation();
+    for (const id of ["question","origin","time","hint","links"]) el("assistant-" + id).replaceChildren();
+    el("assistant-answer").textContent = "对话已清空。可以针对当前快照重新提问。";
+    el("assistant-input").focus();
+  };
+  function selectEvidence(synthetic) {
+    clearConversation();
     el("assistant-video").setAttribute("aria-pressed", String(!synthetic));
     el("assistant-sample").setAttribute("aria-pressed", String(synthetic));
     el("assistant-source").textContent = synthetic ? "模拟数据 · 主驾抬手与副驾仅系腰带 · 不影响原片" :
@@ -1005,14 +1288,23 @@
     if (!frame || !cueState || cueLoading) return;
     if (!live) video.pause();
     snapshot = { frame, live, title: state.currentClip?.title, flip_seats: !live && state.flipSeats,
-      recent_events: cueState.events.map(e => ({ ...e })) };
+      recent_events: cueState.events.slice(-5).map(e => ({ ...e })),
+      timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined };
     const simulated = demoMode === "mock";
+    const unified = demoMode === "unified";
     el("assistant-sample").hidden = !demoMode;
-    el("assistant-notice").textContent = (simulated ?
+    el("assistant-summary").hidden = !timelineEnabled;
+    el("assistant-notice").textContent = (unified && !timelineEnabled ? "旧版服务，请重启以加载新版复盘和计时。 " : "") + (unified ?
+      (qaConfigured ? "提问或 AI 解读可能计费，请勿输入隐私信息。固定告警在本地处理。" :
+        "本地规则问答 · 未配置可用的模型连接。") : simulated ?
       "离线模拟：关键词匹配问题，按遥测组句，未接入真实模型。" :
-      "本地规则模式，仅提供复盘与综合解释。") + " 仅使用当前画面及最近 5 条事件。";
-    el("assistant-form").hidden = !simulated;
-    panel.querySelectorAll("[data-ask]").forEach(btn => btn.hidden = !simulated);
+      "本地规则模式，仅提供复盘与综合解释。") + (timelineEnabled ?
+        " 本地复盘截至当前，云端仅取最近 5 条事件。" :
+        " 仅使用当前画面及最近 5 条事件。");
+    el("assistant-form").hidden = !(simulated || unified);
+    el("assistant-clear").hidden = !(simulated || unified);
+    panel.querySelectorAll("[data-ask]").forEach(btn => btn.hidden = !(simulated || unified));
+    renderStats();
     panel.showModal();
     selectEvidence(false);
   };
@@ -1023,6 +1315,8 @@
   el("assistant-sample").onclick = () => selectEvidence(true);
   el("assistant-review").onclick = () => ask("review");
   el("assistant-explain").onclick = () => ask("explain");
+  el("assistant-brief").onclick = () => ask("brief", "当前有哪些提醒？为什么需要关注？");
+  el("assistant-summary").onclick = () => ask("qa", "从头到当前，完整复盘所有事件");
   panel.querySelectorAll("[data-ask]").forEach(btn => btn.onclick = () => ask("qa", btn.textContent));
   el("assistant-form").onsubmit = event => {
     event.preventDefault();
