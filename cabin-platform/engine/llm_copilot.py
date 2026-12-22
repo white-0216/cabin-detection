@@ -8,6 +8,9 @@ import os
 import queue
 import re
 import socket
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
 import ssl
 import threading
 import time
@@ -72,11 +75,76 @@ QWEN_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 QWEN_MODEL = "qwen3.7-flash"
 
 
-def qwen_ready():
-    return (os.getenv("CABIN_DEMO_MODE") == "unified"
-            and os.getenv("CABIN_LLM_BASE_URL", "").rstrip("/") == QWEN_BASE
-            and os.getenv("CABIN_LLM_MODEL") == QWEN_MODEL
-            and bool(os.getenv("CABIN_LLM_API_KEY", "").strip()))
+@dataclass(frozen=True)
+class ModelConfig:
+    provider: str
+    model: str
+    base: str
+    key: str = field(repr=False)
+
+    @property
+    def label(self):
+        return "CPA · " + self.model if self.provider == "cpa" else "Qwen3.7-Flash"
+
+
+def personal_config(provider, key):
+    """Fixed destinations for personal keys; do not trust a URL or model supplied by a page."""
+    if not isinstance(key, str) or not re.fullmatch(r"[!-~]{12,512}", key):
+        return None
+    if provider == "qwen":
+        return ModelConfig("qwen", QWEN_MODEL, QWEN_BASE, key)
+    if provider == "cpa":
+        return ModelConfig("cpa", "gpt-6-luna", "https://api.twzz.top/v1", key)
+    return None
+
+
+def model_config():
+    """Only server-side configuration chooses a provider. Never reuse a key across providers."""
+    if os.getenv("CABIN_DEMO_MODE") != "unified":
+        return None
+    provider = os.getenv("CABIN_LLM_PROVIDER", "qwen").strip().lower()
+    if provider not in ("qwen", "cpa"):
+        return None
+    prefix = "CABIN_CPA_" if provider == "cpa" else "CABIN_LLM_"
+    base = os.getenv(prefix + "BASE_URL", "").strip().rstrip("/")
+    model = os.getenv(prefix + "MODEL", "").strip()
+    key = os.getenv(prefix + "API_KEY", "").strip()
+    if not key or not model:
+        return None
+    if provider == "qwen" and (base != QWEN_BASE or model != QWEN_MODEL):
+        return None
+    try:
+        url = urlsplit(base)
+        if not url.hostname or url.username is not None or url.query or url.fragment or url.port == 0:
+            return None
+        if url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1", "localhost")):
+            return None
+    except ValueError:
+        return None
+    return ModelConfig(provider, model, base, key)
+
+
+class RequestBudget:
+    """Reserve before sending. A timed-out request may still have been billed."""
+
+    def __init__(self, data_dir):
+        self.path = Path(data_dir) / "llm-budget.sqlite3"
+        try:
+            self.limit = max(0, int(os.getenv("CABIN_LLM_MAX_REQUESTS", "10")))
+        except ValueError:
+            self.limit = 0
+
+    def reserve(self):
+        if not self.limit:
+            return "budget_exhausted"
+        try:
+            with closing(sqlite3.connect(self.path, timeout=1)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS usage (id INTEGER PRIMARY KEY, used INTEGER NOT NULL)")
+                db.execute("INSERT OR IGNORE INTO usage VALUES (1, 0)")
+                result = db.execute("UPDATE usage SET used=used+1 WHERE id=1 AND used < ?", (self.limit,))
+                return None if result.rowcount else "budget_exhausted"
+        except (sqlite3.Error, OverflowError):
+            return "budget_unavailable"
 
 
 def compact(value):
@@ -222,15 +290,20 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def post(t, events, key, model, base, prompt=None):
     url = urlsplit(base)
-    qwen = prompt is not None and qwen_ready() and base == QWEN_BASE and model == QWEN_MODEL
-    if prompt is not None and not qwen and (url.scheme != "http" or url.hostname != "127.0.0.1"):
-        return {"status": "invalid_endpoint"}
+    config = None
+    if prompt is not None:
+        for candidate in (model_config(), personal_config("qwen", key), personal_config("cpa", key)):
+            if candidate and (model, base, key) == (candidate.model, candidate.base, candidate.key):
+                config = candidate
+                break
+        if not config and (url.scheme != "http" or url.hostname != "127.0.0.1" or key != "offline-only"):
+            return {"status": "invalid_endpoint"}
     if (url.scheme != "https" and not (url.scheme == "http" and
             url.hostname in ("localhost", "127.0.0.1", "::1"))) or not url.hostname or url.username:
         return {"status": "invalid_endpoint"}
     body = {"model": model, "messages": prompt or messages(t, events), "temperature": 0.2,
             "max_tokens": 320, "response_format": {"type": "json_object"}}
-    if qwen:
+    if config and config.provider == "qwen":
         body["enable_thinking"] = False
     req = urllib.request.Request(base.rstrip("/") + "/chat/completions",
         data=compact(body).encode(), headers={"Content-Type": "application/json",
@@ -241,9 +314,9 @@ def post(t, events, key, model, base, prompt=None):
             return {"status": "oversize"}
         obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
         choice = obj["choices"][0]
-        if qwen and (obj.get("model") != model and not str(obj.get("model")).startswith(model + "-")):
+        if config and (obj.get("model") != model and not str(obj.get("model")).startswith(model + "-")):
             return {"status": "wrong_model"}
-        if qwen and choice.get("finish_reason") != "stop":
+        if config and choice.get("finish_reason") != "stop":
             return {"status": "unfinished"}
         content = choice["message"]["content"]
         return {"status": "received" if choice.get("finish_reason") in (None, "stop") else "unfinished",
@@ -253,9 +326,14 @@ def post(t, events, key, model, base, prompt=None):
                 "response_model": obj.get("model")}
 
 
-def bounded_post(*args):
+def bounded_post(*args, budget=None):
     if not SLOTS.acquire(blocking=False):
         return {"status": "busy"}
+    if budget is not None:
+        denied = budget.reserve()
+        if denied:
+            SLOTS.release()
+            return {"status": denied}
     results = queue.Queue(1)
 
     def worker():
@@ -263,10 +341,11 @@ def bounded_post(*args):
             value = post(*args)
         except urllib.error.HTTPError as exc:
             value = {"status": f"http_{exc.code}"}
+            exc.close()
         except (TimeoutError, urllib.error.URLError, OSError) as exc:
             cause = getattr(exc, "reason", exc)
             status = "timeout" if isinstance(cause, TimeoutError) else "network"
-            if qwen_ready():
+            if len(args) > 5 and args[5] is not None:
                 if isinstance(cause, ssl.SSLCertVerificationError):
                     status = "certificate"
                 elif isinstance(cause, ssl.SSLError):
@@ -307,6 +386,15 @@ FOCUS = {"all": KINDS, "hand": ("hand",),
          "driver": tuple(k for k in KINDS if k == "hand" or k.startswith("driver_")),
          "codriver": tuple(k for k in KINDS if k.startswith("codriver_")),
          "belt": tuple(k for k in KINDS if k != "hand")}
+# Narrow seat + belt questions are resolved locally, including follow-ups.
+BELT_SCOPES = {}
+for seat in ("driver", "codriver", "both"):
+    for condition in ("belt", "unfastened", "waist_only"):
+        BELT_SCOPES[f"{seat}_{condition}"] = tuple(
+            k for k in FOCUS["belt"] if (seat == "both" or k.startswith(seat + "_"))
+            and (condition == "belt" or k.endswith("_" + condition))
+        )
+FOCUS.update(BELT_SCOPES)
 INTENTS = ("review", "explain", "current", "resolved", "count", "duration", "continuity", "insufficient")
 
 
@@ -364,7 +452,10 @@ def describe_events(rows, now, intent):
 def describe_now(t, focus):
     parts = []
     for role, name in (("driver", "主驾"), ("codriver", "副驾")):
-        if focus not in ("all", role, "belt", "hand") or (role == "codriver" and focus == "hand"):
+        if focus in BELT_SCOPES:
+            if not focus.startswith((role + "_", "both_")):
+                continue
+        elif focus not in ("all", role, "belt", "hand") or (role == "codriver" and focus == "hand"):
             continue
         seat = t[role]
         if seat["present"] is not True:
@@ -373,7 +464,7 @@ def describe_now(t, focus):
         if focus != "hand":
             parts.append(name + {"fastened": "安全带已系好", "unknown": "安全带状态待确认",
                                  "unfastened": "未系安全带", "waist_only": "仅系腰带"}[seat["belt"]])
-        if role == "driver" and focus != "belt":
+        if role == "driver" and focus != "belt" and focus not in BELT_SCOPES:
             parts.append({True: "主驾抬手告警中", False: "主驾未触发抬手告警", None: "主驾手部状态待确认"}[t["hand"]])
     return "当前" + "，".join(parts) + "。"
 
@@ -519,6 +610,37 @@ def ordinal(token):
     return digits.index(token)
 
 
+def evidence_scope(data):
+    """Keep seat-specific belt history separate from hand events and from other belt states."""
+    q = re.sub(r"\s+", "", data["question"].lower())
+    prior = data["previous_focus"]
+    driver = bool(re.search("主驾|司机|驾驶员|driver", q))
+    passenger = bool(re.search("副驾|乘客|passenger", q))
+    hand = bool(re.search("抬手|举手|挥手|举臂|手势|hand", q))
+    change_seat = re.fullmatch(r"那?(主驾|副驾|司机|乘客|驾驶员)呢[？?]?", q)
+    if passenger and not driver and (hand or (change_seat and prior == "hand")):
+        return "unsupported_passenger_hand"
+    if hand or re.search("完整复盘|全部记录|所有事件", q):
+        return None
+    if driver or passenger:
+        seat = "both" if driver and passenger else ("driver" if driver else "codriver")
+    else:
+        seat = "both"
+    if re.search("仅系腰带|只系腰带|只系了腰带", q):
+        condition = "waist_only"
+    elif re.search("未系|没系|未佩戴|没扣|没戴", q):
+        condition = "unfastened"
+    elif re.search("安全带|腰带|系带|肩带|belt", q):
+        condition = "belt"
+    elif prior in BELT_SCOPES and change_seat:
+        condition = prior.split("_", 1)[1]
+    elif prior in BELT_SCOPES and not (driver or passenger):
+        return prior
+    else:
+        return None
+    return seat + "_" + condition
+
+
 def timeline_question(data, events, context):
     """Resolve explicit time and ordinal queries against local evidence, never model times."""
     q = re.sub(r"\s+", "", data["question"])
@@ -555,13 +677,11 @@ def timeline_question(data, events, context):
         focus = "belt"
     elif has("整段|全程|所有|全部|从头|整场|哪种|完整复盘|总结视频|哪些风险"):
         focus = "all"
+    if data.get("scope"):
+        focus = data["scope"]
+        if any(e["kind"] not in FOCUS[focus] for e in selected):
+            selected = []
     rows = [e for e in events if e["kind"] in FOCUS[focus]]
-    if has("未系|仅系腰带|只系腰带|安全带") and focus != "hand":
-        rows = [e for e in rows if e["kind"] != "hand"]
-        if has("未系"):
-            rows = [e for e in rows if e["kind"].endswith("_unfastened")]
-        elif has("仅系腰带|只系腰带"):
-            rows = [e for e in rows if e["kind"].endswith("_waist_only")]
 
     def reply(text, refs, selection=(), intent="review"):
         return dict(source="rules", validation="local", intent=intent, focus=focus,
@@ -735,21 +855,20 @@ def validate_brief(raw, data, diagnostics=None):
         return reject("invalid_plan", "解读 JSON 格式异常或字段重复")
 
 
-def _question_request(local, t, events, prompt):
+def _question_request(local, t, events, prompt, budget, config):
     start = time.perf_counter()
-    info = bounded_post(t, events, os.environ["CABIN_LLM_API_KEY"].strip(),
-                        QWEN_MODEL, QWEN_BASE, prompt)
-    if info["status"] != "busy":
+    info = bounded_post(t, events, config.key, config.model, config.base, prompt, budget=budget)
+    if info["status"] not in ("busy", "budget_exhausted", "budget_unavailable"):
         local["model_elapsed_ms"] = round((time.perf_counter() - start) * 1000, 2)
     return info
 
 
-def explain_alert(t, events, local, focus, question, proactive=False):
+def explain_alert(t, events, local, focus, question, budget, config, proactive=False):
     """Use current observations for alerts and local history for all time claims."""
     risks = [k for k in matches(t) if k in FOCUS[focus]]
     rows = supporting_events(events, "explain", focus)
     status, text = "local", None
-    if risks and qwen_ready() and any(t[s]["present"] is True for s in ("driver", "codriver")):
+    if risks and config and any(t[s]["present"] is True for s in ("driver", "codriver")):
         recent = [e for e in events[-5:] if e["kind"] in risks and e["state"] == "ongoing"]
         data = dict(question=question, risk_level=local["risk_level"],
                     evidence_ids=[e["id"] for e in recent],
@@ -757,7 +876,7 @@ def explain_alert(t, events, local, focus, question, proactive=False):
         data["sentence_choices"] = sentence_choices(data["facts"])
         prompt = [{"role": "system", "content": BRIEF_PROMPT},
                   {"role": "user", "content": compact(data)}]
-        info = _question_request(local, t, recent, prompt)
+        info = _question_request(local, t, recent, prompt, budget, config)
         status = info["status"]
         if status == "received":
             status, text = validate_brief(info["raw"], data, local)
@@ -773,7 +892,7 @@ def explain_alert(t, events, local, focus, question, proactive=False):
         evidence_ids=[e["id"] for e in rows], insufficient_evidence=False))
 
 
-def answer_question(payload, t, events, local, mode, mock):
+def answer_question(payload, t, events, local, mode, mock, budget, config):
     """Ground interpretation and constrained explanations in the frozen snapshot."""
     question = payload.get("question")
     previous = payload.get("previous_focus")
@@ -797,23 +916,42 @@ def answer_question(payload, t, events, local, mode, mock):
                     previous_intent=prior_intent if prior_intent in INTENTS[:-1] else None,
                     T_t=t, E_t_K=events[-5:])
         if unified:
+            scope = evidence_scope(data)
+            if scope == "unsupported_passenger_hand":
+                return dict(local, assistant=dict(
+                    source="rules", validation="local", intent="insufficient", focus="codriver",
+                    answer="当前只记录主驾抬手，无法确认副驾抬手情况。",
+                    evidence_ids=[], insufficient_evidence=True))
+            if scope:
+                data["scope"] = scope
             detail = timeline_question(data, events, payload.get("turns"))
             if detail:
                 return dict(local, assistant=detail)
             fallback = local_question_plan(data)
-            intent, focus = fallback["intent"], fallback["focus"]
+            intent, focus = fallback["intent"], scope or fallback["focus"]
+            if scope:
+                # A generic cloud focus such as "driver" would include unrelated hand events.
+                if intent == "insufficient":
+                    intent = "current"
+                rows = supporting_events(events, intent, focus)
+                text = narrate(t, rows, intent, focus)
+                if not rows and intent in ("count", "duration", "continuity"):
+                    text = "可见记录中没有符合条件的告警，无法确认。" + describe_now(t, focus)
+                return dict(local, assistant=dict(
+                    source="rules", validation="local", intent=intent, focus=focus, answer=text,
+                    evidence_ids=[e["id"] for e in rows], insufficient_evidence=False))
             if intent == "explain" and any(k in FOCUS[focus] for k in matches(t)):
-                return explain_alert(t, events, local, focus, data["question"])
-        if unified and (not occupied or not qwen_ready()):
+                return explain_alert(t, events, local, focus, data["question"], budget, config)
+        if unified and (not occupied or not config):
             info = {"status": "local"}
         else:
             data["ids_by_focus"] = {
                 scope: [e["id"] for e in data["E_t_K"] if e["kind"] in kinds]
-                for scope, kinds in FOCUS.items()}
+                for scope, kinds in FOCUS.items() if scope not in BELT_SCOPES}
             prompt = [{"role": "system", "content": ASSISTANT_PROMPT},
                       {"role": "user", "content": compact(data)}]
             if unified:
-                info = _question_request(local, t, data["E_t_K"], prompt)
+                info = _question_request(local, t, data["E_t_K"], prompt, budget, config)
             else:
                 info = bounded_post(t, events, "offline-only", "offline-demo",
                                     os.environ["CABIN_LLM_BASE_URL"], prompt)
@@ -828,7 +966,7 @@ def answer_question(payload, t, events, local, mode, mock):
                     raise ValueError
                 task, scope = answer["intent"], answer["focus"]
                 detail = "意图或关注范围取值无效"
-                if task not in INTENTS or scope not in FOCUS:
+                if task not in INTENTS or scope not in FOCUS or scope in BELT_SCOPES:
                     raise ValueError
                 detail = "意图与操作模式不符"
                 if mode != "qa" and (task != mode or scope != "all"):
@@ -871,14 +1009,15 @@ def answer_question(payload, t, events, local, mode, mock):
     return dict(local, assistant=assistant)
 
 
-def analyze_cockpit_context(payload, *, audit=None):
+def analyze_cockpit_context(payload, *, audit=None, budget=None, personal=None):
     """Audit is a trusted local callback, never read from the HTTP body."""
     start = time.perf_counter()
     payload = payload if isinstance(payload, dict) else {}
     f = payload.get("frame")
     t = normalize(f if isinstance(f, dict) else {}, payload.get("flip_seats") is True)
     mode = payload.get("mode", "auto")
-    demo = os.getenv("CABIN_DEMO_MODE")
+    demo = "unified" if personal is not None else os.getenv("CABIN_DEMO_MODE")
+    config = model_config() if personal is None else personal
     full = demo == "unified" and mode in ("qa", "review", "explain", "brief")
     records = payload.get("timeline") if full else None
     events = history(records if isinstance(records, list) else payload.get("recent_events"),
@@ -891,18 +1030,20 @@ def analyze_cockpit_context(payload, *, audit=None):
     if demo in ("rules", "mock", "unified"):
         local["demo_mode"] = demo
         if demo == "unified":
-            local["qa_configured"] = qwen_ready()
+            local["qa_configured"] = bool(config)
+            if config:
+                local["model_label"] = config.label
             local["timeline_enabled"] = True
             local["brief_enabled"] = True
         local["cloud_enabled"] = False
         if demo == "unified" and mode == "brief":
-            return explain_alert(t, events, local, "all", "请解释当前各项提醒及原因")
+            return explain_alert(t, events, local, "all", "请解释当前各项提醒及原因", budget, config)
         if demo == "unified" and mode == "intervene" and payload.get("opt_in") is True:
-            return explain_alert(t, events, local, "all", "主动提醒", proactive=True)
+            return explain_alert(t, events, local, "all", "主动提醒", budget, config, proactive=True)
         if mode in ("auto", "manual"):
             return local
     if mode in ("qa", "review", "explain"):
-        return answer_question(payload, t, events, local, mode, mock)
+        return answer_question(payload, t, events, local, mode, mock, budget, config)
     if mode not in ("auto", "manual") or all(t[s]["present"] is not True
                                              for s in ("driver", "codriver")):
         return local
@@ -912,7 +1053,7 @@ def analyze_cockpit_context(payload, *, audit=None):
         return dict(local, validation="missing_key")
     model = os.getenv("CABIN_LLM_MODEL", "gpt-4o-mini").strip()
     base = os.getenv("CABIN_LLM_BASE_URL", "https://api.openai.com/v1").strip()
-    info = bounded_post(t, events, key, model, base)
+    info = bounded_post(t, events, key, model, base, budget=budget)
     status = info["status"]
     if status == "received":
         status = validate(info["raw"], expected)

@@ -222,12 +222,39 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 **成员 C 联调（Ref #28）**　统一模式提供自由提问、多轮追问、历史复盘、AI 解读与耗时统计。告警先由本地规则判定。启用模型后，解读和问答仍需通过本地事实校验。未配置、超时或校验失败时保留本地结果。
 
-在已安装平台依赖的树莓派上，从仓库根目录用 Bash 运行下列命令。首次离线验收直接回车。要测试百炼北京地域 Qwen3.7-Flash，经授权后在隐藏提示处输入测试专用密钥。退出服务后子 Shell 自动结束。
+**答辩建议**　车载屏和六模型运行在树莓派本机，断网也能演示录像、摄像头、告警和已采集事件的本地复盘。切换到暂停定格后仍能复盘此前事件，重新开始采集时才清空。系统仅记录主驾抬手。副驾抬手不参与推断，未系与仅系腰带按席位分开统计。
+
+**临时使用个人密钥**　从「问答与复盘 → 模型连接与个人密钥」选择服务，再输入该服务对应的密钥。个人密钥只会发给当前站点后端，由它按选择请求下表中的固定服务。输入前请确认你信任该站点。仅支持设备本机的 `http://127.0.0.1:18768/` 或经本站 HTTPS 反向代理登录的页面。局域网明文 HTTP 不提供输入框。更新公网代码时也需更新 `deploy/nginx-site.conf` 中的 `/api/copilot/session` 路由并校验配置。
+
+| 选择 | 推理服务 | 模型 |
+| --- | --- | --- |
+| 百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen3.7-flash` |
+| CPA | `https://api.twzz.top/v1` | `gpt-6-luna` |
+
+密钥只在服务端内存暂存 15 分钟，页面只保留临时会话标识。点击「清除并转为本地」会停用本页云调用。刷新页面后恢复服务端默认配置。不要把密钥输入问答框。切换服务商必须手动选择，不会自动转发密钥。设置成功只表示配置已保存，模型实际调用成功以回答来源及校验状态为准。
+
+**服务端总额**　每个数据目录默认最多发起 10 次模型请求，所有标签页、用户和服务商共用。`CABIN_LLM_MAX_REQUESTS=0` 完全关闭请求。计数由 `data/llm-budget.sqlite3` 保存，重启和清空页面统计均不会归零。如需追加 3 次，在当前累计上限基础上将 10 调整为 13 并重启。失败和超时也占一次，纯本地解析不计。这里限制的是请求数，金额请在供应商侧设置。页面自动解读默认关闭，启用后仍受总额限制。
+
+**笔记本共享上网**　网线只负责连接电脑和树莓派，电脑需另外提供转发。若现场需要云模型，可按以下步骤操作。
+
+1. 笔记本先连通外网。在 Windows 上运行 `ncpa.cpl`，打开上网网卡的属性，在「共享」中允许其他用户使用此连接，选择接树莓派的「以太网」。共享可能重置有线网卡的地址，请先记下原配置，尤其是已有多个静态地址时。
+2. 用 `ipconfig` 核实有线网卡地址。下例限于共享网关为 `192.168.137.1`、树莓派 `eth0` 为 `192.168.137.42/24` 且没有现存默认路由的场景。先在树莓派临时设置，保留原有 Wi-Fi 热点和直连地址。
+   ```bash
+   sudo nmcli device modify eth0 ipv4.gateway 192.168.137.1 ipv4.dns 192.168.137.1
+   ip route show default
+   getent hosts api.twzz.top
+   timedatectl show -p NTPSynchronized
+   curl --max-time 8 -sS -o /dev/null -w '%{http_code}\n' https://api.twzz.top/v1/models
+   ```
+3. 未带密钥返回 401 表示已到达鉴权端点。若时间明显不对，先检查网络校时，保留 HTTPS 证书校验。未验证前不要持久修改网络。重新激活原网络连接即可撤销临时设置，操作会短暂中断 SSH。也可改用手机 USB 网络共享或单独的移动网络网卡。
+4. 如果现场网络不可用，在树莓派触屏使用本地规则。远程打开树莓派页面时，云请求仍由树莓派发出，单靠电脑浏览器联网无法替代树莓派的出口。
+
+**服务端预配置（可选）**　在已安装平台依赖的树莓派上，从仓库根目录用 Bash 运行下列命令。首次离线验收直接回车。要测试百炼北京地域 Qwen3.7-Flash，经授权后在隐藏提示处输入测试专用密钥。退出服务后子 Shell 自动结束。
 
 ```bash
 (
   set +x
-  export CABIN_DEMO_MODE=unified
+  export CABIN_DEMO_MODE=unified CABIN_LLM_PROVIDER=qwen
   export CABIN_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
   export CABIN_LLM_MODEL=qwen3.7-flash
   unset CABIN_LLM_API_KEY
@@ -238,9 +265,11 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 )
 ```
 
+服务端预设 CPA 时使用 `CABIN_LLM_PROVIDER=cpa`、`CABIN_CPA_BASE_URL=https://api.twzz.top/v1`、`CABIN_CPA_MODEL=gpt-6-luna`，通过隐藏输入设置 `CABIN_CPA_API_KEY`，无需填写百炼密钥。服务端预设的其他兼容地址也需要使用 HTTPS，本机回环联调允许 HTTP。个人密钥始终只发往上表的固定服务。
+
 1. 在本机打开 http://127.0.0.1:18768/ ，进入「问答与复盘」。离线选择「并发示例」，问“主驾抬手几次？”，应为 3 次。追问“中间有没有停过？”，应有间隔。示例不作为相机实测证据。
 2. 真机联调切回当前画面，检查双席状态、事件时刻、回答来源与耗时。分别测试问答、追问和 AI 解读。新告警自动解读需要单独开启。仅配置成功或本地回退不能算模型成功。结束后导出脱敏统计，停止采集并按 Ctrl+C 退出。
-3. 云端请求可能包含问题、话题及脱敏状态和近期事件。只用获准数据，不输入个人信息或凭据。不要将密钥放入代码、截图、日志或 PR。常规平台没有独立联调包的 10 次硬限制，需要该限制时请使用专用联调包。
+3. 云端请求可能包含问题、话题及脱敏状态和近期事件。只用获准数据，不输入个人信息或凭据。不要将密钥放入代码、截图、日志或 PR。
 
 - **成员互动与进度登记**：[💬 进入 03 板块 GitHub 交流专帖（#28，可直接评论同步数据与讨论）](https://github.com/white-0216/cabin-detection/issues/28) · [📊 填写进展登记表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml)
 - **相关代码目录**：[`engine/llm_copilot.py`](./engine/llm_copilot.py)（消费接口 `POST /api/copilot/analyze`，特性分支可参考：`feat/llm-copilot-xxx`）

@@ -125,7 +125,10 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), HarnessHandler)
 print(f"READY http://127.0.0.1:{srv.server_address[1]}", flush=True)
 srv.serve_forever()
 `;
-  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], { cwd: CABIN_PLATFORM_DIR });
+  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], {
+    cwd: CABIN_PLATFORM_DIR,
+    env: { ...process.env, CABIN_DEMO_MODE: "unified", CABIN_LLM_API_KEY: "", CABIN_CPA_API_KEY: "", CABIN_LLM_MAX_REQUESTS: "0" }
+  });
   child.once("exit", () => fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3 }));
   const baseUrlPromise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Harness server startup timeout")), 12000);
@@ -575,6 +578,53 @@ srv.serve_forever()
     }
     console.log(`[PASS] Perception Timing & PMIC Power Gauge locked coordinates (${tagRects[0].left}, temp=${tempRects[0].left}) with 0px overflow on 1280x800`);
 
+    // Real HTTP handlers with controlled frame times. Pausing must not manufacture a new episode.
+    for (const seq of [21, 22, 23]) {
+      const message = makeValidPayload(seq, 40);
+      Object.assign(message.frame, { time: seq - 20, driver_hand_raised: seq !== 22 });
+      await live.evaluate(m => window.testEvents.onmessage({data: JSON.stringify(m)}), message);
+      await live.waitForFunction(n => document.querySelector("#hw-seq-count").textContent.includes("#00" + n), seq);
+    }
+    await live.click("#btn-car-live-pause");
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-form button:enabled");
+    await live.fill("#assistant-input", "主驾抬手几次？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-answer"), /2 次.*1\.00、3\.00/);
+    await live.click("#assistant-connection summary");
+    await live.fill("#assistant-secret", "fixture-browser-cpa");
+    await live.click("#assistant-connect");
+    await live.waitForFunction(() => document.querySelector("#assistant-status").textContent.includes("CPA"));
+    assert.equal(await live.inputValue("#assistant-secret"), "");
+    await live.fill("#assistant-input", "当前副驾有人吗？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-origin"), /额度已用完/);
+    assert.equal(await live.evaluate(() => [document.body.innerText, JSON.stringify(localStorage),
+      JSON.stringify(sessionStorage)].some(x => x.includes("fixture-browser-cpa"))), false);
+    await live.click("#assistant-disconnect");
+    assert.match(await live.innerText("#assistant-status"), /本地规则/);
+    await live.click("#assistant-close");
+    console.log("[PASS] Tab-scoped CPA, zero budget fallback, no key in browser storage");
+    await live.click('[data-car-mode="playback"]');
+    await live.waitForSelector("#clip-strip:visible");
+    console.log("[PASS] Freeze keeps both hand episodes, playback remains accessible");
+
+    // A failed local request must recover without a change in seat state or user action.
+    let attempts = 0;
+    await live.route("**/api/copilot/analyze", async route => {
+      const data = route.request().postDataJSON();
+      if (data.mode === "local" && !data.frame.driver_present && !data.frame.codriver_present) {
+        if (++attempts === 1) return route.fulfill({status: 503, json: {}});
+      }
+      return route.continue();
+    });
+    await live.click('[data-clip-id="empty"]');
+    await live.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("空"), null, { timeout: 5500 });
+    assert.equal(attempts, 2);
+    assert.ok(await live.isEnabled("#copilot-open"));
+    console.log("[PASS] Local copilot recovers from 503 on an unchanged frame");
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");
     console.log("ALL_CABIN_PLATFORM_BROWSER_REGRESSION_PASSED");

@@ -48,7 +48,7 @@ for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
 
 from engine.accel_backends import pin_current_thread_if_pi5
 from engine.contract import ShowcaseRepository
-from engine.llm_copilot import analyze_cockpit_context
+from engine.llm_copilot import RequestBudget, analyze_cockpit_context, personal_config
 from engine.local_infer import (
     SixModelCabinEngine,
     capture_pi_camera_jpeg,
@@ -500,6 +500,45 @@ class DeviceBusyError(RuntimeError):
     """当树莓派摄像头正在被另一页面或上一未决请求占用抓拍时抛出，避免跨页面积压请求。"""
 
 
+class CopilotSessions:
+    """Short-lived, tab-specific capabilities bound to the current access session."""
+    TTL = 900
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entries = {}
+
+    def discard(self, token, owner):
+        with self.lock:
+            entry = self.entries.get(token)
+            if entry and entry[0] == owner:
+                self.entries.pop(token)[3].cancel()
+
+    def clear_owner(self, owner):
+        with self.lock:
+            for token, entry in list(self.entries.items()):
+                if entry[0] == owner:
+                    self.entries.pop(token)[3].cancel()
+
+    def issue(self, owner, config):
+        with self.lock:
+            if len(self.entries) >= 32:
+                return None
+            token = secrets.token_urlsafe(32)
+            timer = threading.Timer(self.TTL, self.discard, args=(token, owner))
+            timer.daemon = True
+            self.entries[token] = (owner, config, time.monotonic() + self.TTL, timer)
+            timer.start()
+            return token
+
+    def lookup(self, token, owner):
+        with self.lock:
+            entry = self.entries.get(token)
+            if entry and entry[0] == owner and time.monotonic() < entry[2]:
+                return entry[1]
+        return None
+
+
 class AppContext:
     LIVE_OWNER_LEASE_SEC = 10.0
 
@@ -527,6 +566,8 @@ class AppContext:
         self.repo = ShowcaseRepository(self.showcase_dir, self.uploads_dir)
         self.engine = SixModelCabinEngine(self.models_dir)
         self.evaluator = MetricsEvaluator(self.eval_dir)
+        self.copilot_budget = RequestBudget(self.data_dir)
+        self.copilot_sessions = CopilotSessions()
         self.allowed_host = allowed_host.strip()
         self.car_screen = bool(car_screen and not self.allowed_host)
         # 仅当本机/树莓派车载屏显式传入 --local-open 或 --car-screen 且未绑定公网域名时开启免密直开
@@ -1150,6 +1191,8 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
         # 1. 双步门禁验证与登出接口
         if path in ("/api/verify", "/api/login", "/api/logout"):
             if path == "/api/logout":
+                if CTX.gate.enabled:
+                    CTX.copilot_sessions.clear_owner(CTX.gate.extract_token(cookie_hdr))
                 status, payload, set_cookie = CTX.gate.step_transition(path, cookie_hdr, "")
                 headers = {"Set-Cookie": set_cookie} if set_cookie else None
                 self._send_json(payload, status, headers)
@@ -1247,12 +1290,48 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 400)
             return
 
-        if path == "/api/copilot/analyze":
+        if path in ("/api/copilot/session", "/api/copilot/analyze"):
+            # Personal credentials are allowed only over the trusted TLS proxy or local loopback.
+            local = self.client_address[0] == "127.0.0.1" and not self.headers.get("X-Forwarded-For")
+            secure = (local or (self.client_address[0] == "127.0.0.1" and CTX.allowed_host and CTX.gate.enabled))
+            owner = CTX.gate.extract_token(cookie_hdr) if CTX.gate.enabled else "local"
+            token = self.headers.get("X-Cabin-Session", "")
+            if path == "/api/copilot/session":
+                if not secure:
+                    self._send_json({}, 403)
+                    return
+                body = self._read_json_body(2048)
+                if not isinstance(body, dict):
+                    self._send_json({}, 400)
+                    return
+                if body.get("action") == "clear":
+                    CTX.copilot_sessions.discard(token, owner)
+                    self._send_json({"ok": True})
+                    return
+                cfg = personal_config(body.get("provider"), body.get("key"))
+                if not cfg:
+                    self._send_json({"error": "请检查服务商和密钥格式"}, 400)
+                    return
+                new_token = CTX.copilot_sessions.issue(owner, cfg)
+                if not new_token:
+                    self._send_json({"error": "临时连接已满，请稍后重试"}, 429)
+                    return
+                CTX.copilot_sessions.discard(token, owner)
+                self._send_json({"token": new_token, "model_label": cfg.label,
+                                 "ttl": CTX.copilot_sessions.TTL}, 200, {"Cache-Control": "no-store"})
+                return
             body = self._read_json_body(2 * 1024 * 1024)
-            if body is None:
+            if not isinstance(body, dict):
                 self._send_json({}, 400)
                 return
-            self._send_json(analyze_cockpit_context(body))
+            personal = None
+            if token:
+                # Missing/expired personal keys never fall through to a shared paid credential.
+                personal = (CTX.copilot_sessions.lookup(token, owner) if secure else None) or False
+            answer = analyze_cockpit_context(body, budget=CTX.copilot_budget, personal=personal)
+            if personal is False and token != "offline":
+                answer["session_expired"] = True
+            self._send_json(answer)
             return
 
         if path == "/api/device/capture":
@@ -1345,6 +1424,8 @@ def main() -> None:
     args = parser.parse_args()
 
     global CTX
+    if not os.getenv("CABIN_LLM_API_KEY"):
+        os.environ.setdefault("CABIN_DEMO_MODE", "unified")
     CTX = AppContext(
         access_code=args.access_code,
         allowed_host=args.allowed_host,

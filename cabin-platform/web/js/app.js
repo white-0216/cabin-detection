@@ -63,7 +63,11 @@
     }
   }
 
+  let copilotToken = "";
   async function apiFetch(url, opts) {
+    if (url === "/api/copilot/analyze" && copilotToken) {
+      opts.headers = { ...opts.headers, "X-Cabin-Session": copilotToken };
+    }
     const resp = await fetch(url, opts);
     if (resp.status === 401) {
       window.location.reload();
@@ -701,6 +705,7 @@
     clearIntervention();
     askButton.disabled = true;
     ++analysisRequest;
+    clearTimeout(cueState?.retryTimer);
     cueState = null;
     window.speechSynthesis?.cancel();
     for (const id of ["copilot-label", "copilot-voice", "copilot-provider"]) el(id).textContent = "";
@@ -756,6 +761,7 @@
     const key = [risk, f[d + "_present"], f[p + "_present"], f[d + "_belt_status"],
       f[p + "_belt_status"], f[d + "_hand_side"], f[p + "_babyseat_present"]].join(":");
     if (!manual && key === s.key) return;
+    clearTimeout(s.retryTimer);
     if (risk !== s.risk) {
       window.speechSynthesis?.cancel();
       s.pendingAlert = Boolean(risk);
@@ -765,18 +771,21 @@
     return { alert: s.pendingAlert, manual, events: s.events.slice(-5).map(e => ({ ...e })) };
   }
 
-  async function runCopilotAnalysis() {
-    const cue = nextCue(arguments[0]?.type === "click");
+  async function runCopilotAnalysis(event, attempt = 0) {
+    const cue = nextCue(event?.type === "click");
     if (!cue) return;
     clearIntervention();
     const request = ++analysisRequest;
+    const requestedToken = copilotToken;
     const live = !liveImg.hidden && state.liveFrame;
     const frame = live
       ? state.liveFrame
       : (state.currentClip && state.currentClip.frames && state.currentClip.frames[state.currentFrameIdx]);
     if (!frame) return;
+    let res;
     try {
       const resp = await apiFetch("/api/copilot/analyze", {
+        signal: AbortSignal.timeout(4000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -788,8 +797,25 @@
           })
         })
       });
-      if (!resp.ok) return;
-      const res = await resp.json();
+      if (!resp.ok) throw Error("local analysis unavailable");
+      res = await resp.json();
+    } catch (_) {
+      if (request !== analysisRequest || !cueState) return;
+      // Retry only the free local state request, never an explanation or a paid question.
+      const delays = [450, 1200, 3000];
+      if (attempt < delays.length) {
+        el("copilot-provider").textContent = "本地分析暂不可用，正在重试";
+        cueState.retryTimer = setTimeout(() => {
+          if (request !== analysisRequest || !cueState) return;
+          cueState.key = null;
+          runCopilotAnalysis(undefined, attempt + 1);
+        }, delays[attempt]);
+      } else {
+        el("copilot-provider").textContent = "本地分析暂不可用，请手动重试";
+      }
+      return;
+    }
+    try {
       if (request !== analysisRequest) return;
       el("copilot-label").textContent = res.risk_label || "态势平稳";
       el("copilot-label").style.color =
@@ -797,7 +823,10 @@
           ? "var(--tanwei-color-danger)"
           : (res.risk_level === "warning" ? "var(--tanwei-color-aurum-bright)" : "var(--tanwei-color-success)");
       el("copilot-provider").textContent = res.provider || "规则基线";
-      configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled);
+      if (requestedToken === copilotToken) {
+        if (res.session_expired) switchCredential("offline", "", "个人连接已失效，请重新设置");
+        else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label);
+      }
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
       // Only the latest local response consumes the pending announcement.
@@ -809,7 +838,7 @@
         speech.lang = "zh-CN";
         window.speechSynthesis.speak(speech);
       }
-      if (res.brief_enabled && res.qa_configured && cue.alert && !cue.manual &&
+      if (requestedToken === copilotToken && res.brief_enabled && res.qa_configured && cue.alert && !cue.manual &&
           res.risk_level !== "normal" && autoRemaining > 0) {
         requestIntervention(frame, cue, live);
       }
@@ -944,6 +973,13 @@
         font:inherit;color:inherit;border-radius:7px}
       #cabin-assistant form button {background:#f0c679;color:#17202e;font-weight:600;padding:11px 17px}
       #assistant-notice {margin-top:10px}
+      #assistant-connection {margin:8px 0;padding:8px 12px;border:1px solid #354760;border-radius:10px}
+      #assistant-connection summary {cursor:pointer;font-size:13px;color:#bcd8fa}
+      #assistant-connection .connect-row {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+      #assistant-connection input,#assistant-connection select {
+        background:#0e1726;color:#edf5ff;border:1px solid #4a607d;border-radius:7px;padding:8px;max-width:100%}
+      #assistant-secret {flex:1;min-width:120px}
+      #assistant-key-feedback {color:#ffcf88;overflow-wrap:anywhere}
       #assistant-auto {margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
       #assistant-budget {background:#152132;color:#ffdc98;border:1px solid #52637a;border-radius:6px;padding:5px}
       #cabin-assistant details {margin-top:8px;color:#b9c9dc;font-size:13px}
@@ -976,6 +1012,23 @@
       <button class="ctrl-btn" id="assistant-sample" hidden>并发示例 · 模拟数据</button>
       <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
     </nav>
+    <details id="assistant-connection">
+      <summary>模型连接与个人密钥</summary>
+      <div class="connect-row" id="assistant-key-row">
+        <select id="assistant-provider" aria-label="模型服务">
+          <option value="cpa">CPA · gpt-6-luna</option>
+          <option value="qwen">百炼 · Qwen3.7-Flash</option>
+        </select>
+        <input type="password" autocomplete="off" spellcheck="false" maxlength="512"
+               id="assistant-secret" aria-label="个人 API Key" placeholder="粘贴所选服务的 API Key">
+        <button class="ctrl-btn" id="assistant-connect" type="button">本页使用</button>
+      </div>
+      <small id="assistant-key-info"></small>
+      <div class="connect-row">
+        <button class="ctrl-btn" id="assistant-disconnect" type="button">清除并转为本地</button>
+        <small id="assistant-key-feedback" role="status"></small>
+      </div>
+    </details>
     <div id="assistant-grid">
       <section>
         <b>本地规则</b>
@@ -1030,6 +1083,7 @@
 
   let assistantSeq = 0;
   let snapshot, sample, focus, previousIntent, demoMode, qaConfigured, timelineEnabled;
+  let modelLabel = "云模型";
   const contextTurns = [];
   function emptyStats() {
     return {local:0, accepted:0, fallback:0, blocked:0, serviceErrors:0, timed:0, modelMs:0};
@@ -1051,6 +1105,81 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
+  // Only a short-lived opaque handle stays in this tab. Never save the key in browser storage.
+  const secret = el("assistant-secret");
+  const provider = el("assistant-provider");
+  const keyFeedback = el("assistant-key-feedback");
+  let credentialTimer;
+  const canEnterKey = location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  el("assistant-key-row").hidden = !canEnterKey;
+  function keyInfo() {
+    secret.value = "";
+    const destination = provider.value === "cpa" ? "api.twzz.top" : "dashscope.aliyuncs.com";
+    el("assistant-key-info").textContent = canEnterKey
+      ? "密钥交由本站后端暂存 15 分钟，仅用于 " + destination + "。设置不扣费，调用可能计费。请确认你信任本站和服务商。"
+      : "明文局域网页面不接收密钥。请使用 HTTPS 或设备本机的 127.0.0.1 页面。";
+  }
+  keyInfo();
+  provider.onchange = keyInfo;
+  function clearToken(token) {
+    if (!token || token === "offline") return;
+    fetch("/api/copilot/session", {method:"POST", keepalive:true, redirect:"error",
+      headers:{"Content-Type":"application/json","X-Cabin-Session":token},
+      body:JSON.stringify({action:"clear"})}).catch(() => {});
+  }
+  function switchCredential(token, label, message) {
+    clearTimeout(credentialTimer);
+    copilotToken = token;
+    secret.value = "";
+    autoRemaining = 0;
+    clearIntervention();
+    configureAssistant("unified", token !== "offline", true, true, label);
+    el("assistant-form").hidden = false;
+    el("assistant-clear").hidden = false;
+    modelStatus(token === "offline" ? "本地规则" : label + " · 待验证");
+    keyFeedback.textContent = message;
+    el("assistant-notice").textContent = token === "offline" ? "本页仅使用本地规则。" :
+      "提问或解读可能计费。只发送必要的状态和近期事件，请勿输入隐私信息。";
+  }
+  el("assistant-disconnect").onclick = () => {
+    clearToken(copilotToken);
+    switchCredential("offline", "", "已停用本页云模型");
+  };
+  el("assistant-connect").onclick = async () => {
+    if (!canEnterKey) return;
+    if (!secret.value.trim()) {
+      keyFeedback.textContent = "请填写对应服务的 API Key";
+      return;
+    }
+    const body = JSON.stringify({provider:provider.value, key:secret.value.trim()});
+    secret.value = "";
+    const controls = [provider, el("assistant-connect"), el("assistant-disconnect")];
+    controls.forEach(btn => btn.disabled = true);
+    try {
+      const resp = await apiFetch("/api/copilot/session", {method:"POST", redirect:"error",
+        signal:AbortSignal.timeout(6000), body,
+        headers:{"Content-Type":"application/json","X-Cabin-Session":copilotToken}});
+      if (!resp.ok) throw Error();
+      const result = await resp.json();
+      switchCredential(result.token, result.model_label, "仅本页生效，15 分钟后自动清除。尚未调用模型。");
+      credentialTimer = setTimeout(() => {
+        clearToken(copilotToken);
+        switchCredential("offline", "", "个人连接已过期");
+      }, result.ttl * 1000);
+    } catch (_) {
+      clearToken(copilotToken);
+      switchCredential("offline", "", "未能启用，请检查连接和密钥格式");
+    } finally {
+      controls.forEach(btn => btn.disabled = false);
+    }
+  };
+  window.addEventListener("pagehide", () => {
+    secret.value = "";
+    if (copilotToken && copilotToken !== "offline") {
+      clearToken(copilotToken);
+      switchCredential("offline", "", "个人连接已清除");
+    }
+  });
   function privateQuestion(value) {
     const text = value.normalize("NFKC").replace(/[\s\u200b-\u200f\ufeff]/g, "");
     return /sk-.|(?:\p{Nd}[-()]*){7}|[^\s@]+@[^\s@]+\.[^\s@]+|https?:\/\/|www\.|bearer/iu.test(text) ||
@@ -1075,7 +1204,7 @@
       const ok = a.source === "model" && a.validation === "ok";
       if (ok) stats.accepted++;
       else stats.fallback++;
-      modelStatus("Qwen3.7-Flash · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
+      modelStatus(modelLabel + " · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
       if (timed) {
         stats.timed++;
         stats.modelMs += result.model_elapsed_ms;
@@ -1088,16 +1217,17 @@
   function updateAutoBudget() {
     if (!autoRemaining) el("assistant-budget").value = "0";
     el("assistant-balance").textContent = autoRemaining ?
-      `剩余 ${autoRemaining} 次 · 仅新告警触发，可能计费` : "开启后发送告警事实至百炼，可能计费";
+      `剩余 ${autoRemaining} 次 · 仅新告警触发，可能计费` : "开启后发送告警事实至模型服务，可能计费";
   }
   el("assistant-budget").onchange = event => {
     clearIntervention();
     autoRemaining = Number(event.target.value);
     updateAutoBudget();
   };
-  function configureAssistant(mode, configured, timeline, brief) {
-    if (mode !== demoMode || configured !== qaConfigured || !el("assistant-status").textContent) {
-      modelStatus(mode === "mock" ? "离线模拟" : configured ? "Qwen3.7-Flash · 已配置，待验证" :
+  function configureAssistant(mode, configured, timeline, brief, label = "云模型") {
+    if (mode !== demoMode || configured !== qaConfigured || label !== modelLabel || !el("assistant-status").textContent) {
+      modelLabel = label;
+      modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 已配置，待验证" :
         mode === "unified" ? "本地规则 · 模型未配置" : "本地规则");
     }
     demoMode = mode;
@@ -1112,11 +1242,12 @@
   }
 
   function fallbackReason(status) {
-    if (/^http_\d{3}$/.test(status)) return "百炼请求返回 HTTP " + status.slice(5);
+    if (/^http_\d{3}$/.test(status)) return "模型请求返回 HTTP " + status.slice(5);
     return ({
+      budget_exhausted: "服务端调用额度已用完", budget_unavailable: "无法核对服务端额度",
       timeout: "模型请求超时", network: "模型网络连接失败", busy: "模型请求繁忙",
-      tls: "百炼 TLS 连接中断，请检查代理路由", dns: "百炼域名解析失败",
-      certificate: "百炼 HTTPS 证书校验失败",
+      tls: "模型服务 TLS 连接中断，请检查代理路由", dns: "模型服务域名解析失败",
+      certificate: "模型服务 HTTPS 证书校验失败",
       invalid_plan: "意图或引用校验未通过", invalid_endpoint: "模型地址无效",
       invalid_explanation: "解释与座舱事实不一致", mismatch_risk_level: "风险等级不一致",
       wrong_model: "返回模型不匹配", unfinished: "模型输出未完成",
@@ -1132,8 +1263,8 @@
     el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
     el("assistant-facts").textContent = current.join("\n");
     el("assistant-actions").textContent = result.actions.join("\n") || "暂无";
-    el("assistant-origin").textContent = a.generated ? "Qwen3.7-Flash 解读 · 事实已核对" :
-      a.source === "model" ? "Qwen3.7-Flash 解析 · 本地核对" :
+    el("assistant-origin").textContent = a.generated ? modelLabel + " 解读 · 事实已核对" :
+      a.source === "model" ? modelLabel + " 解析 · 本地核对" :
       a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
       a.validation === "private_input" ? "含疑似隐私信息 · 未发送" :
       demoMode === "unified" && a.validation !== "local" ?
@@ -1226,6 +1357,7 @@
       if (!panel.open || seq !== assistantSeq) return;
       if (mode === "qa") el("assistant-question").textContent =
         result.assistant.validation === "private_input" ? "已隐藏问题" : question;
+      if (result.session_expired) switchCredential("offline", "", "个人连接已失效，请重新设置");
       showAssistantResult(result, input, synthetic);
       el("assistant-time").textContent = receipt(result, started);
       if (unified && result.assistant.validation !== "private_input") {
@@ -1309,7 +1441,7 @@
     selectEvidence(false);
   };
   el("assistant-close").onclick = () => panel.close();
-  panel.onclose = () => { ++assistantSeq; snapshot = null; };
+  panel.onclose = () => { ++assistantSeq; snapshot = null; secret.value = ""; };
   panel.onkeydown = event => event.stopPropagation();
   el("assistant-video").onclick = () => selectEvidence(false);
   el("assistant-sample").onclick = () => selectEvidence(true);
@@ -2178,9 +2310,15 @@
   }
 
   function stopLiveLoop(releaseDevice, showPausedPrompt = false) {
-    resetCue();
+    const freeze = showPausedPrompt && !liveImg.hidden && state.liveFrame && cueState;
     state.liveRunning = false;
     state.liveRunEpoch += 1;
+    if (freeze) {
+      // Invalidate the capture loop, but keep the frozen frame's chronology until resume.
+      cueState.source = "live" + state.liveRunEpoch + ":" + state.flipSeats;
+    } else {
+      resetCue();
+    }
     closeLiveEventSource();
     if (state.liveLoopTimer) {
       clearTimeout(state.liveLoopTimer);

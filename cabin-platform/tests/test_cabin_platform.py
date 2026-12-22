@@ -924,6 +924,136 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             self.assertNotIn("hand@5000", data["turns"][-1]["evidence_ids"])
             self.assertIn("最近结束", ask("现在比刚才好了吗？"))
 
+    def test_copilot_seat_and_belt_questions_never_count_other_events(self):
+        import engine.llm_copilot as cp
+        config = dict(CABIN_DEMO_MODE="unified", CABIN_LLM_MODEL=cp.QWEN_MODEL,
+                      CABIN_LLM_BASE_URL=cp.QWEN_BASE, CABIN_LLM_API_KEY="test-only")
+        data = dict(mode="qa", frame=dict(time=4, driver_present=True, codriver_present=True,
+                                         driver_belt_status="fastened", codriver_belt_status="waist_only"),
+                    timeline=[dict(kind="hand", start=1, end=2), dict(kind="codriver_waist_only", start=3)])
+
+        def ask(question, **kwargs):
+            return cp.analyze_cockpit_context(dict(data, question=question, **kwargs))["assistant"]
+
+        with patch.dict(cp.os.environ, config), patch.object(cp, "bounded_post") as send:
+            for q in ("副驾第一次抬手是什么时候？", "副驾抬手几次？", "乘客举手多久？"):
+                a = ask(q)
+                self.assertTrue(a["insufficient_evidence"])
+                self.assertEqual(a["evidence_ids"], [])
+                self.assertIn("无法确认副驾", a["answer"])
+            self.assertTrue(ask("那副驾呢？", previous_focus="hand")["insufficient_evidence"])
+            for q in ("主驾安全带有几次未系？", "副驾未系安全带几次？", "主驾未系安全带累计多久？"):
+                a = ask(q)
+                self.assertEqual(a["evidence_ids"], [])
+                self.assertNotIn("主驾抬手", a["answer"])
+            a = ask("副驾仅系腰带几次？")
+            self.assertEqual(a["evidence_ids"], ["codriver_waist_only@3000"])
+            self.assertIn("1.00 秒", ask("累计多久？", previous_focus=a["focus"])["answer"])
+            self.assertEqual(ask("那主驾呢？", previous_focus=a["focus"], previous_intent="count")["evidence_ids"], [])
+            send.assert_not_called()
+
+    def test_copilot_cpa_uses_only_explicit_config_and_preserves_validation(self):
+        import engine.llm_copilot as cp
+        config = dict(CABIN_DEMO_MODE="unified", CABIN_LLM_PROVIDER="cpa", CABIN_LLM_API_KEY="unused",
+                      CABIN_CPA_API_KEY="test-only", CABIN_CPA_BASE_URL="http://127.0.0.1:8317/v1",
+                      CABIN_CPA_MODEL="example-model")
+        data = dict(mode="qa", question="当前副驾在座吗？", frame=dict(time=2, driver_present=True,
+                    codriver_present=False), model="not-allowed", base_url="https://example.invalid")
+        with patch.dict(cp.os.environ, config), patch.object(cp.urllib.request, "build_opener") as builder:
+            for change in ({"CABIN_CPA_API_KEY": ""}, {"CABIN_CPA_BASE_URL": "http://example.invalid/v1"},
+                           {"CABIN_CPA_BASE_URL": "https://x@example.invalid/v1"}, {"CABIN_LLM_PROVIDER": "other"}):
+                with patch.dict(cp.os.environ, change):
+                    self.assertFalse(cp.analyze_cockpit_context(data)["qa_configured"])
+            builder.assert_not_called()
+            send = builder.return_value.open
+            reply = send.return_value.__enter__.return_value
+            obj = dict(model="example-model", choices=[dict(finish_reason="stop", message=dict(
+                content=cp.compact(dict(intent="current", focus="codriver", evidence_ids=[]))))])
+            reply.read.return_value = cp.compact(obj).encode()
+            result = cp.analyze_cockpit_context(data)
+            self.assertEqual(result["model_label"], "CPA · example-model")
+            self.assertEqual(result["assistant"]["source"], "model")
+            req = send.call_args.args[0]
+            self.assertEqual(req.full_url, config["CABIN_CPA_BASE_URL"] + "/chat/completions")
+            self.assertEqual(req.get_header("Authorization"), "Bearer test-only")
+            self.assertNotIn("enable_thinking", json.loads(req.data))
+            reply.read.return_value = cp.compact(dict(obj, model="unexpected")).encode()
+            self.assertEqual(cp.analyze_cockpit_context(data)["assistant"]["validation"], "wrong_model")
+
+    def test_copilot_personal_keys_are_scoped_revocable_and_never_echoed(self):
+        import engine.llm_copilot as cp
+        def post(data, token="", route="analyze", extra=None):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{self.port}/api/copilot/{route}", data=json.dumps(data).encode(),
+                headers={"Content-Type": "application/json", "X-Cabin-Session": token, **(extra or {})})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.load(resp)
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, json.load(error)
+
+        data = dict(mode="qa", question="当前副驾有人吗？", frame=dict(time=2, driver_present=True,
+                    codriver_present=False))
+        cfg = dict(provider="cpa", key="fixture-personal-cpa")
+        with patch.dict(cp.os.environ, CABIN_DEMO_MODE="unified", CABIN_LLM_API_KEY="", CABIN_CPA_API_KEY=""), \
+                patch.object(cp, "post", return_value={"status": "timeout"}) as send:
+            self.assertEqual(post(cfg, route="session", extra={"X-Forwarded-For": "192.168.137.2"})[0], 403)
+            self.assertEqual(post(dict(cfg, provider="other"), route="session")[0], 400)
+            code, first = post(cfg, route="session")
+            self.assertEqual(code, 200)
+            self.assertNotIn(cfg["key"], json.dumps(first))
+            _, second = post(dict(provider="qwen", key="fixture-personal-qwen"), route="session")
+            self.assertNotEqual(first["token"], second["token"])
+            self.assertFalse(post(data)[1]["qa_configured"])
+            for account, label, secret in [(first, "gpt-6-luna", cfg["key"]),
+                                           (second, cp.QWEN_MODEL, "fixture-personal-qwen")]:
+                code, result = post(data, account["token"])
+                self.assertEqual(code, 200)
+                self.assertEqual(send.call_args.args[2:4], (secret, label))
+                self.assertNotIn(secret, cp.compact(result))
+                self.assertEqual(result["assistant"]["validation"], "timeout")
+            self.assertIsNone(self.ctx.copilot_sessions.lookup(first["token"], "another-login"))
+            post({"action": "clear"}, first["token"], "session")
+            with patch.object(server.time, "monotonic", return_value=time.monotonic() + 901):
+                self.assertIsNone(self.ctx.copilot_sessions.lookup(second["token"], "local"))
+            with patch.dict(cp.os.environ, CABIN_LLM_API_KEY="fixture-shared", CABIN_LLM_MODEL=cp.QWEN_MODEL,
+                            CABIN_LLM_BASE_URL=cp.QWEN_BASE):
+                self.assertTrue(post(data, first["token"])[1]["session_expired"])
+                self.assertFalse(post(data, "offline")[1]["qa_configured"])
+            post({"action": "clear"}, second["token"], "session")
+            self.assertEqual(send.call_count, 2)
+            self.assertFalse(self.ctx.copilot_sessions.entries)
+
+    def test_copilot_shared_budget_persists_and_counts_failed_attempts(self):
+        import engine.llm_copilot as cp
+        from concurrent.futures import ThreadPoolExecutor
+        config = dict(CABIN_DEMO_MODE="unified", CABIN_LLM_PROVIDER="qwen", CABIN_LLM_MODEL=cp.QWEN_MODEL,
+                      CABIN_LLM_BASE_URL=cp.QWEN_BASE, CABIN_LLM_API_KEY="test-only", CABIN_LLM_MAX_REQUESTS="2")
+        data = dict(frame=dict(time=2, driver_present=True, driver_hand_raised=True),
+                    mode="qa", question="现在主驾在吗？")
+        path = "/api/copilot/analyze"
+        with patch.dict(cp.os.environ, config), patch.object(cp, "post", side_effect=TimeoutError) as send:
+            self.ctx.copilot_budget = cp.RequestBudget(self.ctx.data_dir)
+            self._post_json(path, dict(data, mode="local"))
+            self._post_json(path, dict(data, question="手机号：13800000000"))
+            send.assert_not_called()
+            for payload in (data, dict(data, mode="brief")):
+                self.assertEqual(self._post_json(path, payload)[1]["assistant"]["validation"], "timeout")
+            self.ctx.copilot_budget = cp.RequestBudget(self.ctx.data_dir)
+            for mode in ("qa", "brief", "intervene"):
+                code, reply = self._post_json(path, dict(data, mode=mode, opt_in=True))
+                self.assertEqual(code, 200)
+                self.assertEqual(reply["risk_level"], "danger")
+                self.assertEqual((reply.get("assistant") or reply["intervention"])["validation"], "budget_exhausted")
+                self.assertNotIn("model_elapsed_ms", reply)
+            self.assertEqual(send.call_count, 2)
+            with patch.dict(cp.os.environ, CABIN_LLM_MAX_REQUESTS="3"):
+                with ThreadPoolExecutor(max_workers=6) as executor:
+                    results = list(executor.map(lambda _: cp.RequestBudget(self.ctx.data_dir).reserve(), range(6)))
+                self.assertEqual(results.count(None), 1)
+                self.assertEqual(results.count("budget_exhausted"), 5)
+
     def test_copilot_full_history_stays_local(self):
         import engine.llm_copilot as cp
         rows = [dict(kind="hand", start=i, end=i+.5) for i in range(8)]
