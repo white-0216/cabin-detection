@@ -160,7 +160,8 @@ html, body {
 /* 前排专属四列核心遥测条 */
 .kpi-band {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 给双手离盘提示和实时推理耗时预留宽度，避免帧间换行推移双视口。 */
+  grid-template-columns: minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1.18fr) minmax(0, 1.12fr);
   position: relative;
 }
 
@@ -215,6 +216,22 @@ html, body {
   font-size: var(--tanwei-text-xs);
   color: var(--tanwei-color-text-secondary);
   white-space: nowrap;
+}
+
+@media (min-width: 1081px) {
+  .kpi-band .kpi-value {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1081px) and (max-width: 1279px) {
+  .kpi-band .kpi-cell {
+    padding-inline: 8px;
+  }
+  .kpi-band .kpi-sub {
+    font-size: 12px;
+  }
 }
 
 .kpi-value-timing {

@@ -542,6 +542,40 @@ srv.serve_forever()
     await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
     assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
 
+    // 双手告警与三位数倾角不得推移下方双视口，覆盖车载屏原尺寸和 0.85 缩放。
+    for (const [width, height] of [[1506, 941], [1280, 800]]) {
+      await live.setViewportSize({ width, height });
+      const positions = await live.evaluate(async () => {
+        await document.fonts.ready;
+        const main = document.querySelector("#kpi-gesture");
+        const sub = document.querySelector("#kpi-gesture-sub");
+        const original = [main.textContent, sub.textContent];
+        const states = [
+          ["无人待机", "静默巡检"],
+          ["正常握盘", "脊柱倾角 0.00°"],
+          ["危险抬手告警", "离盘 >0.25s · 倾角 10.01°"],
+          ["危险抬手告警", "双手离盘 >0.25s · 倾角 180.00°"],
+          ["未触发抬手告警", "脊柱倾角 9.98°"],
+          original
+        ];
+        return states.map(([status, detail]) => {
+          main.textContent = status;
+          sub.textContent = detail;
+          const row = main.parentElement;
+          return {
+            top: document.querySelector(".dual-stage-grid").getBoundingClientRect().top,
+            singleLine: main.getBoundingClientRect().right <= sub.getBoundingClientRect().left,
+            overflow: row.scrollWidth - row.clientWidth
+          };
+        });
+      });
+      for (const pos of positions) {
+        assert.equal(pos.top, positions[0].top, `${width}px gesture moved the camera view`);
+        assert.ok(pos.singleLine && pos.overflow <= 1, `${width}px gesture wrapped or overflowed`);
+      }
+    }
+    console.log("[PASS] Gesture alerts keep the dual viewport fixed at 1280x800 and 1506x941");
+
     // 校验「感知时序定位」与「板载功率 / 能效」跨位数剧烈变化（8ms/9.4fps/2.56W -> 32.4ms/29.8fps/4.77W -> 108.6ms/14.2fps/10.25W）时，CPU 高精与后续仪表 0.0px 不抖动且 1280×800 单行零溢出
     const tagRects = [];
     const tempRects = [];
