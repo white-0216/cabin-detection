@@ -1722,7 +1722,10 @@ body[data-terminal="car_screen"] .layer-toggle {
 #cabin-assistant :is(button,summary,select):hover { border-color: var(--gold); color: var(--gold); }
 #cabin-assistant :focus-visible, .voice-tools button:focus-visible { outline: 2px solid #91e4db; outline-offset: 2px; }
 #cabin-assistant button[aria-pressed="true"] { color: var(--gold); border-color: #b69763; background: #30291f; }
-#cabin-assistant #assistant-clear { margin-left: auto; background: transparent; border-color: transparent; color: var(--muted); }
+#cabin-assistant #assistant-cloud { margin-left: auto; }
+#cabin-assistant #assistant-cloud[aria-checked="true"] { color: var(--teal); background: #0e302f; border-color: #387b72; }
+#assistant-cloud[hidden] + #assistant-clear { margin-left: auto; }
+#cabin-assistant #assistant-clear { background: transparent; border-color: transparent; color: var(--muted); }
 #assistant-grid { display: grid; grid-template-columns: minmax(0, 32fr) minmax(0, 68fr); margin: 14px 0; border-block: 1px solid var(--edge); }
 #assistant-grid section { min-width: 0; padding: 17px 20px; overflow: auto; overflow-wrap: anywhere; height: clamp(220px, 30vh, 340px); }
 #assistant-grid section:first-child { padding-left: 0; border-right: 1px solid var(--edge); }
@@ -1785,7 +1788,8 @@ body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 46px; font
   #cabin-assistant h2 { font-size: 18px; }
   #assistant-status { order: 3; flex-basis: 100%; font-size: 13px; }
   #cabin-assistant header { gap: 5px; }
-  #cabin-assistant nav { gap: 4px; }
+  #cabin-assistant nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  #cabin-assistant #assistant-cloud { margin-left: 0; }
   #cabin-assistant nav button { padding-inline: 6px; font-size: 13px; }
   #assistant-grid { display: flex; flex-direction: column; margin: 10px 0; }
   #cabin-assistant #assistant-grid section, body[data-terminal="car_screen"] #cabin-assistant #assistant-grid section { height: auto; max-height: 35dvh; border-right: 0; }

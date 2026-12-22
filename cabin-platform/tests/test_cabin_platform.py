@@ -1114,6 +1114,25 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
                 with patch.dict(cp.os.environ, CABIN_LLM_MAX_REQUESTS=invalid):
                     self.assertEqual(cp.RequestBudget(self.ctx.data_dir).reserve(), "budget_exhausted")
 
+    def test_copilot_seat_lookup_is_not_an_identity_question(self):
+        import engine.llm_copilot as cp
+        data = dict(mode="qa", frame=dict(time=8, driver_present=True, driver_hand_raised=False,
+                    driver_belt_status="fastened", codriver_present=True, codriver_belt_status="fastened"),
+                    timeline=[dict(kind="hand", start=0, end=1),
+                              dict(kind="codriver_unfastened", start=1, end=2)])
+        with patch.dict(cp.os.environ, CABIN_DEMO_MODE="unified", CABIN_LLM_PROVIDER="qwen",
+                        CABIN_LLM_MODEL=cp.QWEN_MODEL, CABIN_LLM_API_KEY="fixture-qwen",
+                        CABIN_LLM_BASE_URL=cp.QWEN_BASE), patch.object(cp, "bounded_post") as send:
+            def ask(q):
+                return cp.analyze_cockpit_context(dict(data, question=q))["assistant"]
+
+            past = ask("刚才谁没系安全带？")
+            self.assertIn("副驾未系安全带", past["answer"])
+            self.assertEqual(past["evidence_ids"], ["codriver_unfastened@1000"])
+            self.assertEqual(ask("现在谁没系安全带？")["intent"], "current")
+            self.assertEqual(ask("副驾是谁？")["intent"], "insufficient")
+            send.assert_not_called()
+
     def test_copilot_full_history_stays_local(self):
         import engine.llm_copilot as cp
         rows = [dict(kind="hand", start=i, end=i+.5) for i in range(8)]

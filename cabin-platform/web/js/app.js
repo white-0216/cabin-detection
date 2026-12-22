@@ -318,6 +318,9 @@
     } else if (waistWarn) {
       el("kpi-belt").textContent = "仅系腰带异常";
       el("kpi-belt").style.color = "var(--tanwei-color-aurum-bright)";
+    } else if ((drvPresent && drvBelt !== "fastened") || (codPresent && codBelt !== "fastened")) {
+      el("kpi-belt").textContent = "安全带待确认";
+      el("kpi-belt").style.color = "var(--tanwei-color-text-secondary)";
     } else {
       el("kpi-belt").textContent = "全部规范锁止";
       el("kpi-belt").style.color = "var(--tanwei-color-success)";
@@ -328,10 +331,10 @@
     if (handAlert) {
       el("kpi-gesture").textContent = "危险抬手告警";
       el("kpi-gesture").style.color = "var(--tanwei-color-danger)";
-      const sidePrefix = frame[`${drvKey}_hand_side`] === "both" ? "双手离盘" : "离盘";
-      el("kpi-gesture-sub").textContent = `${sidePrefix} >0.25s · 倾角 ${tiltDeg}°`;
+      const sidePrefix = frame[`${drvKey}_hand_side`] === "both" ? "双手抬起" : "检测到抬手";
+      el("kpi-gesture-sub").textContent = `${sidePrefix} · 倾角 ${tiltDeg}°`;
     } else {
-      el("kpi-gesture").textContent = drvPresent ? "正常握盘" : "无人待机";
+      el("kpi-gesture").textContent = drvPresent ? "未触发抬手告警" : "无人待机";
       el("kpi-gesture").style.color = "var(--tanwei-color-text-primary)";
       el("kpi-gesture-sub").textContent = drvPresent ? `脊柱倾角 ${tiltDeg}°` : "静默巡检";
     }
@@ -351,7 +354,7 @@
       tf.dataset.alert = "danger";
       banner.hidden = false;
       banner.dataset.level = "danger";
-      banner.textContent = "主驾危险手势告警 · 手部持续脱离方向盘";
+      banner.textContent = "主驾抬手告警";
     } else if (unfastenedWarn || waistWarn) {
       vp.dataset.alert = "none";
       tf.dataset.alert = "none";
@@ -364,18 +367,6 @@
       banner.hidden = true;
     }
 
-    // Keep the alert text within the evidence available to the copilot.
-    if (!unfastenedWarn && !waistWarn &&
-        ((drvPresent && drvBelt !== "fastened") || (codPresent && codBelt !== "fastened"))) {
-      el("kpi-belt").textContent = "安全带待确认";
-      el("kpi-belt").style.color = "var(--tanwei-color-text-secondary)";
-    }
-    if (handAlert) {
-      banner.textContent = "主驾抬手告警";
-      el("kpi-gesture-sub").textContent = `检测到抬手 · 倾角 ${tiltDeg}°`;
-    } else if (drvPresent) {
-      el("kpi-gesture").textContent = "未触发抬手告警";
-    }
     runCopilotAnalysis();
   }
 
@@ -770,9 +761,11 @@
     if (!manual && key === s.key) return;
     clearTimeout(s.retryTimer);
     if (risk !== s.risk) {
+      clearIntervention();
       window.speechSynthesis?.cancel();
-      s.pendingAlert = Boolean(risk);
     }
+    // An ending episode can change the risk set without starting a new alert.
+    s.pendingAlert = [...s.active.values()].some(e => !s.announced?.has(e));
     s.risk = risk;
     s.key = key;
     return { alert: s.pendingAlert, manual, events: s.events.slice(-5).map(e => ({ ...e })) };
@@ -781,7 +774,6 @@
   async function runCopilotAnalysis(event, attempt = 0) {
     const cue = nextCue(event?.type === "click");
     if (!cue) return;
-    clearIntervention();
     const request = ++analysisRequest;
     const requestedToken = copilotToken;
     const live = !liveImg.hidden && state.liveFrame;
@@ -837,7 +829,7 @@
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
       // Only the latest local response consumes the pending announcement.
-      cueState.pendingAlert = false;
+      cueState.announced = new Set(cueState.active.values());
       voice.title = res.reasons.join(" · ");
       if (!res.voice_prompt) voice.textContent = "";
       if (cue.alert && !cue.manual && res.voice_prompt && window.speechSynthesis && window.SpeechSynthesisUtterance) {
@@ -919,7 +911,7 @@
       const a = result.intervention;
       if (seq !== interventionSeq) return;
       note.textContent = (a?.source === "model" && a.validation === "ok" ?
-        responseModel(result) + " 解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
+        responseModel(result) + " · " + formatSec(frame.time) + " 告警解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
         " · " + receipt(result, started);
     } catch (_) {
       if (seq === interventionSeq) {
@@ -955,6 +947,7 @@
     <nav aria-label="选择复盘数据">
       <button class="ctrl-btn" id="assistant-video">当前画面</button>
       <button class="ctrl-btn" id="assistant-sample" hidden>双重告警示例 · 模拟</button>
+      <button class="ctrl-btn" id="assistant-cloud" role="switch" aria-label="本页云模型" aria-checked="false" hidden>本页云模型 · 关</button>
       <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
     </nav>
     <div id="assistant-grid">
@@ -1042,6 +1035,8 @@
   let assistantSeq = 0;
   let snapshot, sample, focus, previousIntent, demoMode, qaConfigured, timelineEnabled;
   let modelLabel = "云模型";
+  let sharedModel = null;
+  const cloudSwitch = el("assistant-cloud");
   const contextTurns = [];
   function emptyStats() {
     return {local:0, accepted:0, fallback:0, blocked:0, serviceErrors:0, timed:0, modelMs:0};
@@ -1087,18 +1082,32 @@
   }
   function switchCredential(token, label, message) {
     clearTimeout(credentialTimer);
+    // Ignore any outstanding answer billed to the previous credentials.
+    ++assistantSeq;
     copilotToken = token;
     secret.value = "";
     autoRemaining = 0;
     clearIntervention();
-    configureAssistant("unified", token !== "offline", true, true, label);
+    configureAssistant("unified", token !== "offline", true, true, label, token ? "" : sharedModel?.backup);
     el("assistant-form").hidden = false;
     el("assistant-clear").hidden = false;
     modelStatus(token === "offline" ? "本地规则" : label + " · 待验证");
     keyFeedback.textContent = message;
     el("assistant-notice").textContent = token === "offline" ? "本页仅使用本地规则。" :
       "提问或解读可能计费。只发送必要的状态和近期事件，请勿输入隐私信息。";
+    if (panel.open && snapshot) {
+      // Rebuild the free summary so an old response cannot be attributed to a new model.
+      ask("review");
+    }
   }
+  cloudSwitch.onclick = () => {
+    if (copilotToken === "offline" && sharedModel) {
+      switchCredential("", sharedModel.label, "已恢复共享模型，自动解读仍关闭。");
+    } else {
+      clearToken(copilotToken);
+      switchCredential("offline", "", "本页已转为本地规则。");
+    }
+  };
   el("assistant-disconnect").onclick = () => {
     clearToken(copilotToken);
     switchCredential("offline", "", "已停用本页云模型");
@@ -1111,7 +1120,7 @@
     }
     const body = JSON.stringify({provider:provider.value, key:secret.value.trim()});
     secret.value = "";
-    const controls = [provider, el("assistant-connect"), el("assistant-disconnect")];
+    const controls = [provider, el("assistant-connect"), el("assistant-disconnect"), cloudSwitch];
     controls.forEach(btn => btn.disabled = true);
     try {
       const resp = await apiFetch("/api/copilot/session", {method:"POST", redirect:"error",
@@ -1184,9 +1193,15 @@
   el("assistant-budget").onchange = event => {
     clearIntervention();
     autoRemaining = Number(event.target.value);
+    // Only episodes that start after the user's opt-in are eligible.
+    for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
     updateAutoBudget();
   };
   function configureAssistant(mode, configured, timeline, brief, label = "云模型", backup = "") {
+    if (!copilotToken) sharedModel = mode === "unified" && configured ? {label, backup} : null;
+    cloudSwitch.hidden = !sharedModel || Boolean(copilotToken && copilotToken !== "offline");
+    cloudSwitch.setAttribute("aria-checked", String(Boolean(configured)));
+    cloudSwitch.textContent = configured ? "本页云模型 · 开" : "本页云模型 · 关";
     askButton.textContent = mode === "mock" ? "问答与复盘 · 模拟" : configured ? "AI 问答与复盘" : "问答与复盘";
     el("assistant-fallback").hidden = !backup;
     el("assistant-fallback").textContent = backup
@@ -1194,7 +1209,7 @@
     if (mode !== demoMode || configured !== qaConfigured || label !== modelLabel || !el("assistant-status").textContent) {
       modelLabel = label;
       modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 已配置，待验证" :
-        mode === "unified" ? "本地规则 · 模型未配置" : "本地规则");
+        mode === "unified" && copilotToken !== "offline" ? "本地规则 · 模型未配置" : "本地规则");
     }
     demoMode = mode;
     timelineEnabled = Boolean(timeline);
@@ -1325,7 +1340,10 @@
       if (!panel.open || seq !== assistantSeq) return;
       if (mode === "qa") el("assistant-question").textContent =
         result.assistant.validation === "private_input" ? "已隐藏问题" : question;
-      if (result.session_expired) switchCredential("offline", "", "个人连接已失效，请重新设置");
+      if (result.session_expired) {
+        switchCredential("offline", "", "个人连接已失效，请重新设置");
+        return;
+      }
       showAssistantResult(result, input, synthetic);
       el("assistant-time").textContent = receipt(result, started);
       if (unified && result.assistant.validation !== "private_input") {

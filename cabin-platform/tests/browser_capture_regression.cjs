@@ -127,7 +127,10 @@ srv.serve_forever()
 `;
   const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], {
     cwd: CABIN_PLATFORM_DIR,
-    env: { ...process.env, CABIN_DEMO_MODE: "unified", CABIN_LLM_API_KEY: "", CABIN_CPA_API_KEY: "", CABIN_LLM_MAX_REQUESTS: "0" }
+    env: { ...process.env, CABIN_DEMO_MODE: "unified", CABIN_LLM_PROVIDER: "qwen",
+      CABIN_LLM_API_KEY: captureEnabled ? "fixture-browser-shared" : "",
+      CABIN_LLM_BASE_URL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      CABIN_LLM_MODEL: "qwen3.7-flash", CABIN_CPA_API_KEY: "", CABIN_LLM_MAX_REQUESTS: "0" }
   });
   child.once("exit", () => fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3 }));
   const baseUrlPromise = new Promise((resolve, reject) => {
@@ -629,13 +632,42 @@ srv.serve_forever()
     }
     console.log(`[PASS] Perception Timing & PMIC Power Gauge locked coordinates (${tagRects[0].left}, temp=${tempRects[0].left}) with 0px overflow on 1280x800`);
 
+    const interventions = [];
+    live.on("request", request => {
+      if (!request.url().endsWith("/api/copilot/analyze")) return;
+      const data = request.postDataJSON();
+      if (data.mode === "intervene") interventions.push(data.frame.time);
+    });
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-cloud:visible");
+    assert.equal(await live.getAttribute("#assistant-cloud", "aria-checked"), "true");
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
+    await live.selectOption("#assistant-budget", "1");
+    await live.click("#assistant-cloud");
+    assert.equal(await live.getAttribute("#assistant-cloud", "aria-checked"), "false");
+    assert.ok(await live.isHidden("#assistant-brief"));
+    await live.click("#assistant-cloud");
+    await live.waitForSelector("#assistant-brief:visible");
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
+    await live.selectOption("#assistant-budget", "3");
+    await live.click("#assistant-close");
+    assert.deepEqual(interventions, []);
+
     // Real HTTP handlers with controlled frame times. Pausing must not manufacture a new episode.
     for (const seq of [21, 22, 23]) {
       const message = makeValidPayload(seq, 40);
-      Object.assign(message.frame, { time: seq - 20, driver_hand_raised: seq !== 22 });
+      Object.assign(message.frame, { time: seq - 20, driver_hand_raised: seq !== 22,
+        codriver_present: true, codriver_belt_status: "unfastened" });
       await live.evaluate(m => window.testEvents.onmessage({data: JSON.stringify(m)}), message);
       await live.waitForFunction(n => document.querySelector("#hw-seq-count").textContent.includes("#00" + n), seq);
+      if (seq === 22) {
+        await live.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("副驾"));
+      } else {
+        await live.waitForFunction(() => document.querySelector("#copilot-intervention").textContent.includes("保留本地提醒"));
+      }
     }
+    assert.deepEqual(interventions, [1, 3], "Ending one alert must not count as a new one");
+    console.log("[PASS] Shared model switch resets opt-in and only new alerts consume an explanation");
     await live.click("#btn-car-live-pause");
     await live.click("#copilot-open");
     await live.waitForSelector("#assistant-form button:enabled");
@@ -664,6 +696,9 @@ srv.serve_forever()
       JSON.stringify(sessionStorage)].some(x => x.includes("fixture-browser-cpa"))), false);
     await live.click("#assistant-disconnect");
     assert.match(await live.innerText("#assistant-status"), /本地规则/);
+    await live.click("#assistant-cloud");
+    assert.match(await live.innerText("#assistant-status"), /Qwen/);
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
     await live.click("#assistant-close");
     console.log("[PASS] Tab-scoped CPA, zero budget fallback, no key in browser storage");
     await live.click('[data-car-mode="playback"]');

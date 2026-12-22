@@ -1424,8 +1424,8 @@ def main() -> None:
     args = parser.parse_args()
 
     global CTX
-    if not os.getenv("CABIN_LLM_API_KEY"):
-        os.environ.setdefault("CABIN_DEMO_MODE", "unified")
+    # Supplying a key alone must not enable automatic legacy cloud requests.
+    os.environ.setdefault("CABIN_DEMO_MODE", "unified")
     CTX = AppContext(
         access_code=args.access_code,
         allowed_host=args.allowed_host,

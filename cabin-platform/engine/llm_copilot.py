@@ -901,6 +901,12 @@ def explain_alert(t, events, local, focus, question, budget, config, proactive=F
 def answer_question(payload, t, events, local, mode, mock, budget, config):
     """Ground interpretation and constrained explanations in the frozen snapshot."""
     question = payload.get("question")
+    # A seat lookup in the UI is answerable from belt records alone. Keep
+    # identity questions blocked and never send this lookup to a model.
+    if isinstance(question, str) and len(question) <= 300:
+        compact_question = re.sub(r"\s+", "", question)
+        if re.fullmatch(r"(?:刚才|当前|现在|刚刚|之前)?谁(?:没系|未系|没扣|未佩戴)(?:好)?安全带[？?]?", compact_question):
+            question = compact_question.replace("谁", "哪个座位")
     previous = payload.get("previous_focus")
     prior_intent = payload.get("previous_intent")
     unified = local.get("demo_mode") == "unified"
