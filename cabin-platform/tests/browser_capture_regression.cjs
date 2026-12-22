@@ -627,6 +627,10 @@ srv.serve_forever()
     await live.waitForSelector("#assistant-form button:enabled");
     assert.match(await live.innerText("#assistant-answer"), /2 次.*1\.00、3\.00/);
     await live.click("#assistant-connection summary");
+    assert.equal(await live.inputValue("#assistant-provider"), "qwen");
+    assert.match(await live.innerText("#assistant-key-info"), /dashscope\.aliyuncs\.com/);
+    await live.selectOption("#assistant-provider", "cpa");
+    assert.match(await live.innerText("#assistant-key-info"), /api\.twzz\.top/);
     await live.fill("#assistant-secret", "fixture-browser-cpa");
     await live.click("#assistant-connect");
     await live.waitForFunction(() => document.querySelector("#assistant-status").textContent.includes("CPA"));

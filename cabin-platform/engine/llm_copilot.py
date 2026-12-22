@@ -98,11 +98,12 @@ def personal_config(provider, key):
     return None
 
 
-def model_config():
+def model_config(provider=None):
     """Only server-side configuration chooses a provider. Never reuse a key across providers."""
     if os.getenv("CABIN_DEMO_MODE") != "unified":
         return None
-    provider = os.getenv("CABIN_LLM_PROVIDER", "qwen").strip().lower()
+    if provider is None:
+        provider = os.getenv("CABIN_LLM_PROVIDER", "qwen").strip().lower()
     if provider not in ("qwen", "cpa"):
         return None
     prefix = "CABIN_CPA_" if provider == "cpa" else "CABIN_LLM_"
@@ -129,6 +130,7 @@ class RequestBudget:
 
     def __init__(self, data_dir):
         self.path = Path(data_dir) / "llm-budget.sqlite3"
+        self.qwen_retry_at = 0.0
         try:
             self.limit = max(0, int(os.getenv("CABIN_LLM_MAX_REQUESTS", "10")))
         except ValueError:
@@ -292,7 +294,8 @@ def post(t, events, key, model, base, prompt=None):
     url = urlsplit(base)
     config = None
     if prompt is not None:
-        for candidate in (model_config(), personal_config("qwen", key), personal_config("cpa", key)):
+        for candidate in (model_config(), model_config("cpa"),
+                          personal_config("qwen", key), personal_config("cpa", key)):
             if candidate and (model, base, key) == (candidate.model, candidate.base, candidate.key):
                 config = candidate
                 break
@@ -1010,14 +1013,63 @@ def answer_question(payload, t, events, local, mode, mock, budget, config):
 
 
 def analyze_cockpit_context(payload, *, audit=None, budget=None, personal=None):
-    """Audit is a trusted local callback, never read from the HTTP body."""
+    """Only the operator's Qwen configuration can opt in to a second provider."""
+    demo = "unified" if personal is not None else os.getenv("CABIN_DEMO_MODE")
+    primary = model_config() if personal is None else personal
+    backup = None
+    if (personal is None and primary and primary.provider == "qwen"
+            and os.getenv("CABIN_LLM_FALLBACK_PROVIDER") == "cpa"):
+        candidate = model_config("cpa")
+        if candidate and candidate.key != primary.key and candidate.base != primary.base:
+            backup = candidate
+
+    def run(config):
+        result = _analyze(payload, demo=demo, config=config, budget=budget, audit=audit)
+        if backup:
+            result["fallback_label"] = backup.label
+        return result
+
+    if not backup:
+        return run(primary)
+
+    # Briefly skip an unavailable provider. This applies only to shared credentials.
+    if budget is not None and time.monotonic() < budget.qwen_retry_at:
+        result = run(backup)
+        if "model_elapsed_ms" in result:
+            result["fallback_reason"] = "cooldown"
+        else:
+            result["model_label"] = primary.label
+        return result
+
+    first = run(primary)
+    response = first.get("assistant") or first.get("intervention") or {}
+    reason = response.get("validation", "")
+    retry = reason in {"network", "tls", "certificate", "dns", "timeout", "invalid_envelope",
+                       "wrong_model", "unfinished", "oversize", "invalid_plan", "invalid_explanation",
+                       "mismatch_risk_level", "http_401", "http_402", "http_403", "http_408",
+                       "http_429"} or reason.startswith("http_5")
+    if not retry or "model_elapsed_ms" not in first:
+        return first
+    if budget is not None and reason in {"http_401", "http_402", "http_403", "http_429"}:
+        budget.qwen_retry_at = time.monotonic() + 60
+    # Re-run the same local validation on the backup. Each outbound attempt reserves
+    # its own slot and budget. Never retry a local decision or exhausted budget.
+    result = run(backup)
+    if "model_elapsed_ms" in result:
+        result["fallback_reason"] = reason
+        result["model_elapsed_ms"] = round(first["model_elapsed_ms"] + result["model_elapsed_ms"], 2)
+    else:
+        result["model_label"] = primary.label
+        result["model_elapsed_ms"] = first["model_elapsed_ms"]
+    return result
+
+
+def _analyze(payload, *, demo, config, budget, audit):
     start = time.perf_counter()
     payload = payload if isinstance(payload, dict) else {}
     f = payload.get("frame")
     t = normalize(f if isinstance(f, dict) else {}, payload.get("flip_seats") is True)
     mode = payload.get("mode", "auto")
-    demo = "unified" if personal is not None else os.getenv("CABIN_DEMO_MODE")
-    config = model_config() if personal is None else personal
     full = demo == "unified" and mode in ("qa", "review", "explain", "brief")
     records = payload.get("timeline") if full else None
     events = history(records if isinstance(records, list) else payload.get("recent_events"),

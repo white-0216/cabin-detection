@@ -980,6 +980,54 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             reply.read.return_value = cp.compact(dict(obj, model="unexpected")).encode()
             self.assertEqual(cp.analyze_cockpit_context(data)["assistant"]["validation"], "wrong_model")
 
+    def test_copilot_shared_qwen_fallback_respects_budget_and_personal_keys(self):
+        import engine.llm_copilot as cp
+        config = dict(CABIN_DEMO_MODE="unified", CABIN_LLM_PROVIDER="qwen",
+                      CABIN_LLM_MODEL=cp.QWEN_MODEL, CABIN_LLM_BASE_URL=cp.QWEN_BASE,
+                      CABIN_LLM_API_KEY="fixture-qwen-primary", CABIN_LLM_FALLBACK_PROVIDER="cpa",
+                      CABIN_CPA_API_KEY="fixture-cpa-backup", CABIN_CPA_BASE_URL="https://api.twzz.top/v1",
+                      CABIN_CPA_MODEL="gpt-6-luna", CABIN_LLM_MAX_REQUESTS="3")
+        data = dict(mode="qa", question="当前副驾在座吗？",
+                    frame=dict(time=2, driver_present=True, codriver_present=False))
+        ok = dict(status="received", raw=cp.compact(dict(intent="current", focus="codriver", evidence_ids=[])))
+        with patch.dict(cp.os.environ, config), patch.object(cp, "post") as send:
+            budget = cp.RequestBudget(self.ctx.data_dir)
+            send.side_effect = [dict(status="http_429"), ok, ok]
+            first = cp.analyze_cockpit_context(data, budget=budget)
+            self.assertEqual(first["assistant"]["validation"], "ok")
+            self.assertEqual(first["fallback_reason"], "http_429")
+            self.assertEqual(first["model_label"], "CPA · gpt-6-luna")
+            second = cp.analyze_cockpit_context(data, budget=budget)
+            self.assertEqual(second["fallback_reason"], "cooldown")
+            self.assertEqual([c.args[2] for c in send.call_args_list],
+                             ["fixture-qwen-primary", "fixture-cpa-backup", "fixture-cpa-backup"])
+            self.assertEqual([c.args[4] for c in send.call_args_list],
+                             [cp.QWEN_BASE, config["CABIN_CPA_BASE_URL"], config["CABIN_CPA_BASE_URL"]])
+            self.assertEqual(cp.analyze_cockpit_context(data, budget=budget)["assistant"]["validation"],
+                             "budget_exhausted")
+            self.assertEqual(send.call_count, 3)
+            send.reset_mock()
+            send.side_effect = TimeoutError
+            personal = cp.personal_config("qwen", "personal-qwen-fixture")
+            result = cp.analyze_cockpit_context(data, personal=personal)
+            self.assertEqual(result["assistant"]["validation"], "timeout")
+            self.assertNotIn("fallback_label", result)
+            self.assertEqual(send.call_count, 1)
+            send.reset_mock()
+            self.assertEqual(cp.analyze_cockpit_context(data, personal=False)["assistant"]["source"], "rules")
+            cp.analyze_cockpit_context(dict(data, question="手机号：13800000000"))
+            send.assert_not_called()
+            both_failed = cp.analyze_cockpit_context(data)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(both_failed["assistant"]["source"], "rules")
+            self.assertEqual(both_failed["fallback_reason"], "timeout")
+            send.reset_mock()
+            send.side_effect = [ok]
+            normal = cp.analyze_cockpit_context(data)
+            self.assertEqual(normal["assistant"]["source"], "model")
+            self.assertNotIn("fallback_reason", normal)
+            self.assertEqual(send.call_count, 1)
+
     def test_copilot_personal_keys_are_scoped_revocable_and_never_echoed(self):
         import engine.llm_copilot as cp
         def post(data, token="", route="analyze", extra=None):

@@ -825,7 +825,7 @@
       el("copilot-provider").textContent = res.provider || "规则基线";
       if (requestedToken === copilotToken) {
         if (res.session_expired) switchCredential("offline", "", "个人连接已失效，请重新设置");
-        else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label);
+        else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label, res.fallback_label);
       }
       el("copilot-voice").textContent = `“${res.voice_prompt || ""}”`;
       const voice = el("copilot-voice");
@@ -902,7 +902,7 @@
     note.textContent = "正在核对本次提醒…";
     try {
       const resp = await apiFetch("/api/copilot/analyze", {
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(20000),
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({mode:"intervene", opt_in:true, frame,
           flip_seats: !live && state.flipSeats, recent_events:cue.events})
@@ -912,7 +912,7 @@
       const a = result.intervention;
       if (seq !== interventionSeq) return;
       note.textContent = (a?.source === "model" && a.validation === "ok" ?
-        "AI 解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
+        responseModel(result) + " 解读 · " + a.text : (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒") +
         " · " + receipt(result, started);
     } catch (_) {
       if (seq === interventionSeq) {
@@ -1012,12 +1012,13 @@
       <button class="ctrl-btn" id="assistant-sample" hidden>并发示例 · 模拟数据</button>
       <button class="ctrl-btn" id="assistant-clear" hidden>清空对话</button>
     </nav>
+    <small id="assistant-fallback" hidden></small>
     <details id="assistant-connection">
       <summary>模型连接与个人密钥</summary>
       <div class="connect-row" id="assistant-key-row">
         <select id="assistant-provider" aria-label="模型服务">
-          <option value="cpa">CPA · gpt-6-luna</option>
           <option value="qwen">百炼 · Qwen3.7-Flash</option>
+          <option value="cpa">CPA · gpt-6-luna</option>
         </select>
         <input type="password" autocomplete="off" spellcheck="false" maxlength="512"
                id="assistant-secret" aria-label="个人 API Key" placeholder="粘贴所选服务的 API Key">
@@ -1193,6 +1194,10 @@
   function durationText(ms) {
     return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " 秒";
   }
+  function responseModel(result) {
+    const label = result.model_label || modelLabel;
+    return result.fallback_reason ? "千问已切换至 " + label : label;
+  }
   function receipt(result, started) {
     let text = "总耗时 " + durationText(performance.now() - started);
     const a = result.assistant || result.intervention;
@@ -1204,7 +1209,7 @@
       const ok = a.source === "model" && a.validation === "ok";
       if (ok) stats.accepted++;
       else stats.fallback++;
-      modelStatus(modelLabel + " · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
+      modelStatus(responseModel(result) + " · " + (ok ? "上次调用成功" : "上次已回退本地"), ok ? "ok" : "error");
       if (timed) {
         stats.timed++;
         stats.modelMs += result.model_elapsed_ms;
@@ -1224,7 +1229,10 @@
     autoRemaining = Number(event.target.value);
     updateAutoBudget();
   };
-  function configureAssistant(mode, configured, timeline, brief, label = "云模型") {
+  function configureAssistant(mode, configured, timeline, brief, label = "云模型", backup = "") {
+    el("assistant-fallback").hidden = !backup;
+    el("assistant-fallback").textContent = backup
+      ? `默认使用千问。千问不可用时，问题及相关检测结果会自动转给 ${backup}。两次请求分别计入额度。` : "";
     if (mode !== demoMode || configured !== qaConfigured || label !== modelLabel || !el("assistant-status").textContent) {
       modelLabel = label;
       modelStatus(mode === "mock" ? "离线模拟" : configured ? modelLabel + " · 已配置，待验证" :
@@ -1263,8 +1271,8 @@
     el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
     el("assistant-facts").textContent = current.join("\n");
     el("assistant-actions").textContent = result.actions.join("\n") || "暂无";
-    el("assistant-origin").textContent = a.generated ? modelLabel + " 解读 · 事实已核对" :
-      a.source === "model" ? modelLabel + " 解析 · 本地核对" :
+    el("assistant-origin").textContent = a.generated ? responseModel(result) + " 解读 · 事实已核对" :
+      a.source === "model" ? responseModel(result) + " 解析 · 本地核对" :
       a.source === "simulation" ? "模拟问答 · 已核对事件引用" :
       a.validation === "private_input" ? "含疑似隐私信息 · 未发送" :
       demoMode === "unified" && a.validation !== "local" ?
@@ -1329,7 +1337,7 @@
         el("assistant-time").textContent = receipt({assistant:{validation:"private_input"}}, started);
         return;
       }
-      const signal = AbortSignal.timeout(12000);
+      const signal = AbortSignal.timeout(20000);
       if (synthetic && !sample) {
         // Keep synthetic evidence separate from live frames, alarms and speech.
         sample = {
