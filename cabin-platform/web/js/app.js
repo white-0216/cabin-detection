@@ -2667,6 +2667,7 @@
       discussNum: 28,
       discussUrl: `${GITHUB_REPO_BASE}/issues/28`,
       fileLinks: [
+        { label: "engine/driver_vision.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/driver_vision.py` },
         { label: "engine/llm_copilot.py", url: `${GITHUB_REPO_BASE}/blob/main/cabin-platform/engine/llm_copilot.py` }
       ]
     },
@@ -2717,7 +2718,7 @@
       card.innerHTML = `
         <div class="module-tab-top">
           <span class="module-tab-title">${escHtml(g.title)}</span>
-          <a class="module-tab-gh" href="${escHtml(meta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块初步参考思路（可按调研自主调整）">README ↗</a>
+          <a class="module-tab-gh" href="${escHtml(meta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块交付说明">README ↗</a>
         </div>
         <span class="module-tab-metric">${escHtml(g.metric_value)}</span>
       `;
@@ -2775,11 +2776,11 @@
             </div>`
           )
           .join("")
-      : `<div class="clean-empty-hint">暂无待办，可在下方直接输入本板块下一步计划</div>`;
+      : `<div class="clean-empty-hint">尚未登记验收项。选择下方建议，或添加现场需要复查的问题。</div>`;
 
     const refsHtml = refDirs.length
       ? `<div class="clean-ref-bar">
-          <span class="clean-ref-label">可选参考：</span>
+          <span class="clean-ref-label">建议核对</span>
           ${refDirs
             .map((d, i) => `<button type="button" class="clean-ref-pill" data-ref-idx="${i}">+ ${escHtml(d)}</button>`)
             .join("")}
@@ -2808,103 +2809,14 @@
       })
       .join("");
 
-    const prelimMetricsHtml =
-      g.id === "testing"
-        ? `
-      <details class="prelim-metrics-panel" ${state.testingMetricsFolded ? "" : "open"}>
-        <summary class="prelim-metrics-summary">
-          <div class="prelim-metrics-title-row">
-            <span class="focus-sec-title">六类评价指标初步构想参考表</span>
-            <span class="prelim-badge">仅为起步参考思路 · 负责同学可根据文献与行业调研自由修改或增删</span>
-          </div>
-          <span class="prelim-fold-hint">展开 / 收起</span>
-        </summary>
-        <div class="spec-table-wrap" style="margin-top:10px;">
-          <table class="spec-table">
-            <thead>
-              <tr>
-                <th>类别（初步构想）</th>
-                <th>候选评价指标</th>
-                <th>口径说明与参考对标思路</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td rowspan="3"><strong>第一类：感知检出与细粒度分类精度</strong><span class="time-readout">对应“看得准不准”，对标检索命中率与问答正确率</span></td>
-                <td class="spec-metric-col">前排乘员检出率（召回率）与目标检测平均精度（<code>mAP@0.5</code>）</td>
-                <td>有人入座时不漏检、左右主副驾席位不串位的比例。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">安全带三态分类准确率（及宏平均 <code>F1</code>）</td>
-                <td>重点考核能否区分普通二分类做不到的「规范斜挎系好 / 未系安全带 / 仅系腰带违规误用」。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">乘员属性识别准确率</td>
-                <td>年龄段三分类与性别二分类在连续视频轨迹下的准确率。</td>
-              </tr>
-              <tr class="cat-group-start">
-                <td rowspan="2"><strong>第二类：姿态关键点精度与时序稳定性</strong><span class="time-readout">针对视频流姿态估计的公认特色指标</span></td>
-                <td class="spec-metric-col">躯干关键点正确率（<code>PCK@0.2</code>）</td>
-                <td>肩、肘、腕、面部关键点落在归一化躯干尺度误差阈值内的比例（也可用于验证轻量化/加速前后的精度掉点）。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">时序跳变 / 抖动抑制率（%）</td>
-                <td>量化工程平滑价值——包括安全带滑窗投票前后的单帧状态翻转下降比例、刚性颈椎生物力学滤波前后的头部/骨架帧间像素抖动下降比例。</td>
-              </tr>
-              <tr class="cat-group-start">
-                <td rowspan="2"><strong>第三类：危险行为事件检出与时间响应</strong><span class="time-readout">欧洲新车安全评鉴协会分心监测核心指标</span></td>
-                <td class="spec-metric-col">危险事件级召回率（%）与时间区间交并比（<code>tIoU</code>）</td>
-                <td>主驾持续离盘/抬手扶头（<code>&gt; 0.25s</code>）不按单帧算，而按“整段危险事件”算命中率，以及预测告警起止时间与真实危险起止时间的重合度。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">首次告警触发响应延迟（毫秒）</td>
-                <td>从危险离盘动作发生到系统发出告警状态的时间差。</td>
-              </tr>
-              <tr class="cat-group-start">
-                <td rowspan="3"><strong>第四类：负样本静默能力与边界鲁棒性</strong><span class="time-readout">直接对标检索增强生成的「拒答准确率」与「幻觉率」</span></td>
-                <td class="spec-metric-col">空座误报率（%，对标“拒答准确率”）</td>
-                <td>前排空皮椅纹理或仅有后排乘客走动干扰时，系统保持 <code>0 / 2</code> 静默不乱框的能力（越接近 <code>0%</code> 越好）。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">常态驾驶误触发频率（次/分钟，对标“幻觉率”）</td>
-                <td>正常双手握盘、换挡或短暂挠头 <code>&lt; 0.25s</code> 时，系统误报危险手势告警的频率（车载产品尤为看重此项，误报高驾驶员就会关掉系统）。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">复杂边界保持率</td>
-                <td>在强逆光、红外夜间模式、佩戴墨镜/口罩等局部遮挡场景下的指标保持度。</td>
-              </tr>
-              <tr class="cat-group-start">
-                <td rowspan="2"><strong>第五类：边缘端实时性能与硬件能效</strong><span class="time-readout">直接回应《课程安排》第 5 页“帧率、延迟、功耗”硬指标</span></td>
-                <td class="spec-metric-col">端到端吞吐帧率（<code>FPS</code>）与单帧平均 / <code>P95</code> 尾部延迟（毫秒）</td>
-                <td>区分“纯模型推理耗时”与“含采集解码+后处理状态机的端到端帧率”。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">嵌入式资源与功耗指标</td>
-                <td>树莓派 5 满载整机运行功率（瓦）、能效比（每瓦特帧率 <code>FPS/W</code>）、内存峰值占用（兆字节）及连续运行 15 分钟核心温升（验证是否会过热降频）。</td>
-              </tr>
-              <tr class="cat-group-start">
-                <td rowspan="2"><strong>第六类（供大模型板块选用）：大模型介入研判指标</strong><span class="time-readout">原汁原味对标大模型指标</span></td>
-                <td class="spec-metric-col">遥测证据一致性（%）</td>
-                <td>生成的播报话术与底层上报的座位/安全带/离盘信号是否 <code>100%</code> 吻合。</td>
-              </tr>
-              <tr>
-                <td class="spec-metric-col">越界幻觉率（%）、平稳态静默不打扰率（%）及响应耗时（毫秒）</td>
-                <td>编造未上报险情的越界幻觉比例、常态不打扰比例，以及云端首字响应时间 / 断网本地兜底切换耗时（毫秒）。</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>`
-        : "";
-
     detailBox.innerHTML = `
       <div class="focus-top-bar">
         <div class="focus-top-left">
           <h2 class="focus-module-name">${escHtml(g.title)}</h2>
           <span class="team-files">代码目录：${fileLinksHtml}</span>
-          <a class="gh-guide-btn" href="${escHtml(activeMeta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块初步参考思路与完整更新记录表">
+          <a class="gh-guide-btn" href="${escHtml(activeMeta.readmeUrl)}" target="_blank" rel="noopener noreferrer" title="跳转至 GitHub README 查看本板块复核步骤与更新记录">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-            <span>GitHub 初步思路 ↗</span>
+            <span>交付指南 ↗</span>
           </a>
           <a class="gh-guide-btn" href="${escHtml(activeMeta.discussUrl)}" target="_blank" rel="noopener noreferrer" title="进入 GitHub 本板块交流专帖，评论同步实验数据、上传图表或 @ 队友讨论">
             <span>💬 GitHub 交流帖${activeMeta.discussNum ? ` #${activeMeta.discussNum}` : ""} ↗</span>
@@ -2928,15 +2840,16 @@
         <!-- 左栏：目前已实现 + 下一步计划 -->
         <div class="focus-col">
           <div class="focus-block">
-            <div class="focus-sec-title">目前已实现进度</div>
+            <div class="focus-sec-title">已交付功能</div>
             <ul class="clean-done-ul">${doneHtml}</ul>
+            ${g.walkthrough ? `<div class="module-walkthrough"><strong>现场复核</strong>${escHtml(g.walkthrough)}</div>` : ""}
           </div>
 
           <div class="focus-block">
-            <div class="focus-sec-title">之后要做的内容</div>
+            <div class="focus-sec-title">验收清单</div>
             <div class="clean-plan-list">${plansHtml}</div>
             <div class="clean-plan-input-row">
-              <input type="text" class="gt-select inp-plan-text" placeholder="输入下一步要做的事项，回车即可添加…" maxlength="120" />
+              <input type="text" class="gt-select inp-plan-text" placeholder="添加验收项或待修问题" maxlength="120" />
               <button type="button" class="ctrl-btn btn-add-plan" data-accent="aurum">添加</button>
             </div>
             ${refsHtml}
@@ -2946,7 +2859,7 @@
         <!-- 右栏：每次更新内容 -->
         <div class="focus-col">
           <div class="focus-sec-head">
-            <span class="focus-sec-title">每次更新记录</span>
+            <span class="focus-sec-title">版本与验收记录</span>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               <a class="ctrl-btn" href="${escHtml(activeMeta.progressFormUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" title="在 GitHub 填写结构化实验进展表单，方便成员间评论与附图交流">GitHub 登记交流 ↗</a>
               <button type="button" class="ctrl-btn btn-toggle-upd" data-accent="aurum">${state.loggingUpdate ? "收起" : "+ 记录更新"}</button>
@@ -2955,7 +2868,7 @@
           ${
             state.loggingUpdate
               ? `<div class="clean-upd-form">
-                  <input type="text" class="gt-select inp-upd-summary" placeholder="一句话写明本次更新了什么…" maxlength="200" />
+                  <input type="text" class="gt-select inp-upd-summary" placeholder="记录版本、场景、结果和限制" maxlength="200" />
                   <input type="text" class="gt-select inp-upd-metric" placeholder="最新指标（选填）" maxlength="36" />
                   <button type="button" class="ctrl-btn btn-submit-upd" data-accent="aurum">保存</button>
                 </div>`
@@ -2964,15 +2877,7 @@
           <div class="clean-upd-list">${updatesHtml}</div>
         </div>
       </div>
-      ${prelimMetricsHtml}
     `;
-
-    const prelimDetails = detailBox.querySelector(".prelim-metrics-panel");
-    if (prelimDetails) {
-      prelimDetails.addEventListener("toggle", () => {
-        state.testingMetricsFolded = !prelimDetails.open;
-      });
-    }
 
     // 指标修改
     const editBtn = detailBox.querySelector(".btn-edit-metric");
@@ -3004,7 +2909,7 @@
     const submitPlan = () => {
       const text = inpPlan.value.trim();
       if (!text) return;
-      postTeamAction({ id: g.id, action: "add_plan", text }, "已添加计划");
+      postTeamAction({ id: g.id, action: "add_plan", text }, "已添加验收项");
     };
     detailBox.querySelector(".btn-add-plan").addEventListener("click", submitPlan);
     inpPlan.addEventListener("keydown", (e) => {
@@ -3018,7 +2923,7 @@
       pill.addEventListener("click", () => {
         const dirText = refDirs[Number(pill.dataset.refIdx)];
         if (dirText) {
-          postTeamAction({ id: g.id, action: "add_plan", text: dirText }, "已加入计划");
+          postTeamAction({ id: g.id, action: "add_plan", text: dirText }, "已加入验收清单");
         }
       });
     });

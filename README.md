@@ -1,8 +1,12 @@
-# 智能座舱交互监测平台
+# 智舱哨兵 · 智能座舱交互监测平台
+
+**课程项目 · 核心功能已交付**　[进入演示台](https://cabin.twzz.top/) · [打开评测台](https://cabin.twzz.top/?mode=eval) · [开发协同指南](cabin-platform/README.md) · [复核五段基准](cabin-platform/研发协作分工与六维评价指标方案.md)
 
 这是《人工智能系统实训》的课程项目。平台分析前排主驾、副驾的车内视频，把同一时刻的原始画面、人体骨架和安全带状态展示在网页上。拖动时间轴，可以逐帧查看一次抬手告警发生时，系统看到了什么。
 
-**第一次看演示**，登录后打开「座舱感知演示台」，选一段基准录像即可回放。用自己的电脑观看和评测视频都不需要树莓派。[进入线上演示与协作站](https://cabin.twzz.top/)
+**第一次看演示**　登录后选择「五模块全能综合总览」，暂停在第 266 帧，对照主驾已系带和副驾未系带的提醒。打开「AI 问答与复盘」，询问“刚才谁没系安全带？”，检查回答依据。网页版回放使用已保存的逐帧推理结果，上传新视频会重新运行本地视觉模型。
+
+[PR #33](https://github.com/white-0216/cabin-detection/pull/33) 已将主驾视觉复核、主动解读和多轮复盘合入主干。基础告警可离线运行。识别具体分心行为需要单独授权，千问按候选动作复核两张主驾局部图。文字服务可配置 CPA 备用，图片只发千问。
 
 ## 平台可以做什么
 
@@ -11,6 +15,10 @@
 | 回看已有演示 | 在「座舱感知演示台」选择录像并拖动时间轴 | 同一帧的原片与双席数字孪生画面，可以对照乘员姿态、安全带状态和事件发生时刻。 |
 | 用自己的视频测试 | 在「研发协作与评测台」选择「免硬件视频上传推理」，上传 MP4 | 系统对上传的视频重新推理。进入「真值打标与十二项指标核算」标注区间后，可以比较预测与人工标注。 |
 | 在车载屏上看实时结果 | 给树莓派 5 接入 USB 摄像头，在车载屏选择「实时摄像头推理」 | 可以实时查看当前帧和推理耗时。通过网线直连的电脑也可抓拍；公网演示站提供回放和上传评测。 |
+| 复核主驾动作 | 经授权后选择「视觉复核」，可选仅本次或本页全局复核 | 七类疑似行为、证据时刻和模型耗时。跳转候选点只定位，暂停时手动提交。 |
+| 解释新告警 | 选择「AI 解读」或单独开启「主动介入」 | 核对文字解读的来源与耗时。历史次数可由本地记录直接计算。 |
+
+**数据范围**　仓库随附五段录像和真值。小组部署另有四段授权素材，展示低头看手机、手机贴耳、饮水、单手托头，合计九段。额外素材不随代码分发，不计入五段基准。标注过的上传视频可能进入网页汇总，复现基准前请核对样本数。
 
 <a id="双席数字孪生演示车载屏与四板块评测平台cabin-platform"></a>
 <a id="主平台快速启动"></a>
@@ -27,23 +35,25 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 浏览器打开 <http://127.0.0.1:18768/>。日常开发使用 `cabin-platform/`，其中 `server.py` 提供 HTTP 服务，`engine/` 负责分析和评测，`web/` 存放浏览器界面。树莓派车载屏的启动方式和网线直连配置见[主平台使用指南](cabin-platform/README.md)。
 
-## 四大板块当前进展与成员协作交流
+## 四个板块的交付与验收
 
-各板块同学可直接在 GitHub 对应专帖下方评论同步实验结果、贴对比表格/截图或 `@` 队友联调，提交 Pull Request 时关联对应专帖编号（如 `Ref #26`）即可自动汇总到板块时间线：
+进入「研发协作与评测台 → 开发协同指南」，选择板块，按“现场复核”操作。验收记录写清提交号、设备或片段、实际结果与限制。看板记录保存在当前部署，需长期跟踪的问题可发到对应 GitHub 交流帖。
 
-- **快捷互动入口**：[📊 登记板块实验进展表单](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml) · [💬 发起跨板块接口联调](https://github.com/white-0216/cabin-detection/issues/new?template=02-cross-module-sync.yml) · [📌 查看全部进展与交流帖](https://github.com/white-0216/cabin-detection/issues?q=is%3Aissue+label%3A%E8%BF%9B%E5%B1%95%E5%90%8C%E6%AD%A5) · [🌐 线上研发协作与评测台](https://cabin.twzz.top/)
+| 板块与指南 | 已交付 | 现场核对 | 交流帖 |
+| --- | --- | --- | --- |
+| [01 · 边缘推理](cabin-platform/README.md#module-01) | 树莓派 5 双席推理、功率及能效监测 | CPU 高精档历史测试约单人 30 FPS、双人 16 FPS，现场记录输入与档位 | [#26](https://github.com/white-0216/cabin-detection/issues/26) |
+| [02 · 测试评测](cabin-platform/README.md#module-02) | 十二项自动核算、三态混淆矩阵、CSV 导出 | 五段共 1,670 帧，3 个抬手事件的时间交并比为 98.09% | [#27](https://github.com/white-0216/cabin-detection/issues/27) |
+| [03 · 模型介入](cabin-platform/README.md#module-03) | 七类主驾视觉复核、问答、主动解读、规则回退 | 区分本地直答、千问、CPA 和复用记录 | [#28](https://github.com/white-0216/cabin-detection/issues/28) |
+| [04 · 两端交互](cabin-platform/README.md#module-04) | 双席数字孪生、网页分层展示、车载快捷追问 | 检查席位、时间轴和复核高亮同步 | [#29](https://github.com/white-0216/cabin-detection/issues/29) |
 
-| 协作板块 | 当前已达标核心指标 | 负责代码领地 | 指南与完整更新记录 | GitHub 组员交流专帖 |
-| :--- | :--- | :--- | :--- | :--- |
-| **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | `cabin-platform/engine/local_infer.py` · `accel_backends.py` · `pi_bridge.py` | [01 板块指南与 8 条更新记录](cabin-platform/README.md#module-01) | [💬 进入 #26 交流与同步](https://github.com/white-0216/cabin-detection/issues/26) |
-| **02 · 测试与评价指标** | `12 项指标 · 五段回放与混淆矩阵` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
-| **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | `cabin-platform/engine/llm_copilot.py` | [03 板块指南与更新记录](cabin-platform/README.md#module-03) | [💬 进入 #28 交流与同步](https://github.com/white-0216/cabin-detection/issues/28) |
-| **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | `cabin-platform/web/index.html` · `web/js/` · `web/styles/` | [04 板块指南与 8 条更新记录](cabin-platform/README.md#module-04) | [💬 进入 #29 交流与同步](https://github.com/white-0216/cabin-detection/issues/29) |
+[登记实验结果](https://github.com/white-0216/cabin-detection/issues/new?template=01-progress-update.yml) · [发起跨板块联调](https://github.com/white-0216/cabin-detection/issues/new?template=02-cross-module-sync.yml) · [开发规范](docs/development.md)
 
 ### 近期重点工程更新速览（完整分板块历史见 [`cabin-platform/README.md`](cabin-platform/README.md)）
 
 | 时间 | 板块 | 阶段指标 | 提交记录 | 更新内容摘要 |
 | :--- | :--- | :--- | :--- | :--- |
+| `2026-12-23` | 03 / 04 | 视觉复核与问答 | [#33](https://github.com/white-0216/cabin-detection/pull/33) | 两端显示调用来源与耗时，回退进度清除后续高亮。 |
+| `2026-12-16` | 02 | 十二项评测 | [#31](https://github.com/white-0216/cabin-detection/pull/31) · [#32](https://github.com/white-0216/cabin-detection/pull/32) | 汇总按有效样本计数，支持主副驾明细和 CSV。 |
 | `2026-12-11` | 全板块 | `看板 v5 + 24 条记录` | [`3a66c08`](https://github.com/white-0216/cabin-detection/commit/3a66c08) | 同步四大板块近期全部里程碑、核心指标与无损迁移逻辑至研发协作与评测台 |
 | `2026-12-10` | `04 前端` | `标签偏移 0.00 px` | [`3b05691`](https://github.com/white-0216/cabin-detection/commit/3b05691) | 为感知时序定位与边缘硬件条引入等宽数字定宽槽位，消除 `1~3` 位跳变引发的 `CPU 高精` 抖动 |
 | `2026-12-10` | `01 边缘` | `双人冷切 69.5 ms (-98%)` | [`83016f3`](https://github.com/white-0216/cabin-detection/commit/83016f3) | 树莓派 5 实测切换为主进程双线程串行姿态推理，消除 `fork+OpenMP` 首帧 `4.14 s` 阻塞并省内存 `21~102 MB` |
@@ -88,7 +98,7 @@ python live-web/serve.py --mode mock
 
 统一检查：`python scripts/check.py`。模拟服务无需安装任何 Python 第三方包。
 
-## 真实推理当前能力
+## 早期 C++ 原型的推理能力
 
 | 部分 | 当前状态 |
 | --- | --- |
@@ -197,6 +207,6 @@ run-demo.sh            命令行推理入口
 - [原树莓派部署与实测记录](docs/pi-validation.md)：历史部署路径和测试过程，启动以本 README 为准。
 - [素材和第三方说明](docs/provenance.md)：本次整理范围及来源。
 
-建议继续验证真实人物的摄像头画面，接通 LCD，核对主副驾映射，使用人工标注样本检查安全带和危险姿态，再尝试性能优化。识别到儿童或儿童座椅不等于完成儿童遗留检测，网页显示状态也不等于已经接入车辆安全系统。
+主平台已完成树莓派实机采集与车载屏演示。独立测试仍需覆盖暗光、遮挡、更多乘员及连续运行场景。系统用于课程演示，不具备车辆控制或完整儿童遗留检测能力。
 
 </details>

@@ -243,6 +243,20 @@ srv.serve_forever()
     await pageHashNoPi.goto(`${baseNoPiUrl}/#camera`);
     await pageHashNoPi.waitForTimeout(1000);
     await pageHashNoPi.click('[data-space="collab"]');
+    await pageHashNoPi.waitForSelector(".module-walkthrough");
+    const modules = pageHashNoPi.locator("#module-tabs .module-tab-card");
+    assert.equal(await modules.count(), 4);
+    for (let i = 0; i < 4; ++i) {
+      await modules.nth(i).locator(".module-tab-title").click();
+      assert.match(await pageHashNoPi.innerText(".module-walkthrough"), /现场复核/);
+      assert.ok((await pageHashNoPi.getAttribute(".focus-top-left .gh-guide-btn", "href")).endsWith("#module-0" + (i + 1)));
+      if (i === 2) assert.match(await pageHashNoPi.innerText("#team-board-grid"), /driver_vision.py/);
+    }
+    await pageHashNoPi.click('[data-tool-tab="spec"]');
+    assert.equal(await pageHashNoPi.locator("#tool-panel-spec tbody tr").count(), 6);
+    assert.match(await pageHashNoPi.innerText("#tool-panel-spec"), /12 项自动核算/);
+    await pageHashNoPi.click('[data-tool-tab="upload"]');
+    console.log("[PASS] Delivery guide, four module anchors and six acceptance categories");
     assert.equal(await pageHashNoPi.locator('[data-tool-tab="pi"]').isHidden(), true, "pi tool tab hidden when capture_enabled=false");
     assert.equal(captureReqsHashNoPi, 0, "/#camera without Pi must trigger 0 captures and 0 retries");
     console.log("[PASS P2-2] ?mode=car and /#camera stay disabled with 0 capture requests when no Pi is attached");

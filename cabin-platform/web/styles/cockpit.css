@@ -1235,50 +1235,29 @@ a.clean-git-hash:hover {
   color: var(--tanwei-color-text-primary);
 }
 
-/* 六类评价指标初步构想表（02 板块内嵌折叠面板 + 底部评价体系页签复用） */
-.prelim-metrics-panel {
-  padding-top: 16px;
-  border-top: 1px dashed color-mix(in srgb, var(--tanwei-color-aurum) 32%, transparent);
-}
-
-.prelim-metrics-summary {
-  list-style: none;
-  cursor: pointer;
+/* 协作指南与六类验收口径 */
+.delivery-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  user-select: none;
 }
-
-.prelim-metrics-summary::-webkit-details-marker {
-  display: none;
+.delivery-heading h2 { font-size: 19px; margin: 0 0 5px; }
+.delivery-heading p { margin: 0; color: var(--tanwei-color-text-secondary); font-size: 13px; }
+.module-walkthrough {
+  padding: 10px 14px;
+  border-left: 2px solid var(--tanwei-color-aurum);
+  background: rgba(215, 181, 117, .06);
+  line-height: 1.65;
+  font-size: 13px;
 }
+.module-walkthrough strong { color: var(--tanwei-color-aurum); margin-right: 10px; }
+.module-focus-card .focus-col, .module-focus-card .focus-top-left { min-width: 0; }
+.module-focus-card .focus-sec-head { flex-wrap: wrap; }
+#tool-panel-spec .spec-table { min-width: 760px; }
+#tool-panel-spec .spec-table td:first-child { color: var(--tanwei-color-aurum); white-space: nowrap; }
 
-.prelim-metrics-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.prelim-badge {
-  font-size: 11.5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  color: var(--tanwei-color-text-secondary);
-  background: color-mix(in srgb, var(--tanwei-color-aurum) 10%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--tanwei-color-aurum) 42%, transparent);
-}
-
-.prelim-fold-hint {
-  font-family: var(--tanwei-font-mono);
-  font-size: 11.5px;
-  color: var(--tanwei-color-aurum);
-}
-
-/* 六维评价指标体系对照表（香槟金外框 + 金色行列分割线 + 左侧类别合并高亮） */
 .spec-table-wrap {
   overflow-x: auto;
   border-radius: 8px;
