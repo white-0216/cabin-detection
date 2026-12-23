@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import uuid
 from http import HTTPStatus
@@ -48,7 +49,7 @@ for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
 
 from engine.accel_backends import pin_current_thread_if_pi5
 from engine.contract import ShowcaseRepository
-from engine.driver_vision import DriverVision
+from engine.driver_vision import DriverVision, review_video, video_marks
 from engine.llm_copilot import RequestBudget, analyze_cockpit_context, model_config, personal_config
 from engine.local_infer import (
     SixModelCabinEngine,
@@ -598,6 +599,12 @@ class AppContext:
             return False
         return bool(self.pi_bridge.is_capture_enabled())
 
+    def video_vision_enabled(self) -> bool:
+        if not self.allowed_host or not self.gate.enabled or os.getenv("CABIN_VIDEO_VISION") != "1":
+            return False
+        config = model_config()
+        return bool(config and config.provider == "qwen")
+
     def vision_available(self) -> bool:
         if not self.car_screen or self.allowed_host or os.getenv("CABIN_PI_VISION") != "1":
             return False
@@ -1044,8 +1051,11 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if not payload:
                 self._send_json({}, 404)
                 return
+            extra = {}
+            if CTX.video_vision_enabled():
+                extra["vision_marks"] = [video_marks(payload["frames"], flip) for flip in (False, True)]
             self._send_json(
-                {**payload, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
+                {**payload, **extra, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
                 200, {"Cache-Control": "private, max-age=600"},
             )
             return
@@ -1230,6 +1240,43 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             self._send_json({}, 401)
             return
 
+        if path == "/api/video/vision":
+            if not CTX.video_vision_enabled() or self.headers.get("X-Cabin-Session"):
+                self._send_json({"error": "当前环境未启用共享千问视觉复核"}, 403)
+                return
+            body = self._read_json_body(2048) or {}
+            cid, clip_id = body.get("client_id"), body.get("clip_id")
+            flip, index = body.get("flip"), body.get("index")
+            if (body.get("consent") is not True or type(flip) is not bool or type(index) is not int
+                    or not isinstance(cid, str) or not 1 <= len(cid) <= 64
+                    or not isinstance(clip_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", clip_id)):
+                self._send_json({"error": "请确认片段、席位及图片授权"}, 400)
+                return
+            from engine import llm_copilot
+            if not llm_copilot.SLOTS.acquire(blocking=False):
+                self._send_json({"error": "模型正忙，请稍后重试"}, 409)
+                return
+            try:
+                clip = CTX.repo.get_clip_payload(clip_id)
+                if not clip or clip["id"] != clip_id or not 0 <= index < len(clip["frames"]):
+                    self._send_json({"error": "找不到对应的视频帧"}, 404)
+                    return
+                result = review_video(CTX.repo, clip, index, flip, CTX.copilot_budget, model_config())
+                session = CTX.gate.extract_token(cookie_hdr) if CTX.gate.enabled else "local"
+                owner = (session, cid, clip_id, flip)
+                CTX.vision.remember(owner, result)
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                self._send_json({"error": f"千问视觉请求失败（HTTP {exc.code}）"}, 502)
+                return
+            except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+                self._send_json({"error": "视频取帧或千问复核未完成，请稍后重试"}, 502)
+                return
+            finally:
+                llm_copilot.SLOTS.release()
+            self._send_json(result, 200, {"Cache-Control": "no-store"})
+            return
+
         if path == "/api/upload":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1352,6 +1399,10 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             body.pop("_observed", None)
             if local and CTX.car_screen and not CTX.allowed_host and isinstance(body.get("vision_refs"), list):
                 body["_observed"] = CTX.vision.observations(body.get("client_id"), body["vision_refs"])
+            elif CTX.video_vision_enabled() and isinstance(body.get("vision_refs"), list):
+                scope = (owner, body.get("client_id"), body.get("clip_id"), body.get("flip_seats") is True)
+                body["_observed"] = CTX.vision.observations(scope, body["vision_refs"])
+                body["_observed"].sort(key=lambda row: row["start"])
             answer = analyze_cockpit_context(body, budget=CTX.copilot_budget, personal=personal)
             if personal is False and token != "offline":
                 answer["session_expired"] = True

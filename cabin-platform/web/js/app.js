@@ -82,7 +82,7 @@
 
   function syncVision() {
     const visible = visionAvailable && state.carMode === "camera" && state.liveRunning;
-    if ((!visible || copilotToken || !qaConfigured) && (visionMode || consent.open || visionSending)) endVision();
+    if ((!visible || copilotToken || !qaConfigured) && (visionMode || (consent.open && consent.dataset.source !== "video") || visionSending)) endVision();
     trial.hidden = !visible;
     trial.disabled = visionSending;
     trial.setAttribute("aria-pressed", String(Boolean(visionMode)));
@@ -94,6 +94,7 @@
   function endVision(keepResult = false) {
     ++visionEpoch;
     if (consent.open) consent.close();
+    if (state.currentClip?.vision_marks) stopVideoReview();
     clearInterval(visionTimer);
     if (visionMode || visionSending) visionOff = visionRequest("off").catch(() => false);
     visionMode = "";
@@ -169,13 +170,161 @@
     if (visionMode) return endVision();
     if (copilotToken || !qaConfigured) return toast("请先开启共享千问大模型", "warning");
     if (!state.liveFrame) return toast("请先等待实时首帧", "warning");
-    consent.showModal();
+    openVisionDialog(false);
   };
   el("vision-cancel").onclick = () => consent.close();
-  el("vision-enable").onclick = () => startVision("auto");
-  el("vision-single").onclick = once.onclick = () => startVision("once");
+  el("vision-enable").onclick = () => chooseReview("auto");
+  el("vision-single").onclick = () => chooseReview("once");
+  once.onclick = () => startVision("once");
   window.addEventListener("pagehide", () => endVision());
   document.addEventListener("visibilitychange", () => { if (document.hidden) endVision(); });
+
+  // Playback is a separate source. No browser camera, uploaded pixels or image URLs.
+  const videoTrial = el("video-review"), videoOnce = el("video-once");
+  const playbackReview = { auto: false, running: null, lastIndex: -1, lastSent: -Infinity,
+    results: new Map(), marker: 0, resume: false };
+
+  function syncVideoReview() {
+    const visible = Boolean(state.currentClip?.vision_marks && liveImg.hidden && !cueLoading);
+    el("video-vision").hidden = !visible;
+    el("twin-caption").hidden = visible;
+    videoTrial.setAttribute("aria-pressed", String(playbackReview.auto));
+    videoTrial.textContent = playbackReview.auto ? "自动复核 · 开" : "视觉复核 · 关";
+    videoOnce.hidden = !playbackReview.auto;
+    videoOnce.disabled = Boolean(playbackReview.running);
+    if (!playbackReview.auto && playbackReview.running) videoTrial.textContent = "停止等待";
+  }
+
+  function stopVideoReview(reset = false) {
+    playbackReview.running?.abort();
+    playbackReview.running = null;
+    playbackReview.auto = false;
+    playbackReview.resume = false;
+    if (reset) {
+      playbackReview.results.clear();
+      playbackReview.lastIndex = -1;
+    }
+    if (consent.open && consent.dataset.source === "video") consent.close();
+    if (liveImg.hidden) visionResult.hidden = true;
+    syncVideoReview();
+  }
+
+  function videoReferences() {
+    if (!state.currentClip?.vision_marks) return null;
+    return [...playbackReview.results.values()]
+      .filter(item => item.ref && item.index <= state.currentFrameIdx).map(item => item.ref);
+  }
+
+  function displayVideoResult(v) {
+    const status = v.state === "match" ? "疑似" + v.labels.join("、") :
+      v.detail || "未能确认具体行为";
+    const provider = v.kind === "vision" || Number.isFinite(v.ms) ? "千问视觉" : "视频复核";
+    showVision(provider + " · " + formatSec(v.start) + " · #" + v.seq + " · " + status, v.state);
+  }
+
+  async function reviewVideo(index, manual) {
+    const r = playbackReview;
+    const clip = state.currentClip;
+    if (r.running || !clip?.vision_marks || !qaConfigured || copilotToken || cueLoading ||
+        !liveImg.hidden || state.space !== "demo" || document.hidden) return;
+    const existing = r.results.get(index);
+    if (existing) {
+      if (manual) displayVideoResult(existing);
+      return;
+    }
+    const frame = clip.frames[index];
+    if (!frame || !frame[state.flipSeats ? "codriver_present" : "driver_present"] || frame.time < .2) {
+      if (manual) showVision("请选择主驾清晰入镜且已播放至少半秒的画面，未发送图片", "idle");
+      return;
+    }
+    const ctrl = new AbortController();
+    r.running = ctrl;
+    r.lastSent = performance.now();
+    syncVideoReview();
+    showVision("千问视觉 · 正在复核 " + formatSec(frame.time) + " 的主驾画面", "loading");
+    const timeout = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const response = await apiFetch("/api/video/vision", {
+        method: "POST", signal: ctrl.signal, headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({client_id: CLIENT_ID, clip_id: clip.id, flip: state.flipSeats, index, consent: true})
+      });
+      const v = await response.json();
+      if (r.running !== ctrl || clip !== state.currentClip) return;
+      if (!response.ok || v.index !== index) {
+        showVision(v.error || "视频复核暂不可用", "error");
+        return;
+      }
+      if (v.state !== "error") {
+        r.results.set(index, v);
+        if (r.results.size > 200) r.results.delete(r.results.keys().next().value);
+      }
+      if (index > state.currentFrameIdx) {
+        visionResult.hidden = true;
+        return;
+      }
+      displayVideoResult(v);
+      if (v.ref && v.state === "match" && cueState) {
+        if (panel.open) el("assistant-sync-now").textContent = "有新复核 · 同步";
+        if (qaConfigured && !copilotToken && autoRemaining > 0 && demoMode === "unified") {
+          const hand = cueState.active.get("hand");
+          if (hand) explainedEpisodes.add(hand);
+          clearTimeout(cueState.handTimer);
+          requestIntervention(frame, {events: [], visual: v}, false);
+        }
+      }
+    } catch (_) {
+      if (r.running === ctrl) showVision("复核中断，请稍后重试", "error");
+    } finally {
+      clearTimeout(timeout);
+      if (r.running === ctrl) {
+        r.running = null;
+        syncVideoReview();
+      }
+    }
+  }
+
+  function observePlayback(index) {
+    const r = playbackReview, marks = state.currentClip?.vision_marks?.[Number(state.flipSeats)];
+    if (!marks || cueLoading || r.lastIndex === index) return;
+    const prev = r.lastIndex;
+    r.lastIndex = index;
+    if (index < prev) {
+      if (!r.running) visionResult.hidden = true;
+      r.marker = 0;
+    }
+    while (r.marker < marks.length && marks[r.marker] <= index) {
+      const at = marks[r.marker++];
+      if (r.auto && !r.running && !video.paused && !video.seeking && at > prev &&
+          state.currentClip.frames[index].time - state.currentClip.frames[at].time < .25 &&
+          performance.now() - r.lastSent >= 8000) reviewVideo(at, false);
+    }
+  }
+
+  function openVisionDialog(isVideo) {
+    consent.dataset.source = isVideo ? "video" : "camera";
+    el("video-privacy").hidden = !isVideo;
+    el("pi-privacy").hidden = isVideo;
+    el("vision-title").textContent = isVideo ? "视频主驾视觉复核" : "主驾视觉复核 · 试用";
+    consent.showModal();
+  }
+
+  videoTrial.onclick = () => {
+    if (playbackReview.auto || playbackReview.running) return stopVideoReview();
+    if (!qaConfigured || copilotToken) return toast("请先开启共享千问大模型", "warning");
+    playbackReview.resume = !video.paused;
+    video.pause();
+    openVisionDialog(true);
+  };
+  videoOnce.onclick = () => reviewVideo(state.currentFrameIdx, true);
+  function chooseReview(action) {
+    if (consent.dataset.source !== "video") return startVision(action);
+    consent.close();
+    if (action === "once") return reviewVideo(state.currentFrameIdx, true);
+    playbackReview.auto = true;
+    syncVideoReview();
+    showVision("自动复核已开启 · 播放视频，等待主驾动作", "idle");
+    if (playbackReview.resume) video.play().catch(() => {});
+  }
 
   async function apiFetch(url, opts) {
     if (url === "/api/copilot/analyze" && copilotToken) {
@@ -220,6 +369,10 @@
     document.querySelectorAll("#web-space-nav .space-btn").forEach((btn) => {
       btn.dataset.active = String(btn.dataset.space === space);
     });
+    if (space !== "demo") {
+      stopVideoReview();
+      if (!el("upload-file").files.length) el("upload-driver").value = state.flipSeats ? "1" : "0";
+    }
     el("space-demo").hidden = space !== "demo";
     el("space-collab").hidden = space !== "collab";
     if (space === "demo") {
@@ -336,6 +489,7 @@
   // 左右席位镜像、实景人体骨架与原片参考角标开关
   el("tog-flip").addEventListener("change", () => {
     endVision();
+    stopVideoReview(true);
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
@@ -398,6 +552,7 @@
     twinRenderer.setFrame(frame);
     updateTelemetryUI(frame, idx, clip.frames.length, `${clip.fps} FPS`, false);
 
+    observePlayback(idx);
     const dur = Math.max(clip.duration || video.duration || 1, 0.01);
     const pct = Math.min(100, Math.max(0, (frame.time / dur) * 100));
     el("timeline-playhead").style.left = `${pct.toFixed(2)}%`;
@@ -556,6 +711,7 @@
   async function selectClip(clipId) {
     resetCue();
     cueLoading = true;
+    stopVideoReview(true);
     exitLiveSnapshotView();
     const reqToken = ++state.selectToken;
     ++summaryRequest;
@@ -593,7 +749,7 @@
     if (!payload) {
       let resp;
       try {
-        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=eval2`);
+        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=video1`);
       } catch (_) {
         return;
       }
@@ -611,6 +767,7 @@
     cueLoading = false;
     state.currentFrameIdx = 0;
     state.flipSeats = Boolean(payload.default_flip_seats);
+    syncVideoReview();
     el("tog-flip").checked = state.flipSeats;
     stageRenderer.resetSmoothing();
     stageRenderer.setOptions({ flip: state.flipSeats });
@@ -1077,8 +1234,8 @@
   }
 
   // Each completed pair is one historical point, even when it matches two labels.
-  function visualEvidence(refs) {
-    return refs ? { client_id: CLIENT_ID, vision_refs: [...refs] } : {};
+  function visualEvidence(refs, clipId) {
+    return refs ? { client_id: CLIENT_ID, vision_refs: [...refs], clip_id: clipId } : {};
   }
 
   function recordVisualReview(v) {
@@ -1098,7 +1255,7 @@
 
   function scheduleIntervention(frame, cue, live) {
     const hand = cueState.active.get("hand");
-    if (!live || !visionMode || !hand || cueState.active.size !== 1) {
+    if (!(live ? visionMode : playbackReview.auto || playbackReview.running) || !hand || cueState.active.size !== 1) {
       requestIntervention(frame, cue, live);
       return;
     }
@@ -1107,12 +1264,12 @@
     const current = cueState;
     const deadline = performance.now() + 14000;
     function check() {
-      if (cueState !== current || !state.liveRunning || current.active.get("hand") !== hand ||
+      if (cueState !== current || (live && !state.liveRunning) || current.active.get("hand") !== hand ||
           autoRemaining <= 0 || explainedEpisodes.has(hand)) return;
-      if (visionBusy && performance.now() < deadline) {
+      if ((visionBusy || playbackReview.running) && performance.now() < deadline) {
         current.handTimer = setTimeout(check, 300);
       } else {
-        requestIntervention(frame, cue, true);
+        requestIntervention(frame, cue, live);
       }
     }
     clearTimeout(current.handTimer);
@@ -1145,7 +1302,7 @@
         signal: AbortSignal.timeout(20000),
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({mode:"intervene", opt_in:true, frame,
-          ...(v ? {visual_alert: true, ...visualEvidence([v.ref])} : {}),
+          ...(v ? {visual_alert: true, ...visualEvidence([v.ref], live ? undefined : state.currentClip?.id)} : {}),
           flip_seats: !live && state.flipSeats, recent_events:cue.events})
       });
       if (!resp.ok) throw Error("intervention");
@@ -1245,7 +1402,7 @@
         signal: AbortSignal.timeout(20000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...reqBody, ...visualEvidence(live && cueState.visionRefs) })
+        body: JSON.stringify({ ...reqBody, ...visualEvidence(live ? cueState.visionRefs : videoReferences(), live ? undefined : state.currentClip?.id) })
       });
       if (!resp.ok) throw Error("brief");
       const result = await resp.json();
@@ -1794,6 +1951,7 @@
     demoMode = mode;
     timelineEnabled = Boolean(timeline);
     qaConfigured = configured;
+    if (!configured && (playbackReview.auto || playbackReview.running)) stopVideoReview();
     syncVision();
     el("assistant-stats").hidden = mode !== "unified";
     el("assistant-auto").hidden = el("assistant-brief").hidden = !(brief && configured);
@@ -1864,7 +2022,8 @@
         link.className = "ctrl-btn";
         link.onclick = () => {
           panel.close();
-          seekToFrameIndex(findFrameIndexByTime(state.currentClip.frames, event.start));
+          seekToFrameIndex(event.kind === "vision" ? event.seq - 1 : findFrameIndexByTime(state.currentClip.frames, event.start));
+          if (event.kind === "vision") displayVideoResult(event);
         };
       }
       el("assistant-links").append(link);
@@ -1926,7 +2085,7 @@
         signal,
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ frame: input.frame, recent_events: input.recent_events,
-          ...visualEvidence(input.visionRefs),
+          ...visualEvidence(input.visionRefs, input.clipId),
           timeline: timelineEnabled ? input.timeline || input.recent_events : undefined,
           turns: timelineEnabled ? contextTurns : undefined,
           flip_seats: input.flip_seats, mode, question, previous_focus: focus,
@@ -2015,7 +2174,8 @@
       frame,
       live,
       title: state.currentClip?.title,
-      visionRefs: live ? [...cueState.visionRefs] : null,
+      visionRefs: live ? [...cueState.visionRefs] : videoReferences(),
+      clipId: live ? undefined : state.currentClip?.id,
       flip_seats: !live && state.flipSeats,
       recent_events: cueState.events.slice(-5).map(e => ({ ...e })),
       timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined
@@ -2591,7 +2751,7 @@
     const qs = new URLSearchParams({
       filename: file.name,
       title: el("upload-title").value.trim() || file.name.replace(/\.mp4$/i, ""),
-      flip: state.flipSeats ? "1" : "0",
+      flip: el("upload-driver").value,
       fps: el("upload-fps").value
     });
 

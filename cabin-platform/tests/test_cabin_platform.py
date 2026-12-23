@@ -631,6 +631,51 @@ BATT_V volt(25)=0.00120000V
 class AccessGateAndUploadTests(CabinHttpTestBase):
     """公网防扫九宫格滑块门禁与免硬件视频上传收尾回归。"""
 
+    def test_video_review_needs_consent_and_is_bound_to_the_selected_clip(self):
+        from engine import driver_vision as dv
+        self.ctx.car_screen = False
+        path = "/api/video/vision"
+        data = dict(client_id="browser", clip_id="up_example", flip=True, index=6, consent=True)
+        self.assertEqual(self._post_json(path, data)[0], 403)
+        pts = [[70, 85], None, None, [60, 70], [80, 70], [20, 120], [120, 120]]
+        pose = {"points": pts, "box": [10, 15, 180, 150]}
+        frames = [dict(time=i / 10, codriver_present=True, front_pose={"codriver": pose})
+                  for i in range(15)]
+        self.assertEqual(dv.video_marks(frames, False), [])
+        self.assertEqual(dv.video_marks(frames, True), [9])
+        clip = dict(id="up_example", source="uploaded", frames=frames, pose_size=[320, 180],
+                    video_url="/media/uploads/up_example.mp4")
+        (self.ctx.uploads_dir / "up_example.mp4").write_bytes(b"fixture")
+        (self.ctx.uploads_dir / "up_example.json").write_text(json.dumps(clip), encoding="utf8")
+        with patch.object(self.ctx, "video_vision_enabled", return_value=True), \
+                patch.object(self.ctx.copilot_budget, "reserve", return_value=None), \
+                patch.object(dv, "decode_video_frame", return_value=b"frame") as decode, \
+                patch.object(dv, "crop_jpeg", return_value=b"crop"), \
+                patch.object(dv, "review_images", return_value=["饮水"]) as review, \
+                patch.dict(dv.llm.os.environ, {"CABIN_DEMO_MODE":"unified"}):
+            for opts, code in ((dict(consent=False), 400), (dict(clip_id="../other"), 400),
+                               (dict(index=True), 400), (dict(index=99), 404)):
+                self.assertEqual(self._post_json(path, dict(data, **opts))[0], code)
+            for opts in (dict(index=0), dict(flip=False)):
+                self.assertEqual(self._post_json(path, dict(data, **opts))[1]["state"], "unclear")
+            decode.assert_not_called()
+            review.assert_not_called()
+            status, result = self._post_json(path, data)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["labels"], ["饮水"])
+            self.assertEqual([round(c.args[1], 2) for c in decode.call_args_list], [0.3, 0.6])
+            self.assertEqual(review.call_args.args[0], [b"crop", b"crop"])
+            query = dict(mode="review", frame={"time":1}, flip_seats=True, client_id="browser",
+                         clip_id="up_example", vision_refs=[result["ref"]])
+            for changes in (dict(client_id="other"), dict(clip_id="other"), dict(flip_seats=False),
+                            dict(frame={"time":0.4})):
+                answer = self._post_json("/api/copilot/analyze", dict(query, **changes))[1]
+                self.assertNotIn("visual_count", answer)
+            answer = self._post_json("/api/copilot/analyze", query)[1]
+            self.assertEqual(answer["visual_count"], 1)
+            self.assertEqual(answer["evidence"][0]["seq"], 7)
+            self.assertEqual(review.call_count, 1)
+
     def test_aborted_video_upload_cleans_partial_file_and_skips_queue(self) -> None:
         """上传中途断开（未达 Content-Length）时不得进入推理队列，且立即清理临时残缺文件。"""
         submitted_calls = []
@@ -668,6 +713,9 @@ class AccessGateAndUploadTests(CabinHttpTestBase):
         conf = (CABIN_PLATFORM_DIR / "deploy/nginx-site.conf").read_text(encoding="utf-8")
         routes = re.findall(r"^\s*location ~ (\S+) \{", conf, re.MULTILINE)
         self.ctx.gate = server.CabinAccessGate("test-only", tls_only=False)
+        self.assertTrue(any(re.fullmatch(route, "/api/video/vision") for route in routes))
+        self.assertFalse(any(re.fullmatch(route, "/api/video/vision/other") for route in routes))
+        self.assertEqual(self._post_json("/api/video/vision", {})[0], 401)
         for path in ("/api/eval/clip/front-alert", "/api/eval/summary", "/api/eval/export.csv"):
             with self.subTest(path=path):
                 self.assertTrue(any(re.fullmatch(route, path) for route in routes))

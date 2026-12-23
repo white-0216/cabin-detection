@@ -1,4 +1,4 @@
-"""Opt-in Pi camera trial. Only the active local screen may arm visual review."""
+"""Opt-in driver review for local Pi capture and authenticated video playback."""
 from __future__ import annotations
 
 import base64
@@ -6,6 +6,7 @@ import io
 import json
 import math
 import secrets
+import subprocess
 from collections import deque
 import threading
 import time
@@ -93,6 +94,14 @@ def crop_jpeg(raw, poses):
         right, bottom = min(w, int(x + 1.09*bw)), min(h, int(y + 1.15*bh))
         if right-left < 48 or bottom-top < 60:
             raise ValueError("empty crop")
+        # A phone held low can extend beyond the person detector's torso box.
+        # Expand only toward a measured wrist, then mask the passenger as usual.
+        pts = poses["driver"].get("points") or []
+        for wrist in pts[9:11]:
+            if wrist and x - .2*bw <= wrist[0] <= x + 1.2*bw and y <= wrist[1] <= bottom:
+                margin = min(.15*bw, .10*w)
+                left = max(0, min(left, int(wrist[0] - margin)))
+                right = min(w, max(right, int(wrist[0] + margin)))
         img = src.crop((left, top, right, bottom)).convert("RGB")
         passenger = poses.get("codriver")
         if passenger:
@@ -127,6 +136,103 @@ def review_images(images, config):
     return interpret(choice["message"]["content"])
 
 
+def video_poses(frame, flip):
+    """Reassign seats once, in the same coordinate system as the overlay."""
+    main, other = ("codriver", "driver") if flip else ("driver", "codriver")
+    poses = frame.get("front_pose") or {}
+    driver, passenger = poses.get(main), poses.get(other)
+    if not frame.get(main + "_present") or not (driver or {}).get("box"):
+        return None
+    if frame.get(other + "_present") and not (passenger or {}).get("box"):
+        return None
+    return {"driver": driver, "codriver": passenger}
+
+
+def video_marks(frames, flip):
+    """One marker per sustained posture. No decoding or cloud calls on clip load."""
+    marks = []
+    since = last = None
+    active = ""
+    fired = False
+    for i, frame in enumerate(frames):
+        poses = video_poses(frame, flip)
+        if not poses:
+            active = ""
+            continue
+        reason = candidate({"front_pose": poses, "driver_hand_raised":
+                            frame.get("codriver_hand_raised" if flip else "driver_hand_raised")})
+        # A phone in the lap can obscure the wrist. Use relative head pitch only
+        # as a sustained video cue. The object still needs two-frame confirmation.
+        pts = poses["driver"].get("points") or []
+        if not reason and len(pts) >= 7 and all(pts[k] for k in (0, 3, 4, 5, 6)):
+            width = math.dist(pts[5][:2], pts[6][:2])
+            nose_y = pts[0][1]
+            if (width >= 24 and nose_y > (pts[3][1] + pts[4][1]) / 2 + .085 * width
+                    and nose_y > (pts[5][1] + pts[6][1]) / 2 - .40 * width):
+                reason = "持续低头候选"
+        now = frame["time"]
+        if not reason:
+            continue
+        group = "近脸" if reason.startswith("手靠近") else reason
+        if group != active or last is None or now - last > .65:
+            active, since, fired = group, now, False
+        last = now
+        if not fired and now - since >= (.9 if reason == "持续低头候选" else .35):
+            marks.append(i)
+            fired = True
+    return marks
+
+
+def decode_video_frame(path, timestamp, size):
+    w, h = size
+    if any(type(n) is not int or not 32 <= n <= 4096 for n in (w, h)):
+        raise ValueError("invalid pose dimensions")
+    return subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-protocol_whitelist", "file,pipe",
+        "-f", "mov", "-ss", f"{timestamp:.3f}", "-i", str(path), "-an", "-sn", "-dn",
+        "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h}", "-threads", "1",
+        "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1"
+    ], check=True, timeout=5, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+
+
+def review_video(repo, clip, index, flip, budget, config):
+    """Use only the selected frame and its past. Never accept a media URL from the browser."""
+    frames = clip["frames"]
+    if type(index) is not int or not 0 <= index < len(frames):
+        raise ValueError("invalid frame")
+    now = frames[index]["time"]
+    before = index
+    while before and now - frames[before]["time"] < .30:
+        before -= 1
+    meta = dict(seq=index + 1, start=now, index=index)
+    if not .20 <= now - frames[before]["time"] <= .55:
+        return dict(meta, state="unclear", detail="请向后播放约半秒再复核，未发送图片")
+    poses = [video_poses(f, flip) for f in frames[before:index+1]]
+    if not all(poses):
+        return dict(meta, state="unclear", detail="主驾不连续在位或座位框不完整，未发送图片")
+    boxes = [p["driver"]["box"] for p in (poses[0], poses[-1])]
+    centers = [(x+w/2, y+h/2) for x, y, w, h in boxes]
+    if math.dist(*centers) > min(b[2] for b in boxes) * .55:
+        return dict(meta, state="unclear", detail="主驾位置变化，未发送图片")
+    category = "showcase" if clip["source"] == "builtin" else "uploads"
+    prefix = "/media/" + category + "/"
+    url = clip["video_url"].split("?", 1)[0]
+    if not url.startswith(prefix) or not url.endswith(".mp4"):
+        raise ValueError("invalid clip reference")
+    path = repo.resolve_media_file(category, url[len(prefix):])
+    base = repo.showcase_dir if category == "showcase" else repo.uploads_dir
+    if not path or path.parent != base.resolve():
+        raise ValueError("missing clip")
+    images = [crop_jpeg(decode_video_frame(path, f["time"], clip["pose_size"]), p)
+              for f, p in ((frames[before], poses[0]), (frames[index], poses[-1]))]
+    if budget.reserve():
+        return dict(meta, state="error", detail="服务端调用额度不可用")
+    start = time.monotonic()
+    labels = review_images(images, config)
+    return dict(meta, state="match" if labels else "unclear", labels=labels,
+                ms=round((time.monotonic() - start) * 1000))
+
+
 class DriverVision:
     """At most one job, no queue. Only remember consent while kiosk heartbeats arrive."""
     def __init__(self, budget):
@@ -139,8 +245,18 @@ class DriverVision:
         self.last_submit = -100.0
         self._reset()
 
+    def remember(self, owner, result):
+        if result["state"] != "match" or result["start"] is None:
+            return
+        result["ref"] = secrets.token_urlsafe(18)
+        row = dict(kind="vision", state="observed", start=result["start"],
+                   seq=result["seq"], labels=list(result["labels"]))
+        row["id"] = f"vision@{round(row['start'] * 1000)}#{row['seq']}"
+        with self.cv:
+            self.records.append((owner, result["ref"], row))
+
     def observations(self, client, refs):
-        if not isinstance(client, str) or not client or not isinstance(refs, list):
+        if not isinstance(client, (str, tuple)) or not client or not isinstance(refs, list):
             return []
         wanted = {ref for ref in refs[-200:] if isinstance(ref, str) and len(ref) <= 64}
         with self.cv:
@@ -299,12 +415,7 @@ class DriverVision:
                 if self.generation == gen:
                     self.pair = None
                     if self._valid(gen):
-                        if result["state"] == "match" and meta["start"] is not None:
-                            result["ref"] = secrets.token_urlsafe(18)
-                            row = dict(kind="vision", state="observed", start=meta["start"],
-                                       seq=meta["seq"], labels=list(result["labels"]))
-                            row["id"] = f"vision@{round(row['start'] * 1000)}#{row['seq']}"
-                            self.records.append((self.owner, result["ref"], row))
+                        self.remember(self.owner, result)
                         self.status = result
                     else:
                         self._reset()

@@ -760,7 +760,7 @@ html, body {
 
 .upload-row {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 0.7fr auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(130px, .8fr) 108px auto;
   gap: var(--tanwei-space-3);
   align-items: end;
 }
@@ -2470,3 +2470,11 @@ body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 38px; font
 #vision-consent strong { color: #94ead8; }
 #vision-consent div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 20px; }
 #vision-consent button { min-height: 44px; }
+
+
+#video-vision:not([hidden]) { display: flex; align-items: center; gap: 6px; }
+#video-vision .vision-btn { font-size: 13px; padding: 4px 9px; min-height: 30px; }
+.stage-pane .pane-caption:has(#video-vision:not([hidden])) { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  #video-vision .vision-btn { min-height: 38px; }
+}

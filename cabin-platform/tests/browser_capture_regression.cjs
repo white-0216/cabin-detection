@@ -71,6 +71,13 @@ class HarnessHandler(server.CabinHTTPHandler):
             released.clear()
         elif self.path == "/test/release-requested":
             assert release_requested.wait(5), "release request did not reach server"
+        elif self.path == "/test/video-on":
+            server.CTX.video_vision_enabled = lambda: True
+            server.review_video = lambda repo, clip, index, flip, budget, config: dict(
+                seq=index+1, start=clip["frames"][index]["time"], index=index,
+                state="match", labels=["饮水"], ms=800)
+        elif self.path == "/test/video-off":
+            server.CTX.video_vision_enabled = lambda: False
         elif self.path == "/test/visual-match":
             body = self._read_json_body()
             server.CTX.car_screen = True
@@ -259,6 +266,59 @@ srv.serve_forever()
     console.log("[PASS] Web video assistant opens at desktop and mobile widths without a camera request");
 
     // 当前片段与汇总共用详情区，切换统计范围不改写真值。测试数据仅写入临时目录。
+    await control("video-on");
+    const web = await ctx.newPage();
+    const framesSent = [], videoAlerts = [], cameraCalls = [];
+    web.on("request", req => {
+      if (req.url().endsWith("/api/video/vision")) framesSent.push(req.postDataJSON());
+      if (req.url().endsWith("/api/copilot/analyze") && req.postDataJSON().visual_alert)
+        videoAlerts.push(req.postDataJSON());
+      if (/\/api\/device\/(capture|events|vision|stream)/.test(req.url())) cameraCalls.push(req.url());
+    });
+    await web.goto(basePiUrl + "/");
+    await web.click('[data-clip-id="driver-gesture"].clip-chip');
+    await web.waitForSelector("#video-review:visible");
+    await web.waitForSelector('#btn-stage-llm-switch[aria-checked="true"]');
+    await web.click("#video-review");
+    await web.waitForSelector("#video-privacy:visible");
+    await web.click("#vision-cancel");
+    assert.deepEqual(framesSent, []);
+    await web.click("#btn-stage-auto-ai");
+    await web.click("#video-review");
+    await web.click("#vision-enable");
+    await web.click("#btn-play");
+    await web.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似饮水"));
+    await web.evaluate(() => document.querySelector("#stage-video").pause());
+    assert.equal(framesSent.length, 1);
+    assert.equal(framesSent[0].clip_id, "driver-gesture");
+    assert.equal(framesSent[0].consent, true);
+    assert.equal(framesSent[0].index, 41);
+    assert.equal(videoAlerts.length, 1);
+    await web.click("#copilot-open");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-answer"), /疑似饮水/);
+    await web.fill("#assistant-input", "喝水几次？");
+    await web.click("#assistant-form button");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-answer"), /1 条记录/);
+    await web.locator("#assistant-links button").filter({hasText:"饮水"}).click();
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0042"));
+    await web.click("#video-once");
+    assert.equal(framesSent.length, 1);
+    await web.click('[data-clip-id="front-alert"].clip-chip');
+    await web.waitForSelector('#video-review[aria-pressed="false"]');
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 1.5; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("01.50s"));
+    await web.click("#video-review");
+    await web.click("#vision-single");
+    await web.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似饮水"));
+    assert.equal(framesSent.length, 2);
+    assert.equal(framesSent[1].clip_id, "front-alert");
+    assert.deepEqual(cameraCalls, []);
+    console.log("[PASS] Video review consent, playback trigger, proactive, QA, seek and per-clip state");
+    await web.close();
+    await control("video-off");
+
     const evalLink = await ctx.newPage();
     let cameraRequests = 0;
     evalLink.on("request", req => {
