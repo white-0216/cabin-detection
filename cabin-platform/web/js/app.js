@@ -630,7 +630,12 @@
       tf.dataset.alert = "none";
       banner.hidden = false;
       banner.dataset.level = "warning";
-      banner.textContent = waistWarn ? "前排安全带异常 · 仅系腰带缺失斜挎肩带" : "前排安全带提醒 · 乘员未系安全带";
+      const seatWarnings = [];
+      for (const [seat, present, belt] of [["主驾", drvPresent, drvBelt], ["副驾", codPresent, codBelt]]) {
+        if (present && belt === "unfastened") seatWarnings.push(seat + "未系安全带");
+        if (present && belt === "waist_only") seatWarnings.push(seat + "仅系腰带");
+      }
+      banner.textContent = seatWarnings.join(" · ");
     } else {
       vp.dataset.alert = "none";
       tf.dataset.alert = "none";
@@ -749,7 +754,7 @@
     if (!payload) {
       let resp;
       try {
-        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=video1`);
+        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=video2`);
       } catch (_) {
         return;
       }

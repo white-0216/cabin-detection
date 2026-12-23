@@ -276,6 +276,24 @@ srv.serve_forever()
       if (/\/api\/device\/(capture|events|vision|stream)/.test(req.url())) cameraCalls.push(req.url());
     });
     await web.goto(basePiUrl + "/");
+    await web.waitForSelector("#clip-strip .clip-chip");
+    const blocked = await web.evaluate(async () => {
+      await document.fonts.ready;
+      const strip = document.getElementById("clip-strip");
+      const extra = ["低头看手机", "手机贴耳", "举瓶喝水", "单手托头"].map(name => {
+        const b = strip.firstElementChild.cloneNode(true);
+        b.textContent = name + " 16s";
+        strip.append(b);
+        return b;
+      });
+      const hits = extra.filter(b => {
+        const r = b.getBoundingClientRect();
+        return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).length;
+      extra.forEach(b => b.remove());
+      return hits;
+    });
+    assert.equal(blocked, 0, "Playback switches must not cover added clips");
     await web.click('[data-clip-id="driver-gesture"].clip-chip');
     await web.waitForSelector("#video-review:visible");
     await web.waitForSelector('#btn-stage-llm-switch[aria-checked="true"]');
@@ -316,6 +334,14 @@ srv.serve_forever()
     assert.equal(framesSent[1].clip_id, "front-alert");
     assert.deepEqual(cameraCalls, []);
     console.log("[PASS] Video review consent, playback trigger, proactive, QA, seek and per-clip state");
+    await web.click('[data-clip-id="driver-gesture"].clip-chip');
+    await web.waitForFunction(() => document.querySelector("#stage-video").readyState >= 2 &&
+      document.querySelector("#timeline-readout").textContent.includes("0270"));
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 8.833; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0266"));
+    assert.equal(await web.innerText("#hud-banner"), "副驾未系安全带");
+    await web.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("副驾未系"));
+    console.log("[PASS] Driver belt stays fastened at frame 266 and passenger warning remains");
     await web.close();
     await control("video-off");
 
@@ -346,9 +372,9 @@ srv.serve_forever()
     assert.match(await evaluation.innerText("#ev-macro"), /1\/3/);
     await evaluation.selectOption("#gt-cod-age", "18-100");
     await evaluation.click("#ev-summary");
-    await evaluation.waitForFunction(() => document.querySelector("#ev-macro").textContent === "93.64%");
+    await evaluation.waitForFunction(() => document.querySelector("#ev-macro").textContent === "100.00%");
     await evaluation.click('[data-detail="belt"]');
-    assert.equal(await evaluation.locator("#ev-table tr").nth(1).locator("td").nth(1).innerText(), "42");
+    assert.equal(await evaluation.locator("#ev-table tr").nth(1).locator("td").nth(1).innerText(), "0");
     assert.equal(await evaluation.inputValue("#gt-cod-age"), "18-100");
     await evaluation.setViewportSize({ width: 390, height: 844 });
     assert.ok(await evaluation.isVisible("#ev-detail"));

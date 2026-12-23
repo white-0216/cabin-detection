@@ -300,6 +300,15 @@ html, body {
   flex-wrap: wrap;
 }
 
+/* The five original clips and any group recordings share the available width. */
+@media (min-width: 1081px) {
+  .scenario-bar .clip-strip:has(.clip-chip:nth-child(6)) {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+}
+
 .clip-chip {
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--tanwei-color-border-default) 80%, transparent);

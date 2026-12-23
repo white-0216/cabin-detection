@@ -41,7 +41,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 | 协作板块 | 当前已达标核心指标 | 建议代码目录与文件 | 指南与更新记录 | GitHub 交流专帖 |
 | :--- | :--- | :--- | :--- | :--- |
 | **01 · 树莓派帧率与功耗** | `单人 ~30 FPS · 4.77 W (5.75 FPS/W)` | [`engine/local_infer.py`](./engine/local_infer.py)、[`engine/accel_backends.py`](./engine/accel_backends.py)、[`engine/pi_bridge.py`](./engine/pi_bridge.py) | [查看 01 板块详情 ↓](#module-01) | [💬 进入 #26 交流帖](https://github.com/white-0216/cabin-detection/issues/26) |
-| **02 · 测试与评价指标** | `12 项指标 · 五段回放 Macro-F1 93.64%` | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块详情 ↓](#module-02) | [💬 进入 #27 交流帖](https://github.com/white-0216/cabin-detection/issues/27) |
+| **02 · 测试与评价指标** | `12 项指标 · 五段回放与混淆矩阵` | [`engine/metrics_eval.py`](./engine/metrics_eval.py)、[`data/eval/`](./data/eval/)、[`../docs/validation/`](../docs/validation/) | [查看 02 板块详情 ↓](#module-02) | [💬 进入 #27 交流帖](https://github.com/white-0216/cabin-detection/issues/27) |
 | **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | [`engine/llm_copilot.py`](./engine/llm_copilot.py) | [查看 03 板块详情 ↓](#module-03) | [💬 进入 #28 交流帖](https://github.com/white-0216/cabin-detection/issues/28) |
 | **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 实时功率/能效仪表` | [`web/index.html`](./web/index.html)、[`web/js/`](./web/js/)、[`web/styles/cockpit.css`](./web/styles/cockpit.css) | [查看 04 板块详情 ↓](#module-04) | [💬 进入 #29 交流帖](https://github.com/white-0216/cabin-detection/issues/29) |
 
@@ -113,7 +113,9 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 
 分母为零显示「—」。汇总使用 `GET /api/eval/summary`。导出 `/api/eval/export.csv` 保留原有列，追加分项计数、混淆矩阵及分类指标。末行 `summary` 仅含有真值的非空片段（含已标注上传视频），自行汇总时请排除此行，避免重复计数。
 
-**复核示例**　使用提交 `6d34482` 的五段预置回放与随附标注，未重新运行模型。1,670 帧中有 1,682 个有效安全带座位帧，准确率 97.50%（1,640/1,682），Macro-F1 93.64%，仅腰带误判为规范系好 0/87。三次抬手对应三次告警，正常在座时长仅 25.3 秒。副驾属性未标注。可在仓库根目录运行 `python -m unittest discover -s cabin-platform/tests -v` 复核。上述数据仅描述这五段样例。
+**复核示例**　使用提交 `6d34482` 的五段预置回放与随附标注，未重新运行模型。1,670 帧中有 1,682 个有效安全带座位帧，准确率 97.50%（1,640/1,682），Macro-F1 93.64%，仅腰带误判为规范系好 0/87。三次抬手对应三次告警，正常在座时长仅 25.3 秒。副驾属性未标注。上述数据仅描述该版本的五段样例。
+
+**历史回放投票修订**　若已系带证据重新连续稳定至少 150 毫秒，之前的未系带票不再与随后一次波动叠加。分母仍用原投票窗口。相同五段数据复算后，双人抬手片段中主驾的 7 帧及另一段抬手片段中主驾的 35 帧从未系带变为已系带，所有副驾预测保持原值。按随附真值统计，1,682 个有效安全带座位帧均与标注一致。该样本参与了规则校准，不能据此推断新视频或真机的准确率。间歇性真实松带仍有漏报风险。原始逐帧标签、真值、上传推理和实时相机投票均未改动。可在仓库根目录运行 `python -m unittest discover -s cabin-platform/tests -v` 复核。
 
 - **初步构想与可选参考思路（仅供参考，具体方案由负责同学结合调研自主确定）**：
   - *完善指标体系定义*：可结合行业标准（如 Euro NCAP、GB 47955）与课程要求调研，对下方初步构想的六类指标进行筛选、修订或补充（例如补充`mAP@0.5`、`PCK@0.2` 等脚本）。

@@ -774,17 +774,41 @@ class AccessGateAndUploadTests(CabinHttpTestBase):
 class MetricsAndCopilotContractTests(CabinHttpTestBase):
     """02 评价指标核算、03 大模型主动关怀兜底与团队看板公共契约回归。"""
 
+    def test_replay_belt_separates_bursts_without_hiding_a_real_release(self):
+        from engine.local_infer import BeltWeightedVoter
+        def replay(*runs, gap=5):
+            voter = BeltWeightedVoter(38, .68, reconfirm_frames=gap)
+            for kind, count in runs:
+                for _ in range(count):
+                    voter.update(kind, .85)
+            return voter.current
+
+        stable = ("fastened", 38)
+        negative = ("unfastened", 14)
+        self.assertEqual(replay(stable, negative, ("fastened", 6), negative), "fastened")
+        self.assertEqual(replay(stable, negative, ("fastened", 6), negative, gap=0), "unfastened")
+        self.assertEqual(replay(stable, negative, ("fastened", 1), negative), "unfastened")
+        self.assertEqual(replay(stable, ("unfastened", 26)), "unfastened")
+        self.assertEqual(replay(stable, ("waist_only", 26)), "waist_only")
+        self.assertEqual(replay(("unfastened", 1)), "unfastened")
+        clip = self.ctx.repo.get_clip_payload("driver-gesture")
+        frame = clip["frames"][265]
+        self.assertEqual(frame["driver_belt_raw"], "unfastened")
+        self.assertEqual(frame["driver_belt_status"], "fastened")
+        self.assertEqual(frame["codriver_belt_status"], "unfastened")
+        self.assertTrue(frame["belt_warning"])
+
     def test_eval_summary_and_csv_agree_on_five_recorded_clips(self) -> None:
         status, ev = self._get_json("/api/eval/summary")
         self.assertEqual(status, 200)
         self.assertEqual((ev["clip_count"], ev["frame_count"]), (5, 1670))
         self.assertEqual((ev["detected"], ev["occupied"], ev["false_occupied"], ev["empty"]),
                          (1952, 1952, 0, 1388))
-        self.assertEqual(ev["belt_matrix"], [[1455, 42, 0, 0], [0, 98, 0, 0], [0, 0, 87, 0]])
-        self.assertEqual((ev["belt_accuracy_pct"], ev["belt_macro_f1_pct"]), (97.5, 93.64))
-        self.assertEqual(ev["belt_f1_pct"], [98.58, 82.35, 100.0])
+        self.assertEqual(ev["belt_matrix"], [[1497, 0, 0, 0], [0, 98, 0, 0], [0, 0, 87, 0]])
+        self.assertEqual((ev["belt_accuracy_pct"], ev["belt_macro_f1_pct"]), (100.0, 100.0))
+        self.assertEqual(ev["belt_f1_pct"], [100.0, 100.0, 100.0])
         self.assertEqual(ev["waist_as_fastened_pct"], 0)
-        self.assertEqual((ev["belt_raw_flips"], ev["belt_voted_flips"]), (62, 5))
+        self.assertEqual((ev["belt_raw_flips"], ev["belt_voted_flips"]), (62, 2))
         self.assertEqual((ev["hand_hits"], ev["gt_hand_intervals"], ev["predicted_hand_intervals"]), (3, 3, 3))
         self.assertEqual(ev["normal_seconds"], 25.3)
         self.assertIsNone(ev["seat_counts"]["codriver"]["age_accuracy_pct"])
@@ -792,8 +816,8 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             rows = list(csv.DictReader(io.StringIO(resp.read().decode("utf-8-sig"))))
         self.assertEqual(len(rows), 6)
         self.assertEqual(rows[-1]["片段编号"], "summary")
-        self.assertEqual(rows[-1]["规范系好→未系"], "42")
-        self.assertEqual(rows[-1]["安全带三态Macro-F1(%)"], "93.64")
+        self.assertEqual(rows[-1]["规范系好→未系"], "0")
+        self.assertEqual(rows[-1]["安全带三态Macro-F1(%)"], "100.0")
         self.assertEqual(rows[-1]["仅腰带样本数"], "87")
         self.assertTrue(all(row["安全带三态Macro-F1(%)"] == "-" for row in rows[:-1]))
 
