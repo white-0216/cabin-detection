@@ -26,3 +26,4 @@ data/local/
 cabin-platform/data/uploads/
 cabin-platform/data/jobs/
 cabin-platform/data/team_progress.json
+cabin-platform/data/llm-budget.sqlite3*

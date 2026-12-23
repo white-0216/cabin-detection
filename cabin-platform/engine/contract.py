@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import collections
 import json
+import math
 import os
 import statistics
 from pathlib import Path
@@ -165,6 +166,10 @@ def normalize_frame(raw: Dict[str, Any], idx: int, fps: float, pose_size: List[i
         "codriver_hand_raised": codriver_raised,
         "codriver_hand_side": codriver_side if codriver_raised and codriver_side in ("left", "right", "both") else None,
         "belt_warning": belt_warn,
+        "codriver_babyseat_present": (raw.get("codriver_babyseat_present")
+            if type(raw.get("codriver_babyseat_present")) is bool else None),
+        "driver_babyseat_present": (raw.get("driver_babyseat_present")
+            if type(raw.get("driver_babyseat_present")) is bool else None),
         "front_pose": compact_pose,
     }
 
@@ -420,8 +425,11 @@ class ShowcaseRepository:
                 # 对历史导出帧统一采用升级版长窗口安全带滞回平滑、离盘手势复核与轨迹级性别多数锁定
                 from .local_infer import BeltWeightedVoter, DriverHandTracker
                 belt_win = max(15, int(round(fps * 1.25)))
-                drv_voter = BeltWeightedVoter(belt_win, 0.68)
-                cod_voter = BeltWeightedVoter(belt_win, 0.68)
+                # Require 150 ms of stable shoulder-belt evidence before separating
+                # conflicting bursts. Keep live and new upload voting independent.
+                reconfirm = max(2, math.ceil(fps * .15))
+                drv_voter = BeltWeightedVoter(belt_win, 0.68, reconfirm_frames=reconfirm)
+                cod_voter = BeltWeightedVoter(belt_win, 0.68, reconfirm_frames=reconfirm)
                 trackers = {role: DriverHandTracker(0.25) for role in ("driver", "codriver")}
                 for rf, nf in zip(raw_frames, norm_frames):
                     for role, tracker in trackers.items():

@@ -174,7 +174,9 @@ def _nms_boxes(boxes: List[Dict[str, Any]], iou_th: float = 0.45) -> List[Dict[s
 class BeltWeightedVoter:
     """长窗口置信度加权安全带滞回投票器（默认约1秒滑窗，满64%权重才切换状态，抑制衣物褶皱跳变）。"""
 
-    def __init__(self, window_size: int = 21, switch_ratio: float = 0.64) -> None:
+    def __init__(self, window_size: int = 21, switch_ratio: float = 0.64, *,
+                 reconfirm_frames: int = 0) -> None:
+        self.reconfirm_frames = reconfirm_frames
         self.window_size = window_size
         self.switch_ratio = switch_ratio
         self.history: Deque[Tuple[str, float]] = collections.deque(maxlen=window_size)
@@ -193,6 +195,20 @@ class BeltWeightedVoter:
             return self.current
         best_lbl = max(weights.items(), key=lambda kv: kv[1])[0]
         if self.current == "unknown" or (weights[best_lbl] / total) >= self.switch_ratio:
+            # Historical exports have no per-frame confidence. Two disjoint
+            # negative bursts must not combine across a stable belt observation.
+            # Retain the full denominator so one new sample cannot flip the vote.
+            if (self.reconfirm_frames and self.current == "fastened" and best_lbl == "unfastened"):
+                stable = 0
+                recent = 0.0
+                for observed, weight in reversed(self.history):
+                    stable = stable + 1 if observed == "fastened" else 0
+                    if stable >= self.reconfirm_frames:
+                        break
+                    if observed == best_lbl:
+                        recent += weight
+                if recent / total < self.switch_ratio:
+                    return self.current
             self.current = best_lbl
         return self.current
 

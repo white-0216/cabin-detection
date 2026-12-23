@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import uuid
 from http import HTTPStatus
@@ -48,7 +49,8 @@ for _d in (UPLOADS_DIR, EVAL_DIR, JOBS_DIR):
 
 from engine.accel_backends import pin_current_thread_if_pi5
 from engine.contract import ShowcaseRepository
-from engine.llm_copilot import analyze_cockpit_context
+from engine.driver_vision import DriverVision, review_video, video_marks
+from engine.llm_copilot import RequestBudget, analyze_cockpit_context, model_config, personal_config
 from engine.local_infer import (
     SixModelCabinEngine,
     capture_pi_camera_jpeg,
@@ -500,6 +502,45 @@ class DeviceBusyError(RuntimeError):
     """当树莓派摄像头正在被另一页面或上一未决请求占用抓拍时抛出，避免跨页面积压请求。"""
 
 
+class CopilotSessions:
+    """Short-lived, tab-specific capabilities bound to the current access session."""
+    TTL = 900
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entries = {}
+
+    def discard(self, token, owner):
+        with self.lock:
+            entry = self.entries.get(token)
+            if entry and entry[0] == owner:
+                self.entries.pop(token)[3].cancel()
+
+    def clear_owner(self, owner):
+        with self.lock:
+            for token, entry in list(self.entries.items()):
+                if entry[0] == owner:
+                    self.entries.pop(token)[3].cancel()
+
+    def issue(self, owner, config):
+        with self.lock:
+            if len(self.entries) >= 32:
+                return None
+            token = secrets.token_urlsafe(32)
+            timer = threading.Timer(self.TTL, self.discard, args=(token, owner))
+            timer.daemon = True
+            self.entries[token] = (owner, config, time.monotonic() + self.TTL, timer)
+            timer.start()
+            return token
+
+    def lookup(self, token, owner):
+        with self.lock:
+            entry = self.entries.get(token)
+            if entry and entry[0] == owner and time.monotonic() < entry[2]:
+                return entry[1]
+        return None
+
+
 class AppContext:
     LIVE_OWNER_LEASE_SEC = 10.0
 
@@ -527,6 +568,9 @@ class AppContext:
         self.repo = ShowcaseRepository(self.showcase_dir, self.uploads_dir)
         self.engine = SixModelCabinEngine(self.models_dir)
         self.evaluator = MetricsEvaluator(self.eval_dir)
+        self.copilot_budget = RequestBudget(self.data_dir)
+        self.vision = DriverVision(self.copilot_budget)
+        self.copilot_sessions = CopilotSessions()
         self.allowed_host = allowed_host.strip()
         self.car_screen = bool(car_screen and not self.allowed_host)
         # 仅当本机/树莓派车载屏显式传入 --local-open 或 --car-screen 且未绑定公网域名时开启免密直开
@@ -555,6 +599,20 @@ class AppContext:
             return False
         return bool(self.pi_bridge.is_capture_enabled())
 
+    def video_vision_enabled(self) -> bool:
+        web = self.allowed_host and self.gate.enabled and os.getenv("CABIN_VIDEO_VISION") == "1"
+        kiosk = self.car_screen and not self.allowed_host and os.getenv("CABIN_PI_VISION") == "1"
+        if not (web or kiosk):
+            return False
+        config = model_config()
+        return bool(config and config.provider == "qwen")
+
+    def vision_available(self) -> bool:
+        if not self.car_screen or self.allowed_host or os.getenv("CABIN_PI_VISION") != "1":
+            return False
+        config = model_config()
+        return bool(config and config.provider == "qwen" and self.pi_bridge.has_local_v4l2_camera())
+
     def get_device_status(self) -> Dict[str, Any]:
         status = self.pi_bridge.get_status()
         if self.allowed_host:
@@ -567,6 +625,7 @@ class AppContext:
                 and status.get("mjpeg_stream")
                 and self.pi_bridge.has_local_v4l2_camera()
             )
+        status["vision_available"] = self.vision_available()
         status["active_backend"] = self.engine.accel.active_id
         status["backend_label"] = self.engine.accel.active_spec()["label"]
         status["backends"] = self.engine.accel.list_profiles()
@@ -595,6 +654,7 @@ class AppContext:
             if lease_active and self._live_owner_id != norm_cid:
                 return False
             if self._live_owner_id is None or not lease_active:
+                self.vision.close()
                 self._live_owner_id = norm_cid
             self._live_owner_seen = now
             return True
@@ -629,14 +689,22 @@ class AppContext:
             self._live_capture_gen += 1
         try:
             if expired:
+                self.vision.close()
                 self.engine.reset_live_state()
             last_exc: Optional[Exception] = None
             for attempt in range(2):
                 try:
                     raw_jpg, source_desc = capture_pi_camera_jpeg(self.pi_bridge)
-                    if omit_image:
-                        return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, omit_image=True)
-                    return self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats)
+                    opts = {"omit_image": True} if omit_image else {}
+                    payload = self.engine.infer_single_jpeg(raw_jpg, source_desc, flip_seats=flip_seats, **opts)
+                    try:
+                        review = self.vision.feed(norm_cid, flip_seats, payload, raw_jpg)
+                        if review is not None:
+                            payload["vision"] = review
+                    except Exception:
+                        # Optional review must never trigger another capture/inference.
+                        self.vision.close()
+                    return payload
                 except Exception as exc:
                     last_exc = exc
                     if attempt == 0:
@@ -682,6 +750,7 @@ class AppContext:
                     return {"ok": True, "released": False, "reason": "superseded"}
                 if self._live_owner_id is not None and self._live_owner_id != norm_cid and (time.monotonic() - self._live_owner_seen) < self.LIVE_OWNER_LEASE_SEC:
                     return {"ok": True, "released": False, "reason": "held_by_other"}
+                self.vision.close()
                 self._live_owner_id = None
                 self._live_owner_seen = 0.0
             release_local_camera(self.engine)
@@ -731,6 +800,16 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if origin and origin not in (f"http://{host}", f"https://{host}"):
                 return False
         return True
+
+    def _kiosk_request(self) -> bool:
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
+        return (self.client_address[0] == "127.0.0.1" and self.headers.get("X-Forwarded-For") is None
+                and host in (f"127.0.0.1:{port}", f"localhost:{port}")
+                and (self.command == "GET" or self.headers.get("Origin") == "http://" + host))
+
+    def _video_allowed(self) -> bool:
+        return CTX.video_vision_enabled() and (not CTX.car_screen or self._kiosk_request())
 
     def _ensure_post_stream_clean(self) -> None:
         if getattr(self, "command", "") != "POST" or getattr(self, "_post_stream_clean", False):
@@ -984,8 +1063,11 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if not payload:
                 self._send_json({}, 404)
                 return
+            extra = {}
+            if self._video_allowed():
+                extra["vision_marks"] = [video_marks(payload["frames"], flip) for flip in (False, True)]
             self._send_json(
-                {**payload, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
+                {**payload, **extra, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
                 200, {"Cache-Control": "private, max-age=600"},
             )
             return
@@ -1150,6 +1232,8 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
         # 1. 双步门禁验证与登出接口
         if path in ("/api/verify", "/api/login", "/api/logout"):
             if path == "/api/logout":
+                if CTX.gate.enabled:
+                    CTX.copilot_sessions.clear_owner(CTX.gate.extract_token(cookie_hdr))
                 status, payload, set_cookie = CTX.gate.step_transition(path, cookie_hdr, "")
                 headers = {"Set-Cookie": set_cookie} if set_cookie else None
                 self._send_json(payload, status, headers)
@@ -1166,6 +1250,43 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
         # 2. 业务写入与推理接口必须已处于 ready 准入态
         if not CTX.gate.is_ready(cookie_hdr):
             self._send_json({}, 401)
+            return
+
+        if path == "/api/video/vision":
+            if not self._video_allowed() or self.headers.get("X-Cabin-Session"):
+                self._send_json({"error": "当前环境未启用共享千问视觉复核"}, 403)
+                return
+            body = self._read_json_body(2048) or {}
+            cid, clip_id = body.get("client_id"), body.get("clip_id")
+            flip, index = body.get("flip"), body.get("index")
+            if (body.get("consent") is not True or type(flip) is not bool or type(index) is not int
+                    or not isinstance(cid, str) or not 1 <= len(cid) <= 64
+                    or not isinstance(clip_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", clip_id)):
+                self._send_json({"error": "请确认片段、席位及图片授权"}, 400)
+                return
+            from engine import llm_copilot
+            if not llm_copilot.SLOTS.acquire(blocking=False):
+                self._send_json({"error": "模型正忙，请稍后重试"}, 409)
+                return
+            try:
+                clip = CTX.repo.get_clip_payload(clip_id)
+                if not clip or clip["id"] != clip_id or not 0 <= index < len(clip["frames"]):
+                    self._send_json({"error": "找不到对应的视频帧"}, 404)
+                    return
+                result = review_video(CTX.repo, clip, index, flip, CTX.copilot_budget, model_config())
+                session = CTX.gate.extract_token(cookie_hdr) if CTX.gate.enabled else "local"
+                owner = (session, cid, clip_id, flip)
+                CTX.vision.remember(owner, result)
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                self._send_json({"error": f"千问视觉请求失败（HTTP {exc.code}）"}, 502)
+                return
+            except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+                self._send_json({"error": "视频取帧或千问复核未完成，请稍后重试"}, 502)
+                return
+            finally:
+                llm_copilot.SLOTS.release()
+            self._send_json(result, 200, {"Cache-Control": "no-store"})
             return
 
         if path == "/api/upload":
@@ -1247,14 +1368,83 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 400)
             return
 
-        if path == "/api/copilot/analyze":
+        if path in ("/api/copilot/session", "/api/copilot/analyze"):
+            # Personal credentials are allowed only over the trusted TLS proxy or local loopback.
+            local = self.client_address[0] == "127.0.0.1" and not self.headers.get("X-Forwarded-For")
+            secure = (local or (self.client_address[0] == "127.0.0.1" and CTX.allowed_host and CTX.gate.enabled))
+            owner = CTX.gate.extract_token(cookie_hdr) if CTX.gate.enabled else "local"
+            token = self.headers.get("X-Cabin-Session", "")
+            if path == "/api/copilot/session":
+                if not secure:
+                    self._send_json({}, 403)
+                    return
+                body = self._read_json_body(2048)
+                if not isinstance(body, dict):
+                    self._send_json({}, 400)
+                    return
+                if body.get("action") == "clear":
+                    CTX.copilot_sessions.discard(token, owner)
+                    self._send_json({"ok": True})
+                    return
+                cfg = personal_config(body.get("provider"), body.get("key"))
+                if not cfg:
+                    self._send_json({"error": "请检查服务商和密钥格式"}, 400)
+                    return
+                new_token = CTX.copilot_sessions.issue(owner, cfg)
+                if not new_token:
+                    self._send_json({"error": "临时连接已满，请稍后重试"}, 429)
+                    return
+                CTX.copilot_sessions.discard(token, owner)
+                self._send_json({"token": new_token, "model_label": cfg.label,
+                                 "ttl": CTX.copilot_sessions.TTL}, 200, {"Cache-Control": "no-store"})
+                return
             body = self._read_json_body(2 * 1024 * 1024)
-            if body is None:
+            if not isinstance(body, dict):
                 self._send_json({}, 400)
                 return
-            self._send_json(analyze_cockpit_context(body))
+            personal = None
+            if token:
+                # Missing/expired personal keys never fall through to a shared paid credential.
+                personal = (CTX.copilot_sessions.lookup(token, owner) if secure else None) or False
+            # Only previously issued references can contribute visual evidence.
+            # A pause releases the camera, so reading a frozen snapshot needs no live lease.
+            body.pop("_observed", None)
+            if (local and CTX.car_screen and not CTX.allowed_host and not body.get("clip_id")
+                    and isinstance(body.get("vision_refs"), list)):
+                body["_observed"] = CTX.vision.observations(body.get("client_id"), body["vision_refs"])
+            elif self._video_allowed() and isinstance(body.get("clip_id"), str) and isinstance(body.get("vision_refs"), list):
+                scope = (owner, body.get("client_id"), body.get("clip_id"), body.get("flip_seats") is True)
+                body["_observed"] = CTX.vision.observations(scope, body["vision_refs"])
+                body["_observed"].sort(key=lambda row: row["start"])
+            started = time.perf_counter()
+            answer = analyze_cockpit_context(body, budget=CTX.copilot_budget, personal=personal)
+            answer["analysis_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            if answer.get("model_attempts"):
+                decision = answer.get("assistant") or answer.get("intervention") or {}
+                self.log_message("text attempts=%s result=%s", json.dumps(answer["model_attempts"]),
+                                 decision.get("source", "rules"))
+            if personal is False and token != "offline":
+                answer["session_expired"] = True
+            self._send_json(answer)
             return
 
+        if path == "/api/device/vision":
+            if not self._kiosk_request() or not CTX.vision_available():
+                self._send_json({"ok": False}, 403)
+                return
+            body = self._read_json_body(1024) or {}
+            cid, action = body.get("client_id"), body.get("action")
+            if (not isinstance(cid, str) or not cid or action not in ("auto", "once", "ping", "off")
+                    or type(body.get("flip")) is not bool
+                    or (action in ("auto", "once") and body.get("consent") is not True)):
+                self._send_json({"ok": False}, 400)
+                return
+            with CTX._live_meta_lock:
+                ok = (cid == CTX._live_owner_id
+                      and time.monotonic() - CTX._live_owner_seen < CTX.LIVE_OWNER_LEASE_SEC
+                      and CTX.vision.control(cid, action, body["flip"]))
+            self._send_json({"ok": bool(ok)}, 200 if ok else 409)
+            return
         if path == "/api/device/capture":
             if not CTX.is_capture_enabled():
                 self._send_json(
@@ -1345,6 +1535,8 @@ def main() -> None:
     args = parser.parse_args()
 
     global CTX
+    # Supplying a key alone must not enable automatic legacy cloud requests.
+    os.environ.setdefault("CABIN_DEMO_MODE", "unified")
     CTX = AppContext(
         access_code=args.access_code,
         allowed_host=args.allowed_host,

@@ -36,7 +36,7 @@ python server.py --host 127.0.0.1 --port 18768 --local-open
 | 协作板块 | 当前已达标核心指标 | 负责代码领地 | 指南与完整更新记录 | GitHub 组员交流专帖 |
 | :--- | :--- | :--- | :--- | :--- |
 | **01 · 树莓派帧率与功耗** | `单人 ~30 FPS / 双席 ~16 FPS · 235 MB` | `cabin-platform/engine/local_infer.py` · `accel_backends.py` · `pi_bridge.py` | [01 板块指南与 8 条更新记录](cabin-platform/README.md#module-01) | [💬 进入 #26 交流与同步](https://github.com/white-0216/cabin-detection/issues/26) |
-| **02 · 测试与评价指标** | `12 项指标 · 五段回放 Macro-F1 93.64%` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
+| **02 · 测试与评价指标** | `12 项指标 · 五段回放与混淆矩阵` | `cabin-platform/engine/metrics_eval.py` · `data/eval/` · `docs/validation/` | [02 板块指南与 6 条更新记录](cabin-platform/README.md#module-02) | [💬 进入 #27 交流与同步](https://github.com/white-0216/cabin-detection/issues/27) |
 | **03 · 大模型态势介入** | `本地规则兜底 (<2 ms) · 跃迁触发已接入` | `cabin-platform/engine/llm_copilot.py` | [03 板块指南与更新记录](cabin-platform/README.md#module-03) | [💬 进入 #28 交流与同步](https://github.com/white-0216/cabin-detection/issues/28) |
 | **04 · 前端视觉与交互** | `双视口 AR+孪生同步 · 车载屏定宽零抖动` | `cabin-platform/web/index.html` · `web/js/` · `web/styles/` | [04 板块指南与 8 条更新记录](cabin-platform/README.md#module-04) | [💬 进入 #29 交流与同步](https://github.com/white-0216/cabin-detection/issues/29) |
 

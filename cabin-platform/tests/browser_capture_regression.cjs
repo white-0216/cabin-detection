@@ -71,6 +71,19 @@ class HarnessHandler(server.CabinHTTPHandler):
             released.clear()
         elif self.path == "/test/release-requested":
             assert release_requested.wait(5), "release request did not reach server"
+        elif self.path == "/test/video-on":
+            server.CTX.video_vision_enabled = lambda: True
+            server.review_video = lambda repo, clip, index, flip, budget, config: dict(
+                seq=index+1, start=clip["frames"][index]["time"], index=index,
+                state="match", labels=["饮水"], ms=800)
+        elif self.path == "/test/video-off":
+            server.CTX.video_vision_enabled = lambda: False
+        elif self.path == "/test/visual-match":
+            body = self._read_json_body()
+            server.CTX.car_screen = True
+            row = dict(kind="vision", state="observed", start=2.5, seq=22, id="vision@2500#22",
+                       labels=["手机贴耳", "单手握盘"])
+            server.CTX.vision.records.append((body["client_id"], "test-match", row))
         elif self.path == "/test/stall":
             stall.set()
         elif self.path == "/api/device/capture" and stall.is_set():
@@ -125,7 +138,13 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), HarnessHandler)
 print(f"READY http://127.0.0.1:{srv.server_address[1]}", flush=True)
 srv.serve_forever()
 `;
-  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], { cwd: CABIN_PLATFORM_DIR });
+  const child = spawn(process.env.PYTHON || "python", ["-u", "-c", pyScript, tempDir], {
+    cwd: CABIN_PLATFORM_DIR,
+    env: { ...process.env, CABIN_DEMO_MODE: "unified", CABIN_LLM_PROVIDER: "qwen",
+      CABIN_LLM_API_KEY: captureEnabled ? "fixture-browser-shared" : "",
+      CABIN_LLM_BASE_URL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      CABIN_LLM_MODEL: "qwen3.7-flash", CABIN_CPA_API_KEY: "", CABIN_LLM_MAX_REQUESTS: "0" }
+  });
   child.once("exit", () => fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3 }));
   const baseUrlPromise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Harness server startup timeout")), 12000);
@@ -229,7 +248,172 @@ srv.serve_forever()
     console.log("[PASS P2-2] ?mode=car and /#camera stay disabled with 0 capture requests when no Pi is attached");
     await pageCarNoPi.close();
 
+    await pageHashNoPi.click('[data-space="demo"]');
+    await pageHashNoPi.waitForSelector(".top-actions #copilot-open:enabled");
+    for (const [width,height] of [[1366,768], [390,844]]) {
+      await pageHashNoPi.setViewportSize({width, height});
+      await pageHashNoPi.click("#copilot-open");
+      await pageHashNoPi.waitForSelector("#assistant-form button:enabled");
+      assert.equal(await pageHashNoPi.innerText("#assistant-video"), "视频回放");
+      assert.ok(await pageHashNoPi.locator(".assistant-content").evaluate(
+        node => node.scrollWidth <= node.clientWidth + 1), "assistant must fit the viewport");
+      await pageHashNoPi.click("#assistant-close");
+    }
+    await pageHashNoPi.setViewportSize({width:1280, height:800});
+    await pageHashNoPi.click('[data-space="collab"]');
+    assert.ok(await pageHashNoPi.locator("#copilot-open").isHidden());
+    assert.equal(captureReqsHashNoPi, 0);
+    console.log("[PASS] Web video assistant opens at desktop and mobile widths without a camera request");
+
     // 当前片段与汇总共用详情区，切换统计范围不改写真值。测试数据仅写入临时目录。
+    await control("video-on");
+    const web = await ctx.newPage();
+    const framesSent = [], videoAlerts = [], cameraCalls = [];
+    web.on("request", req => {
+      if (req.url().endsWith("/api/video/vision")) framesSent.push(req.postDataJSON());
+      if (req.url().endsWith("/api/copilot/analyze") && req.postDataJSON().visual_alert)
+        videoAlerts.push(req.postDataJSON());
+      if (/\/api\/device\/(capture|events|vision|stream)/.test(req.url())) cameraCalls.push(req.url());
+    });
+    await web.goto(basePiUrl + "/");
+    await web.waitForSelector("#clip-strip .clip-chip");
+    const blocked = await web.evaluate(async () => {
+      await document.fonts.ready;
+      const strip = document.getElementById("clip-strip");
+      const extra = ["低头看手机", "手机贴耳", "举瓶喝水", "单手托头"].map(name => {
+        const b = strip.firstElementChild.cloneNode(true);
+        b.textContent = name + " 16s";
+        strip.append(b);
+        return b;
+      });
+      const hits = extra.filter(b => {
+        const r = b.getBoundingClientRect();
+        return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).length;
+      extra.forEach(b => b.remove());
+      return hits;
+    });
+    assert.equal(blocked, 0, "Playback switches must not cover added clips");
+    await web.click('[data-clip-id="driver-gesture"].clip-chip');
+    await web.waitForSelector("#video-review:visible");
+    // Web 完整端必须展示专属三级端云架构溯源坞 (#web-ai-dock)，且隐藏车载触控屏专属底部双舱台 (#car-ai-console)
+    assert.equal(await web.isVisible("#web-ai-dock"), true, "Web terminal should display #web-ai-dock");
+    assert.equal(await web.isVisible("#car-ai-console"), false, "Web terminal must hide #car-ai-console");
+    assert.equal(await web.locator("#web-ai-dock .web-arch-card").count(), 3);
+    assert.ok((await web.locator('#timeline-heat [data-kind="vision_mark"]').count()) >= 1, "Timeline should mark vision candidate timestamps");
+    const webPaneAlign = await web.evaluate(() => {
+      const l = document.querySelector("#viewport-frame").getBoundingClientRect().top;
+      const r = document.querySelector("#twin-frame").getBoundingClientRect().top;
+      return Math.abs(l - r);
+    });
+    assert.ok(webPaneAlign <= 0.5, `Left and right stage frames must align horizontally (diff=${webPaneAlign}px)`);
+    await web.waitForSelector('#btn-stage-llm-switch[aria-checked="true"]');
+    await web.click("#video-review");
+    await web.waitForSelector("#video-privacy:visible");
+    await web.click("#vision-cancel");
+    assert.deepEqual(framesSent, []);
+    await web.click("#btn-stage-auto-ai");
+    await web.click("#video-review");
+    await web.click("#vision-enable");
+    await web.click("#btn-play");
+    await web.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似饮水"));
+    await web.evaluate(() => document.querySelector("#stage-video").pause());
+    assert.equal(framesSent.length, 1);
+    assert.equal(framesSent[0].clip_id, "driver-gesture");
+    assert.equal(framesSent[0].consent, true);
+    assert.equal(framesSent[0].index, 41);
+    assert.match(await web.innerText("#vision-result"), /千问视觉 · 800 ms/);
+    assert.match(await web.innerText("#copilot-provider"), /本地规则 · 请求/);
+    assert.equal(videoAlerts.length, 1);
+    await web.click("#copilot-open");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-answer"), /疑似饮水/);
+    await web.fill("#assistant-input", "喝水几次？");
+    await web.click("#assistant-form button");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-answer"), /1 条记录/);
+    await web.locator("#assistant-links button").filter({hasText:"饮水"}).click();
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0042"));
+    await web.click("#video-once");
+    assert.match(await web.innerText("#vision-result"), /复用记录 · 千问视觉 · 800 ms/);
+    assert.equal(framesSent.length, 1);
+    assert.equal(await web.locator('#web-behavior-tags [data-hit="true"]').count(), 1);
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 0; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0001"));
+    assert.equal(await web.locator('#web-behavior-tags [data-hit="true"]').count(), 0, "Future labels must clear on rewind");
+    await web.click('[data-clip-id="front-alert"].clip-chip');
+    await web.waitForFunction(() => {
+      const video = document.querySelector("#stage-video");
+      return video.dataset.clipId === "front-alert" && video.readyState >= 2 &&
+        document.querySelector("#video-review").offsetWidth > 0;
+    });
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "true");
+    assert.equal(await web.isVisible("#vision-consent"), false);
+    assert.equal(await web.isVisible("#vision-result"), false, "Do not carry over previous clip evidence");
+    assert.equal(framesSent.length, 1, "Switching clips alone must not send an image");
+    await web.locator('.jump-pill[data-level="vision"]').first().click();
+    await web.waitForFunction(() => !document.querySelector("#stage-video").seeking &&
+      document.querySelector("#timeline-readout").textContent.includes("0114"));
+    assert.equal(await web.evaluate(() => document.querySelector("#stage-video").paused), true);
+    assert.equal(framesSent.length, 1, "Seeking to a candidate while paused must not send images");
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 3.3; });
+    await web.waitForFunction(() => !document.querySelector("#stage-video").seeking &&
+      document.querySelector("#timeline-readout").textContent.includes("03.30s"));
+    await web.click("#btn-play");
+    await web.waitForFunction(() => {
+      const result = document.querySelector("#vision-result");
+      return !result.hidden && result.textContent.includes("疑似饮水");
+    });
+    await web.evaluate(() => document.querySelector("#stage-video").pause());
+    assert.equal(framesSent.length, 2);
+    assert.equal(framesSent[1].clip_id, "front-alert");
+    assert.equal(framesSent[1].index, 113, "New clip must use its own first trigger and cooldown");
+    await web.click("#video-review");
+    await web.waitForSelector('#video-review[aria-pressed="false"]');
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 1.5; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("01.50s"));
+    await web.click("#video-review");
+    await web.click("#vision-single");
+    await web.waitForFunction(() => {
+      const result = document.querySelector("#vision-result");
+      return !result.hidden && result.textContent.includes("疑似饮水");
+    });
+    assert.equal(framesSent.length, 3);
+    assert.equal(framesSent[2].clip_id, "front-alert");
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "false");
+    assert.deepEqual(cameraCalls, []);
+    console.log("[PASS] Video review consent, cross-clip triggers, proactive, QA, seek and single review");
+    await web.click('[data-clip-id="driver-gesture"].clip-chip');
+    await web.waitForFunction(() => document.querySelector("#stage-video").readyState >= 2 &&
+      document.querySelector("#timeline-readout").textContent.includes("0270"));
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "false");
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 8.833; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0266"));
+    assert.equal(await web.innerText("#hud-banner"), "副驾未系安全带");
+    await web.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("副驾未系"));
+    console.log("[PASS] Driver belt stays fastened at frame 266 and passenger warning remains");
+    await web.click("#copilot-open");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.doesNotMatch(await web.innerText("#assistant-time"), /CPA|千问/);
+    await web.route("**/api/copilot/analyze", async route => {
+      if (route.request().postDataJSON().mode !== "qa") return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      Object.assign(json, {model_label: "CPA · fixture", fallback_reason: "timeout",
+        model_elapsed_ms: 1450, model_attempts: [{provider:"qwen", ms:1000}, {provider:"cpa", ms:450}]});
+      Object.assign(json.assistant, {source:"model", validation:"ok"});
+      await route.fulfill({response, json});
+    });
+    await web.fill("#assistant-input", "主驾抬手几次？");
+    await web.click("#assistant-form button");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-origin"), /CPA 备用/);
+    assert.match(await web.innerText("#pipeline-cloud-name"), /千问 → CPA/);
+    assert.match(await web.innerText("#assistant-time"), /千问 1.00 秒 → CPA 450 ms/);
+    console.log("[PASS] Video Q&A distinguishes local evidence from timed CPA failover");
+    await web.close();
+    await control("video-off");
+
     const evalLink = await ctx.newPage();
     let cameraRequests = 0;
     evalLink.on("request", req => {
@@ -257,9 +441,9 @@ srv.serve_forever()
     assert.match(await evaluation.innerText("#ev-macro"), /1\/3/);
     await evaluation.selectOption("#gt-cod-age", "18-100");
     await evaluation.click("#ev-summary");
-    await evaluation.waitForFunction(() => document.querySelector("#ev-macro").textContent === "93.64%");
+    await evaluation.waitForFunction(() => document.querySelector("#ev-macro").textContent === "100.00%");
     await evaluation.click('[data-detail="belt"]');
-    assert.equal(await evaluation.locator("#ev-table tr").nth(1).locator("td").nth(1).innerText(), "42");
+    assert.equal(await evaluation.locator("#ev-table tr").nth(1).locator("td").nth(1).innerText(), "0");
     assert.equal(await evaluation.inputValue("#gt-cod-age"), "18-100");
     await evaluation.setViewportSize({ width: 390, height: 844 });
     assert.ok(await evaluation.isVisible("#ev-detail"));
@@ -511,6 +695,7 @@ srv.serve_forever()
         camera: "本机 USB 摄像头 /dev/video1",
         capture_enabled: true,
         sse_stream: true,
+        vision_available: true,
         mjpeg_stream: false,
         terminal_mode: "car_screen",
         hardware: { cpu_temp_c: 48.5, rss_mb: 210.0, cpu_freq_ghz: 2.4, power_w: 2.56 },
@@ -538,6 +723,107 @@ srv.serve_forever()
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), makeValidPayload(16, 53));
     await live.waitForFunction(() => document.querySelector("#hw-seq-count").textContent.includes("#0016"));
     assert.notEqual(await live.locator("#car-cam-source-text").textContent(), "camera offline");
+
+    const visionCommands = [];
+    await live.route("**/api/device/vision", route => {
+      visionCommands.push(route.request().postDataJSON());
+      return route.fulfill({json: {ok: true}});
+    });
+    await live.click("#vision-trial", {timeout: 4000});
+    await live.click("#vision-cancel", {timeout: 3000});
+    assert.equal(visionCommands.length, 0);
+    await live.click("#vision-trial");
+    await live.click("#vision-enable");
+    await live.waitForSelector("#vision-once:visible", {timeout: 4000});
+    assert.equal(visionCommands[0].action, "auto");
+    assert.equal(visionCommands[0].consent, true);
+    for (const [width, height] of [[1506,941],[1280,800]]) {
+      await live.setViewportSize({width,height});
+      assert.ok(await live.evaluate(() => {
+        const button = document.querySelector("#vision-once").getBoundingClientRect();
+        const switches = document.querySelector(".mini-switches").getBoundingClientRect();
+        return button.right <= switches.left && button.x >= 0 && button.bottom <= innerHeight;
+      }), "Camera controls overlap at " + width);
+    }
+    const reviewFrame = {...makeValidPayload(16, 53), vision: {
+      seq: 15, state: "match", auto: true, ms: 1650, labels: ["单手托头", "单手握盘"]}};
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
+    await live.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似单手托头、单手握盘"));
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }),
+      {...makeValidPayload(16, 53), vision: {seq:16, state:"unclear", auto:true, detail:"采集中断，未发送"}});
+    await live.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("采集中断"));
+    assert.equal(await live.textContent("#car-vision-meta"), "本地检查 · 未发送");
+    assert.equal(await live.locator('#car-behavior-grid [data-hit="true"]').count(), 0);
+    await live.click("#vision-trial");
+    await live.waitForSelector("#vision-result", {state: "hidden"});
+    await live.click("#vision-trial");
+    await live.click("#vision-single");
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "取消复核");
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "视觉复核 · 关");
+    assert.equal(await live.isVisible("#vision-result"), true);
+    await live.click("#vision-trial");
+    await live.click("#vision-cancel");
+    assert.deepEqual(visionCommands.map(c => c.action).filter(a => a !== "ping"), ["auto", "off", "once", "off"]);
+    console.log("[PASS] Pi-only visual consent, cancellation, automatic and single review, dual viewport layouts");
+
+    // 双手告警与三位数倾角不得推移下方双视口，覆盖车载屏原尺寸和 0.85 缩放。
+    for (const [width, height] of [[1506, 941], [1280, 800]]) {
+      await live.setViewportSize({ width, height });
+      const positions = await live.evaluate(async () => {
+        await document.fonts.ready;
+        const main = document.querySelector("#kpi-gesture");
+        const sub = document.querySelector("#kpi-gesture-sub");
+        const original = [main.textContent, sub.textContent];
+        const states = [
+          ["无人待机", "静默巡检"],
+          ["正常握盘", "脊柱倾角 0.00°"],
+          ["危险抬手告警", "离盘 >0.25s · 倾角 10.01°"],
+          ["危险抬手告警", "双手离盘 >0.25s · 倾角 180.00°"],
+          ["未触发抬手告警", "脊柱倾角 9.98°"],
+          original
+        ];
+        return states.map(([status, detail]) => {
+          main.textContent = status;
+          sub.textContent = detail;
+          const row = main.parentElement;
+          return {
+            top: document.querySelector(".dual-stage-grid").getBoundingClientRect().top,
+            singleLine: main.getBoundingClientRect().right <= sub.getBoundingClientRect().left,
+            overflow: row.scrollWidth - row.clientWidth
+          };
+        });
+      });
+      for (const pos of positions) {
+        assert.equal(pos.top, positions[0].top, `${width}px gesture moved the camera view`);
+        assert.ok(pos.singleLine && pos.overflow <= 1, `${width}px gesture wrapped or overflowed`);
+      }
+      // 树莓派车载屏专属底部双舱工作台 (#car-ai-console) 必须在 1506×941 与 1280×800 均可见、满屏贴底且零纵向滚动溢出
+      const carConsoleFit = await live.evaluate(() => {
+        const c = document.querySelector("#car-ai-console");
+        const w = document.querySelector("#web-ai-dock");
+        const cr = c.getBoundingClientRect();
+        const lTop = document.querySelector("#viewport-frame").getBoundingClientRect().top;
+        const rTop = document.querySelector("#twin-frame").getBoundingClientRect().top;
+        const hitPills = [...document.querySelectorAll('#car-behavior-grid .behavior-pill[data-hit="true"]')].map(n => n.dataset.behavior);
+        return {
+          carVisible: getComputedStyle(c).display !== "none" && cr.height >= 80,
+          webHidden: getComputedStyle(w).display === "none",
+          scrollH: document.documentElement.scrollHeight,
+          innerH: window.innerHeight,
+          bottomGap: window.innerHeight - cr.bottom,
+          paneDiff: Math.abs(lTop - rTop),
+          pillCount: document.querySelectorAll("#car-behavior-grid .behavior-pill").length,
+          hitPills
+        };
+      });
+      assert.ok(carConsoleFit.carVisible && carConsoleFit.webHidden, `${width}x${height} car console visibility mismatch`);
+      assert.equal(carConsoleFit.pillCount, 7, "7 driver distraction behavior pills expected");
+      assert.ok(carConsoleFit.scrollH <= carConsoleFit.innerH + 1, `${width}x${height} overflowed vertically (${carConsoleFit.scrollH} > ${carConsoleFit.innerH})`);
+      assert.ok(carConsoleFit.bottomGap >= 4 && carConsoleFit.bottomGap <= 28, `${width}x${height} bottom space not filled cleanly (gap=${carConsoleFit.bottomGap}px)`);
+      assert.ok(carConsoleFit.paneDiff <= 0.5, `${width}x${height} dual stage panes misaligned by ${carConsoleFit.paneDiff}px`);
+    }
+    console.log("[PASS] Gesture alerts and full-viewport Car AI Console fit cleanly at 1280x800 and 1506x941");
 
     // 校验「感知时序定位」与「板载功率 / 能效」跨位数剧烈变化（8ms/9.4fps/2.56W -> 32.4ms/29.8fps/4.77W -> 108.6ms/14.2fps/10.25W）时，CPU 高精与后续仪表 0.0px 不抖动且 1280×800 单行零溢出
     const tagRects = [];
@@ -574,6 +860,151 @@ srv.serve_forever()
       assert.ok(Math.abs(tempRects[i].left - tempRects[0].left) <= 0.05, `hw-cpu-temp shifted horizontally when power_w digits changed: ${JSON.stringify(tempRects)}`);
     }
     console.log(`[PASS] Perception Timing & PMIC Power Gauge locked coordinates (${tagRects[0].left}, temp=${tempRects[0].left}) with 0px overflow on 1280x800`);
+
+    const interventions = [];
+    live.on("request", request => {
+      if (!request.url().endsWith("/api/copilot/analyze")) return;
+      const data = request.postDataJSON();
+      if (data.mode === "intervene") interventions.push(data.frame.time);
+    });
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-cloud:visible");
+    assert.equal(await live.getAttribute("#assistant-cloud", "aria-checked"), "true");
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
+    await live.selectOption("#assistant-budget", "1");
+    await live.click("#assistant-cloud");
+    assert.equal(await live.getAttribute("#assistant-cloud", "aria-checked"), "false");
+    assert.ok(await live.isHidden("#assistant-brief"));
+    await live.click("#assistant-cloud");
+    await live.waitForSelector("#assistant-brief:visible");
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
+    await live.selectOption("#assistant-budget", "3");
+    await live.click("#assistant-close");
+    assert.deepEqual(interventions, []);
+
+    // Real HTTP handlers with controlled frame times. Pausing must not manufacture a new episode.
+    for (const seq of [21, 22, 23]) {
+      const message = makeValidPayload(seq, 40);
+      Object.assign(message.frame, { time: seq - 20, driver_hand_raised: seq !== 22,
+        codriver_present: true, codriver_belt_status: "unfastened" });
+      await live.evaluate(m => window.testEvents.onmessage({data: JSON.stringify(m)}), message);
+      await live.waitForFunction(n => document.querySelector("#hw-seq-count").textContent.includes("#00" + n), seq);
+      if (seq === 22) {
+        await live.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("副驾"));
+      } else {
+        await live.waitForFunction(() => document.querySelector("#copilot-intervention").textContent.includes("保留本地提醒"));
+      }
+    }
+    assert.deepEqual(interventions, [1, 3], "Ending one alert must not count as a new one");
+    console.log("[PASS] Shared model switch resets opt-in and only new alerts consume an explanation");
+
+    const seed = await ctx.request.post(basePiUrl + "/test/visual-match",
+      {data: {client_id: visionCommands[0].client_id}});
+    assert.ok(seed.ok());
+    await live.click("#vision-trial");
+    await live.click("#vision-enable");
+    await live.waitForSelector("#vision-once:visible");
+    for (const seq of [24,25,26]) {
+      const message = makeValidPayload(seq, 40);
+      Object.assign(message.frame, {time: 3.1, driver_hand_raised: true,
+        codriver_present: true, codriver_belt_status: "unfastened"});
+      message.vision = {state:"match", auto:true, seq:22, start:2.5, ref:"test-match",
+        labels:["手机贴耳","单手握盘"]};
+      await live.evaluate(m => window.testEvents.onmessage({data:JSON.stringify(m)}), message);
+      await live.waitForFunction(n => document.querySelector("#hw-seq-count").textContent.includes("#00"+n), seq);
+    }
+    await live.waitForFunction(() => document.querySelector("#twin-ai-hud").textContent.includes("疑似手机贴耳"),
+      null, {timeout:4000});
+    assert.match(await live.innerText("#twin-ai-hud"), /单手握盘/);
+    const activeBehaviors = await live.locator('#car-behavior-grid .behavior-pill[data-hit="true"]').evaluateAll(
+      nodes => nodes.map(n => n.dataset.behavior).sort());
+    assert.deepEqual(activeBehaviors, ["单手握盘", "手机贴耳"]);
+    assert.deepEqual(interventions, [1,3,3.1], "One visual pair gets just one intervention");
+    console.log("[PASS] Two visual labels and duplicate SSE updates spend one explanation");
+    await live.click("#btn-car-live-pause");
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.innerText("#assistant-video"), "摄像头快照");
+    assert.match(await live.innerText("#assistant-answer"), /疑似手机贴耳、单手握盘/);
+    assert.match(await live.innerText("#assistant-links"), /手机贴耳.*#22 采样/);
+    await live.fill("#assistant-input", "刚才主驾打电话了吗？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-answer"), /2\.50 秒.*疑似手机贴耳.*不等于/);
+    console.log("[PASS] Frozen visual evidence and phone question cite the source frame");
+    const touchTargets = await live.locator("#cabin-assistant footer button:visible").evaluateAll(
+      buttons => buttons.map(button => button.getBoundingClientRect().height));
+    assert.ok(touchTargets.length && touchTargets.every(h => h >= 48));
+    await live.fill("#assistant-input", "主驾抬手几次？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-answer"), /2 次.*1\.00、3\.00/);
+    await live.click("#assistant-connection summary");
+    assert.equal(await live.inputValue("#assistant-provider"), "qwen");
+    assert.match(await live.innerText("#assistant-key-info"), /dashscope\.aliyuncs\.com/);
+    await live.selectOption("#assistant-provider", "cpa");
+    assert.match(await live.innerText("#assistant-key-info"), /api\.twzz\.top/);
+    await live.fill("#assistant-secret", "fixture-browser-cpa");
+    await live.click("#assistant-connect");
+    await live.waitForFunction(() => document.querySelector("#assistant-status").textContent.includes("CPA"));
+    assert.equal(await live.inputValue("#assistant-secret"), "");
+    await live.fill("#assistant-input", "当前副驾有人吗？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-origin"), /额度已用完/);
+    assert.equal(await live.evaluate(() => [document.body.innerText, JSON.stringify(localStorage),
+      JSON.stringify(sessionStorage)].some(x => x.includes("fixture-browser-cpa"))), false);
+    await live.click("#assistant-disconnect");
+    assert.match(await live.innerText("#assistant-status"), /本地规则/);
+    await live.click("#assistant-cloud");
+    assert.match(await live.innerText("#assistant-status"), /Qwen/);
+    assert.equal(await live.inputValue("#assistant-budget"), "0");
+    await live.click("#assistant-close");
+    console.log("[PASS] Tab-scoped CPA, zero budget fallback, no key in browser storage");
+    await live.click('[data-car-mode="playback"]');
+    await live.waitForSelector("#clip-strip:visible");
+    console.log("[PASS] Freeze keeps both hand episodes, playback remains accessible");
+
+    // A failed local request must recover without a change in seat state or user action.
+    let attempts = 0;
+    await live.route("**/api/copilot/analyze", async route => {
+      const data = route.request().postDataJSON();
+      if (data.mode === "local" && !data.frame.driver_present && !data.frame.codriver_present) {
+        if (++attempts === 1) return route.fulfill({status: 503, json: {}});
+      }
+      return route.continue();
+    });
+    await live.click('[data-clip-id="empty"]');
+    await live.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("空"), null, { timeout: 5500 });
+    assert.equal(attempts, 2);
+    assert.ok(await live.isEnabled("#copilot-open"));
+    console.log("[PASS] Local copilot recovers from 503 on an unchanged frame");
+
+    // 校验主舞台一键开启「自动解读」、孪生视口全息浮层卡零位移弹出，以及弹窗内双席快照卡 + 多轮对话历史流 + 智能追问胶囊
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "false");
+    await live.click("#btn-stage-auto-ai");
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "true");
+    await live.click("#btn-stage-auto-ai");
+    assert.equal(await live.getAttribute("#btn-stage-auto-ai", "aria-pressed"), "false");
+
+    await live.click('[data-clip-id="driver-gesture"]');
+    await live.waitForFunction(() => !document.querySelector("#copilot-open").disabled);
+    await live.click("#copilot-open");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.locator("#assistant-seat-cards .seat-mini-card").count(), 2);
+    assert.equal(await live.locator("#assistant-pipeline .pipeline-step").count(), 3);
+    await live.waitForSelector("#assistant-followups .followup-chip:visible");
+    const firstQ = await live.innerText("#assistant-question");
+    await live.locator("#assistant-followups .followup-chip").first().click();
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.equal(await live.locator("#assistant-chat-stream .chat-prev-turn").count(), 1);
+    assert.match(await live.innerText("#assistant-chat-stream"), new RegExp(firstQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 4)));
+    await live.click("#assistant-close");
+    // 验证车载屏底部免弹窗快捷追问按钮直接在 #car-copilot-readout 渲染回答且不弹出遮挡对话框
+    await live.click('.car-ask-btn[data-car-ask-mode="review"]');
+    await live.waitForFunction(() => (document.querySelector("#car-copilot-readout")?.textContent || "").includes("[刚才发生了什么？]"));
+    assert.equal(await live.evaluate(() => document.querySelector("#cabin-assistant").open), false);
+    console.log("[PASS] Stage auto-AI toggle, dual-seat cards, 3-tier pipeline, inline car quick-ask and multi-turn visible chat stream verified");
 
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");
