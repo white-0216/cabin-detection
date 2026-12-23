@@ -69,6 +69,106 @@
   let visionSending = false, visionBusy = false, visionOff = Promise.resolve();
   const consent = el("vision-consent"), trial = el("vision-trial"), once = el("vision-once");
   const visionResult = el("vision-result");
+  const visionDash = { state: "idle", hits: new Set(), meta: "", summary: "" };
+
+  function syncFullArmButton() {
+    const armBtn = el("btn-web-full-arm");
+    if (!armBtn) return;
+    const llmOn = Boolean(qaConfigured && copilotToken !== "offline");
+    const autoOn = llmOn && autoRemaining > 0;
+    const visOn = Boolean(playbackReview?.auto || visionMode === "auto");
+    const fullyArmed = autoOn && visOn;
+    armBtn.dataset.armed = String(fullyArmed);
+    armBtn.textContent = fullyArmed
+      ? "✓ 主动介入 + 全局视觉复核已全开"
+      : (autoOn ? "⚡ 主动介入已开 · 点此开启全局视觉复核" : "⚡ 一键点亮主动介入 + 全局视觉复核");
+  }
+
+  function refreshVisionDashboards() {
+    const inCam = state.carMode === "camera";
+    const llmReady = Boolean(qaConfigured && !copilotToken);
+    const camReady = inCam && visionAvailable && state.liveRunning && llmReady;
+    const vidReady = !inCam && Boolean(state.currentClip?.vision_marks) && liveImg.hidden && !cueLoading && llmReady;
+    const armed = inCam ? Boolean(visionMode) : Boolean(playbackReview.auto || playbackReview.running);
+    const autoArmed = inCam ? visionMode === "auto" : Boolean(playbackReview.auto);
+    const busyNow = inCam ? (visionBusy || visionSending) : Boolean(playbackReview.running);
+    const effState = visionDash.state !== "idle" ? visionDash.state : (autoArmed ? "armed" : "idle");
+
+    document.querySelectorAll("#car-behavior-grid .behavior-pill, #web-behavior-tags .behavior-pill").forEach((pill) => {
+      const b = pill.dataset.behavior;
+      pill.dataset.armed = String(autoArmed);
+      pill.dataset.hit = String(visionDash.hits.has(b));
+    });
+
+    const carDeck = el("car-vision-deck");
+    if (carDeck) {
+      carDeck.dataset.state = effState;
+      const tBtn = el("btn-car-vision-toggle");
+      const oBtn = el("btn-car-vision-once");
+      if (tBtn) {
+        tBtn.setAttribute("aria-pressed", String(armed));
+        tBtn.disabled = inCam ? visionSending : false;
+        if (!llmReady) {
+          tBtn.textContent = "需先开大模型";
+        } else if (inCam) {
+          tBtn.textContent = visionMode === "auto" ? "自动复核 · 开" : (visionMode ? "取消复核" : "开启视觉复核");
+        } else {
+          tBtn.textContent = playbackReview.auto ? "全局复核 · 开" : (playbackReview.running ? "停止等待" : "开启视觉复核");
+        }
+      }
+      if (oBtn) {
+        oBtn.hidden = !(autoArmed && (camReady || vidReady));
+        oBtn.disabled = busyNow;
+      }
+      if (el("car-vision-meta")) {
+        el("car-vision-meta").textContent = visionDash.meta || (
+          !llmReady ? "当前为纯本地规则模式 · 开启大模型后可用" :
+          autoArmed ? (inCam ? "实时摄像头双帧巡检中 (≥8s 节流)" : "全局视频双帧巡检已激活 · 跨片保持") :
+          "待开启授权 · 候选姿态自动触发 (≥8s 节流)"
+        );
+      }
+      if (el("car-vision-summary")) {
+        el("car-vision-summary").textContent = visionDash.summary || (
+          autoArmed
+            ? "正在监测手靠耳侧、手靠口鼻、持续低头、抬手与单手握盘候选动作，命中后自动联动右侧 AI 解读。"
+            : "双帧间隔 0.35s 裁剪主驾区并遮罩副驾隐私 · 支持七类分心行为千问多模态复核并写入复盘时间轴。"
+        );
+      }
+    }
+
+    const webTier = el("web-tier-vision");
+    if (webTier) {
+      webTier.dataset.state = effState;
+      const wPill = el("web-vision-pill");
+      const wBtn = el("btn-web-vision-toggle");
+      if (wPill) {
+        wPill.dataset.tone = effState === "match" ? "gold" : (autoArmed ? "teal" : "");
+        wPill.textContent = visionDash.meta || (
+          !llmReady ? "模型已关" :
+          busyNow ? "千问识图中…" :
+          autoArmed ? "全局巡检中" : "待开启"
+        );
+      }
+      if (wBtn) {
+        wBtn.hidden = !vidReady && !camReady;
+        wBtn.setAttribute("aria-pressed", String(armed));
+        wBtn.textContent = autoArmed ? "全局复核 · 开" : (armed ? "停止等待" : "开启全局复核");
+      }
+      if (el("web-vision-desc") && (visionDash.summary || !autoArmed)) {
+        el("web-vision-desc").textContent = visionDash.summary ||
+          "时间轴青色标记为姿态候选触发点；开启全局复核后切换任意实测片段均持续生效，自动截取 0.35s 双帧送检千问视觉。";
+      }
+    }
+    syncFullArmButton();
+  }
+
+  function clearVisionDashState() {
+    visionDash.state = "idle";
+    visionDash.hits.clear();
+    visionDash.meta = "";
+    visionDash.summary = "";
+    refreshVisionDashboards();
+  }
 
   async function visionRequest(action) {
     const response = await apiFetch("/api/device/vision", {
@@ -89,6 +189,7 @@
     trial.textContent = visionMode === "auto" ? "视觉复核 · 开" : visionMode ? "取消复核" : "视觉复核 · 关";
     once.hidden = !visible || visionMode !== "auto";
     once.disabled = visionBusy || visionSending;
+    refreshVisionDashboards();
   }
 
   function endVision(keepResult = false) {
@@ -99,16 +200,28 @@
     if (visionMode || visionSending) visionOff = visionRequest("off").catch(() => false);
     visionMode = "";
     visionBusy = visionSending = false;
-    if (!keepResult) visionResult.hidden = true;
+    if (!keepResult) {
+      visionResult.hidden = true;
+      clearVisionDashState();
+    }
     syncVision();
   }
 
-  function showVision(text, status) {
+  function showVision(text, status, metaOverride = "", hitLabels = null) {
     if (visionResult.textContent !== text) {
       visionResult.textContent = text;
       visionResult.dataset.state = status;
     }
     visionResult.hidden = false;
+    visionDash.state = status || "idle";
+    if (Array.isArray(hitLabels)) {
+      visionDash.hits = new Set(hitLabels);
+    } else if (status === "error") {
+      visionDash.hits.clear();
+    }
+    if (metaOverride) visionDash.meta = metaOverride;
+    visionDash.summary = text;
+    refreshVisionDashboards();
   }
 
   function renderVision(v) {
@@ -122,17 +235,31 @@
     const frame = v.seq ? " · #" + v.seq : "";
     const time = Number.isFinite(v.ms) ? " · " + durationText(v.ms) : "";
     let text;
-    if (v.state === "match") text = "上次千问视觉 · 疑似" + v.labels.join("、") + frame + time;
-    else if (v.state === "unclear") text = v.detail || ("千问视觉 · 无法确认" + frame + time);
-    else if (v.state === "error") text = (time ? "千问视觉失败" + time : "本地复核未完成") + " · " + v.detail;
-    else if (v.state === "loading") text = "千问视觉 · 正在复核" + frame;
-    else if (v.state === "sampling") text = "本地采样 · " + v.reason + frame;
-    else text = "本地观察 · " + (!v.present ? "等待主驾入镜" : v.candidate || "等待动作");
+    let meta = "";
+    if (v.state === "match") {
+      text = "上次千问视觉 · 疑似" + v.labels.join("、") + frame + time;
+      meta = "Qwen3.7-Flash" + frame + time;
+    } else if (v.state === "unclear") {
+      text = v.detail || ("千问视觉 · 无法确认" + frame + time);
+      meta = "千问视觉 · 未确认" + time;
+    } else if (v.state === "error") {
+      text = (time ? "千问视觉失败" + time : "本地复核未完成") + " · " + v.detail;
+      meta = "复核异常" + time;
+    } else if (v.state === "loading") {
+      text = "千问视觉 · 正在复核" + frame;
+      meta = "Qwen3.7 识图中" + frame;
+    } else if (v.state === "sampling") {
+      text = "本地采样 · " + v.reason + frame;
+      meta = "双帧采集中 · " + v.reason;
+    } else {
+      text = "本地观察 · " + (!v.present ? "等待主驾入镜" : v.candidate || "等待动作");
+      meta = visionMode === "auto" ? "自动巡检中" : "等待主驾动作";
+    }
     if (v.auto && !busy && v.state !== "idle") {
       if (v.cooldown) text += " · " + v.cooldown + " 秒后可自动复核";
       else if (!v.present) text += " · 等待主驾";
     }
-    showVision(text, v.state);
+    showVision(text, v.state, meta, v.state === "match" ? v.labels : null);
     if (visionMode === "once" && ["match", "unclear", "error"].includes(v.state)) endVision(true);
   }
 
@@ -187,17 +314,18 @@
   function syncVideoReview() {
     const visible = Boolean(state.currentClip?.vision_marks && state.carMode !== "camera" && liveImg.hidden && !cueLoading);
     el("video-vision").hidden = !visible;
-    el("twin-caption").hidden = visible;
     videoTrial.setAttribute("aria-pressed", String(playbackReview.auto));
     videoTrial.textContent = playbackReview.auto ? "全局复核 · 开" : "视觉复核 · 关";
     videoTrial.title = playbackReview.auto ? "本页切换视频后继续自动复核，点击关闭" : "选择仅本次复核或全局自动复核";
     videoOnce.hidden = !playbackReview.auto;
     videoOnce.disabled = Boolean(playbackReview.running);
     if (!playbackReview.auto && playbackReview.running) videoTrial.textContent = "停止等待";
+    refreshVisionDashboards();
   }
 
   function stopVideoReview() {
     playbackReview.auto = false;
+    clearVisionDashState();
     cancelVideoRequest();
   }
 
@@ -207,6 +335,7 @@
     playbackReview.lastIndex = -1;
     playbackReview.marker = 0;
     playbackReview.lastSent = -Infinity;
+    clearVisionDashState();
     cancelVideoRequest();
   }
 
@@ -215,7 +344,10 @@
     playbackReview.running = null;
     playbackReview.resume = false;
     if (consent.open && consent.dataset.source === "video") consent.close();
-    if (liveImg.hidden) visionResult.hidden = true;
+    if (liveImg.hidden) {
+      visionResult.hidden = true;
+      if (!playbackReview.auto) clearVisionDashState();
+    }
     syncVideoReview();
   }
 
@@ -230,7 +362,8 @@
       v.detail || "未能确认具体行为";
     const provider = (reused ? "复用记录 · " : "") + (Number.isFinite(v.ms)
       ? "千问视觉 · " + durationText(v.ms) : v.kind === "vision" ? "千问视觉记录" : "本地检查");
-    showVision(provider + " · " + formatSec(v.start) + " · #" + v.seq + " · " + status, v.state);
+    const meta = (reused ? "复用 · " : "") + (Number.isFinite(v.ms) ? "Qwen3.7 · " + durationText(v.ms) : "Qwen3.7 视觉") + " · #" + v.seq;
+    showVision(provider + " · " + formatSec(v.start) + " · #" + v.seq + " · " + status, v.state, meta, v.state === "match" ? v.labels : []);
   }
 
   async function reviewVideo(index, manual) {
@@ -253,7 +386,7 @@
     const started = performance.now();
     r.lastSent = started;
     syncVideoReview();
-    showVision("千问视觉 · 正在复核 " + formatSec(frame.time) + " 的主驾画面", "loading");
+    showVision("千问视觉 · 正在复核 " + formatSec(frame.time) + " 的主驾画面", "loading", "Qwen3.7 识图中 · " + formatSec(frame.time));
     const timeout = setTimeout(() => ctrl.abort(), 25000);
     try {
       const response = await apiFetch("/api/video/vision", {
@@ -329,13 +462,50 @@
     openVisionDialog(true);
   };
   videoOnce.onclick = () => reviewVideo(state.currentFrameIdx, true);
+  if (el("btn-car-vision-toggle")) {
+    el("btn-car-vision-toggle").addEventListener("click", () => {
+      if (!qaConfigured || copilotToken) {
+        toast("请先打开「大模型 · 开」开关后再启用千问双帧视觉复核", "warning");
+        return;
+      }
+      if (state.carMode === "camera") {
+        if (trial.hidden) {
+          toast("请先等待实时摄像头首帧就绪后再开启视觉复核", "warning");
+          return;
+        }
+        trial.click();
+      } else {
+        if (el("video-vision").hidden) {
+          toast("当前服务端未开启视频视觉复核功能", "warning");
+          return;
+        }
+        videoTrial.click();
+      }
+    });
+  }
+  if (el("btn-car-vision-once")) {
+    el("btn-car-vision-once").addEventListener("click", () => {
+      if (state.carMode === "camera") once.click();
+      else videoOnce.click();
+    });
+  }
+  if (el("btn-web-vision-toggle")) {
+    el("btn-web-vision-toggle").addEventListener("click", () => {
+      if (!qaConfigured || copilotToken) {
+        toast("请先打开上方「大模型 · 开」开关以启用千问双帧视觉复核", "warning");
+        return;
+      }
+      if (state.carMode === "camera" && !liveImg.hidden && !trial.hidden) trial.click();
+      else if (!el("video-vision").hidden) videoTrial.click();
+    });
+  }
   function chooseReview(action) {
     if (consent.dataset.source !== "video") return startVision(action);
     consent.close();
     if (action === "once") return reviewVideo(state.currentFrameIdx, true);
     playbackReview.auto = true;
     syncVideoReview();
-    showVision("全局复核已开启 · 切换视频后继续检测主驾动作", "idle");
+    showVision("全局复核已开启 · 切换视频后继续检测主驾动作", "idle", "全局巡检中 · 跨片保持", []);
     if (playbackReview.resume) video.play().catch(() => {});
   }
 
@@ -688,6 +858,13 @@
     (clip.belt_intervals || []).forEach((iv) => addSeg(iv.start_time, iv.end_time, "belt_warn"));
     activeHandIntervals(clip).forEach((iv) => addSeg(iv.start_time, iv.end_time, "hand_alert"));
     (state.gtIntervals || []).forEach((iv) => addSeg(iv.start, iv.end, "gt_hand"));
+    const vMarks = clip.vision_marks && clip.vision_marks[Number(state.flipSeats)];
+    if (Array.isArray(vMarks) && clip.frames) {
+      vMarks.forEach((mIdx) => {
+        const mf = clip.frames[mIdx];
+        if (mf) addSeg(Math.max(0, mf.time - 0.12), Math.min(dur, mf.time + 0.30), "vision_mark");
+      });
+    }
   }
 
   function renderAlertJumpPills() {
@@ -718,6 +895,27 @@
       });
       box.appendChild(btn);
     });
+    const vMarks = clip.vision_marks && clip.vision_marks[Number(state.flipSeats)];
+    if (Array.isArray(vMarks) && clip.frames) {
+      vMarks.slice(0, 2).forEach((mIdx) => {
+        const mf = clip.frames[mIdx];
+        if (!mf) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "jump-pill";
+        btn.dataset.level = "vision";
+        btn.title = "跳转至千问双帧多模态视觉复核候选触发时刻";
+        btn.textContent = `◈ 视觉候选 ${formatSec(mf.time)} ↗`;
+        btn.addEventListener("click", () => {
+          exitLiveSnapshotView();
+          seekToFrameIndex(mIdx);
+          if (playbackReview.auto && !playbackReview.running) {
+            reviewVideo(mIdx, true);
+          }
+        });
+        box.appendChild(btn);
+      });
+    }
   }
 
   function seekToFrameIndex(targetIdx) {
@@ -829,19 +1027,24 @@
     sel.innerHTML = "";
 
     state.clips.forEach((c) => {
+      const isVisionShowcase = c.source === "uploaded" || /^up_team_|手机|贴耳|喝水|饮水|托头|进食|吸烟/.test(`${c.id} ${c.title}`);
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "clip-chip";
       btn.dataset.clipId = c.id;
+      btn.dataset.clipGroup = isVisionShowcase ? "vision" : "baseline";
       btn.dataset.active = String(state.currentClip && state.currentClip.id === c.id);
-      const dot = c.hand_alert_count > 0 ? '<span class="clip-chip-dot" title="含危险手势告警区间"></span>' : "";
-      btn.innerHTML = `${dot}<span>${c.title}</span><span style="opacity:0.62;font-family:var(--tanwei-font-mono);">${c.duration}s</span>`;
+      const dot = c.hand_alert_count > 0
+        ? '<span class="clip-chip-dot" title="含危险手势告警区间"></span>'
+        : (isVisionShowcase ? '<span class="clip-chip-dot" data-kind="vision" title="含千问多模态视觉复核候选点"></span>' : "");
+      const vBadge = isVisionShowcase ? '<span class="clip-vision-tag">视觉</span>' : "";
+      btn.innerHTML = `${dot}<span>${escHtml(c.title)}</span>${vBadge}<span style="opacity:0.62;font-family:var(--tanwei-font-mono);">${c.duration}s</span>`;
       btn.addEventListener("click", () => selectClip(c.id));
       strip.appendChild(btn);
 
       const opt = document.createElement("option");
       opt.value = c.id;
-      opt.textContent = `${c.title} (${c.duration}s · ${c.frame_count}帧)`;
+      opt.textContent = `${isVisionShowcase ? "[千问视觉] " : ""}${c.title} (${c.duration}s · ${c.frame_count}帧)`;
       sel.appendChild(opt);
     });
   }
@@ -939,6 +1142,14 @@
     if (!clip) return;
     const evs = state.playbackEvents;
     if (!evs.length) {
+      const vMarks = clip.vision_marks && clip.vision_marks[Number(state.flipSeats)];
+      if (Array.isArray(vMarks) && vMarks.length) {
+        const nextMark = vMarks.find((idx) => idx > state.currentFrameIdx) ?? vMarks[0];
+        exitLiveSnapshotView();
+        seekToFrameIndex(nextMark);
+        if (playbackReview.auto && !playbackReview.running) reviewVideo(nextMark, true);
+        return;
+      }
       toast("当前片段全程平稳无告警区间", "info");
       return;
     }
@@ -993,12 +1204,44 @@
   let cueLoading = false;
   let cueState;
   let stageBriefSeq = 0;
+  let carInlineSeq = 0;
+  let carInlinePinned = false;
   let lastBroadcastText = "";
 
   function syncStageCopilotButtons(disabled) {
     askButton.disabled = disabled;
     if (el("btn-stage-open-qa")) el("btn-stage-open-qa").disabled = disabled;
     if (el("btn-stage-ai-brief")) el("btn-stage-ai-brief").disabled = disabled;
+    if (el("btn-car-open-full-qa")) el("btn-car-open-full-qa").disabled = disabled;
+    document.querySelectorAll(".car-ask-btn[data-car-ask-mode], .web-demo-chip").forEach((b) => {
+      b.disabled = disabled;
+    });
+  }
+
+  function syncCopilotDashboards({ route = "local", cloudText = "", guardText = "", timing = "", readout = "", forceReadout = false }) {
+    const deck = el("car-copilot-deck");
+    const strip = el("car-route-strip");
+    if (deck) deck.dataset.route = route;
+    if (strip) strip.dataset.route = route;
+    if (cloudText && el("car-route-cloud")) el("car-route-cloud").textContent = cloudText;
+    if (guardText && el("car-route-guard")) el("car-route-guard").textContent = guardText;
+    if (timing && el("car-copilot-timing")) el("car-copilot-timing").textContent = timing;
+    if (readout && el("car-copilot-readout") && (forceReadout || !carInlinePinned)) {
+      el("car-copilot-readout").textContent = readout;
+    }
+    const webLlm = el("web-tier-llm");
+    if (webLlm) {
+      webLlm.dataset.route = route;
+      const pill = el("web-llm-pill");
+      if (pill) {
+        pill.dataset.tone = route === "qwen" ? "teal" : (route === "cpa" || route === "fallback" ? "gold" : "");
+        if (timing && route !== "local") pill.textContent = timing;
+        else if (cloudText) pill.textContent = cloudText.replace(/^②\s*/, "");
+      }
+      if (readout && forceReadout && el("web-llm-desc")) {
+        el("web-llm-desc").textContent = readout;
+      }
+    }
   }
 
   function speakOnDemand(text) {
@@ -1008,16 +1251,16 @@
     }
     if (window.speechSynthesis.speaking) {
       window.speechSynthesis.cancel();
-      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "▸ 播报";
       return;
     }
     const content = (text || lastBroadcastText || el("copilot-label")?.textContent || "").trim();
     if (!content) return;
     const utter = new SpeechSynthesisUtterance(content);
     utter.lang = "zh-CN";
-    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "⏹ 停止";
+    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "■ 停止";
     utter.onend = utter.onerror = () => {
-      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "▸ 播报";
     };
     window.speechSynthesis.speak(utter);
   }
@@ -1037,6 +1280,17 @@
     if (text && stateName !== "loading") {
       lastBroadcastText = text;
     }
+    const isCpa = /CPA/.test(model) || /CPA/.test(latency);
+    const route = stateName === "ok" ? (isCpa ? "cpa" : "qwen") : (stateName === "fallback" ? "fallback" : "qwen");
+    carInlinePinned = stateName !== "idle";
+    syncCopilotDashboards({
+      route,
+      cloudText: stateName === "loading" ? "② 云端研判中…" : (stateName === "ok" ? `② ${isCpa ? "CPA 备用" : "Qwen3.7"}` : "② 云端回退"),
+      guardText: stateName === "ok" ? "③ 事实核验 ✓" : "③ 本地兜底 ✓",
+      timing: latency || (stateName === "loading" ? "请求中…" : ""),
+      readout: text ? `${model}：${text}` : "",
+      forceReadout: true
+    });
   }
 
   function hideTwinHud() {
@@ -1050,13 +1304,15 @@
 
   function resetCue() {
     if (panel.open) panel.close();
+    ++carInlineSeq;
+    carInlinePinned = false;
     clearIntervention();
     syncStageCopilotButtons(true);
     ++analysisRequest;
     clearTimeout(cueState?.retryTimer);
     cueState = null;
     window.speechSynthesis?.cancel();
-    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+    if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "▸ 播报";
     if (el("voice-strip")) el("voice-strip").dataset.risk = "normal";
     for (const id of ["copilot-label", "copilot-voice", "copilot-provider"]) el(id).textContent = "";
   }
@@ -1113,9 +1369,10 @@
     if (!manual && key === s.key) return;
     clearTimeout(s.retryTimer);
     if (risk !== s.risk) {
+      carInlinePinned = false;
       if (!s.visualAlert) clearIntervention();
       window.speechSynthesis?.cancel();
-      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
+      if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "▸ 播报";
     }
     // An ending episode can change the risk set without starting a new alert.
     s.pendingAlert = [...s.active.values()].some(e => !s.announced?.has(e));
@@ -1182,9 +1439,32 @@
         else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label, res.fallback_label);
       }
       const provBadge = el("copilot-provider");
+      const localElapsed = durationText(performance.now() - started);
       provBadge.dataset.tier = "local";
-      provBadge.textContent = "本地规则 · 请求 " + durationText(performance.now() - started);
+      provBadge.textContent = "本地规则 · 请求 " + localElapsed;
       provBadge.title = "当前提醒由本地规则生成，耗时包含网络往返";
+      if (el("web-edge-latency")) el("web-edge-latency").textContent = "本地规则 · " + localElapsed;
+      if (el("web-edge-desc")) {
+        const reasonSummary = (res.reasons || []).slice(0, 3).join(" · ");
+        el("web-edge-desc").textContent = reasonSummary
+          ? `${res.risk_label || "态势平稳"}：${reasonSummary}`
+          : "在位检出 · 安全带 7 帧加权三态锁止 · 0.25s 离盘门控与刚体防抖骨骼实时运行中。";
+      }
+      if (!carInlinePinned) {
+        const llmOn = Boolean(res.qa_configured && copilotToken !== "offline");
+        const localReadout = [
+          res.risk_label || "座舱态势平稳",
+          res.voice_prompt ? `播报“${res.voice_prompt}”` : ((res.reasons || [])[0] || "双席姿态与安全带伴随监测正常"),
+          (res.actions || [])[0] || "可点下方按钮免弹窗实时追问"
+        ].filter(Boolean).join(" · ");
+        syncCopilotDashboards({
+          route: "local",
+          cloudText: llmOn ? `② ${(res.model_label || "Qwen3.7").split("·").pop().trim()} 待命` : "② 云模型已关",
+          guardText: "③ 本地规则直出",
+          timing: "本地 " + localElapsed,
+          readout: localReadout
+        });
+      }
       const voice = el("copilot-voice");
       voice.dataset.idleHint = (!frame.driver_present && !frame.codriver_present)
         ? "前排空座低功耗巡检中 · 乘员入座或触发告警时自动介入"
@@ -1453,6 +1733,74 @@
     }
   }
 
+  async function askCarConsoleInline(qMode, qText = "") {
+    const live = !liveImg.hidden;
+    const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
+    if (!frame || !cueState) return;
+    const seq = ++carInlineSeq;
+    const started = performance.now();
+    carInlinePinned = true;
+    const labelQ = qText || (qMode === "review" ? "刚才发生了什么？" : "当前风险优先级");
+    const flip = !live && state.flipSeats;
+    const events = cueState.events.slice(-5).map((e) => ({ ...e }));
+    const llmOn = Boolean(qaConfigured && copilotToken !== "offline");
+    syncCopilotDashboards({
+      route: llmOn ? "qwen" : "local",
+      cloudText: llmOn ? "② 云端解析中…" : "② 纯本地核算",
+      guardText: "③ 检索证据中",
+      timing: "处理中…",
+      readout: `[问：${labelQ}] 正在核对前排双席遥测与历史事件时间轴…`,
+      forceReadout: true
+    });
+    try {
+      const resp = await apiFetch("/api/copilot/analyze", {
+        signal: AbortSignal.timeout(20000),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: qMode,
+          question: qText,
+          frame,
+          flip_seats: flip,
+          recent_events: events,
+          timeline: timelineEnabled ? cueState.events.map((e) => ({ ...e })) : undefined,
+          ...visualEvidence(live ? cueState.visionRefs : videoReferences(), live ? undefined : state.currentClip?.id)
+        })
+      });
+      if (!resp.ok) throw Error("inline-qa");
+      const result = await resp.json();
+      if (seq !== carInlineSeq) return;
+      const timing = receipt(result, started);
+      const a = result.assistant || {};
+      const okModel = a.source === "model" && a.validation === "ok";
+      const isLocalFast = a.validation === "local";
+      const used = responseModel(result);
+      const isCpa = Boolean(result.fallback_reason) || /CPA/.test(used);
+      const route = okModel ? (isCpa ? "cpa" : "qwen") : (isLocalFast || !llmOn ? "local" : "fallback");
+      const ans = a.answer || el("copilot-label")?.textContent || "当前座舱态势平稳。";
+      lastBroadcastText = ans;
+      syncCopilotDashboards({
+        route,
+        cloudText: okModel ? `② ${used}` : (isLocalFast ? "② 本地事实直答" : "② 自动回退"),
+        guardText: okModel ? "③ 事实核验 ✓" : "③ 本地依据 ✓",
+        timing: attemptTimes(result) || timing.replace(/^总耗时\s*/, ""),
+        readout: `[${labelQ}] ${ans}`,
+        forceReadout: true
+      });
+    } catch (_) {
+      if (seq === carInlineSeq) {
+        syncCopilotDashboards({
+          route: "fallback",
+          cloudText: "② 连接超时",
+          guardText: "③ 本地兜底 ✓",
+          timing: durationText(performance.now() - started),
+          readout: `[${labelQ}] 云端暂未响应，当前本地判定：${el("copilot-label")?.textContent || "态势平稳"}`,
+          forceReadout: true
+        });
+      }
+    }
+  }
+
   // This panel reads a snapshot. Its responses never update the alert or TTS.
   const askButton = document.createElement("button");
   askButton.id = "copilot-open";
@@ -1464,6 +1812,12 @@
   placeAssistantButton(askButton);
 
   if (el("btn-stage-open-qa")) el("btn-stage-open-qa").addEventListener("click", () => askButton.click());
+  if (el("btn-car-open-full-qa")) el("btn-car-open-full-qa").addEventListener("click", () => askButton.click());
+  document.querySelectorAll(".car-ask-btn[data-car-ask-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      askCarConsoleInline(btn.dataset.carAskMode || "review", btn.dataset.carAskQ || "");
+    });
+  });
   if (el("btn-stage-ai-brief")) el("btn-stage-ai-brief").addEventListener("click", triggerStageAiBrief);
   if (el("btn-stage-tts")) el("btn-stage-tts").addEventListener("click", () => speakOnDemand());
   if (el("btn-hud-speak")) el("btn-hud-speak").addEventListener("click", () => speakOnDemand(el("twin-ai-text")?.textContent));
@@ -1481,7 +1835,7 @@
       </svg>
       <div><h2 id="assistant-name">座舱 AI 问答与多轮复盘</h2><small id="assistant-source"></small></div>
       <span id="assistant-status" role="status"></span>
-      <button class="ctrl-btn" id="assistant-sync-now" type="button" title="抓取最新一帧画面与事件快照">🔄 同步最新帧</button>
+      <button class="ctrl-btn" id="assistant-sync-now" type="button" title="抓取最新一帧画面与事件快照">↻ 同步最新帧</button>
       <button class="ctrl-btn" id="assistant-close" type="button">关闭</button>
     </header>
     <div class="assistant-content">
@@ -1523,7 +1877,7 @@
             <b id="assistant-origin"></b>
             <span class="assistant-meta-right">
               <small id="assistant-time"></small>
-              <button type="button" id="assistant-speak-ans" class="assistant-mini-btn" title="语音播报本条回答">🔊 播报</button>
+              <button type="button" id="assistant-speak-ans" class="assistant-mini-btn" title="语音播报本条回答">▸ 播报</button>
             </span>
           </div>
           <p id="assistant-answer"></p>
@@ -1920,6 +2274,7 @@
         ? (autoRemaining >= 99 ? "⚡ 主动介入 · 开" : `⚡ 主动介入 · ${autoRemaining}次`)
         : "⚡ 主动介入 · 关";
     }
+    syncFullArmButton();
   }
   el("assistant-budget").onchange = event => {
     clearIntervention();
@@ -1985,6 +2340,11 @@
     if (!brief || !configured) autoRemaining = 0;
     updateAutoBudget();
     syncStageCopilotButtons(false);
+    if (el("web-llm-pill") && (!carInlinePinned || !configured)) {
+      el("web-llm-pill").dataset.tone = configured ? "teal" : "";
+      el("web-llm-pill").textContent = configured ? `${label} 在线` : "纯本地规则";
+    }
+    refreshVisionDashboards();
   }
 
   function fallbackReason(status) {
@@ -2196,7 +2556,7 @@
     const live = !liveImg.hidden;
     const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
     if (!frame || !cueState) return false;
-    el("assistant-sync-now").textContent = "🔄 同步最新帧";
+    el("assistant-sync-now").textContent = "↻ 同步最新帧";
     snapshot = {
       frame,
       live,
@@ -2209,7 +2569,7 @@
     };
     return true;
   }
-  function selectEvidence(synthetic) {
+  function selectEvidence(synthetic, initMode = "", initQuestion = "") {
     clearConversation();
     el("assistant-video").textContent = snapshot.live ? "摄像头快照" : "视频回放";
     el("assistant-video").setAttribute("aria-pressed", String(!synthetic));
@@ -2219,7 +2579,11 @@
     for (const key of ["label","facts","actions"]) el("assistant-" + key).textContent = "—";
     const targetFrame = synthetic ? (sample?.frame || { driver_present: true, driver_hand_raised: true, driver_hand_side: "left", driver_belt_status: "fastened", codriver_present: true, codriver_belt_status: "waist_only" }) : snapshot.frame;
     renderSeatCards(targetFrame, synthetic ? false : snapshot.flip_seats);
-    ask(synthetic ? ((qaConfigured && copilotToken !== "offline") ? "brief" : "explain") : "review");
+    if (initMode) {
+      ask(initMode, initQuestion);
+    } else {
+      ask(synthetic ? ((qaConfigured && copilotToken !== "offline") ? "brief" : "explain") : "review");
+    }
   }
 
   if (el("assistant-sync-now")) {
@@ -2231,7 +2595,7 @@
     };
   }
 
-  askButton.onclick = () => {
+  function openAssistantDialog(initMode = "", initQuestion = "") {
     const live = !liveImg.hidden;
     if (!cueState || cueLoading || !captureAssistantSnapshot()) return;
     if (!live) video.pause();
@@ -2251,10 +2615,42 @@
     panel.querySelectorAll("[data-ask]").forEach(btn => btn.hidden = !(simulated || unified));
     renderStats();
     for (const detail of panel.querySelectorAll("details")) detail.open = false;
-    panel.showModal();
+    if (!panel.open) panel.showModal();
     panel.querySelector(".assistant-content").scrollTop = 0;
-    selectEvidence(false);
-  };
+    selectEvidence(false, initMode, initQuestion);
+  }
+
+  askButton.onclick = () => openAssistantDialog();
+  document.querySelectorAll(".web-demo-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      openAssistantDialog(chip.dataset.webQMode || "review", chip.dataset.webQ || "");
+    });
+  });
+  if (el("btn-web-full-arm")) {
+    el("btn-web-full-arm").addEventListener("click", () => {
+      if (copilotToken === "offline" && sharedModel) {
+        switchCredential("", sharedModel.label, "已开启云端大模型，主动介入已就绪。");
+      }
+      if (!qaConfigured || copilotToken === "offline") {
+        toast("当前服务端未配置共享云端大模型，保持本地规则守护", "warning");
+        return;
+      }
+      if (autoRemaining <= 0) {
+        autoRemaining = 99;
+        el("assistant-budget").value = "99";
+        for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
+        updateAutoBudget();
+      }
+      if (!el("video-vision").hidden && !playbackReview.auto) {
+        videoTrial.click();
+      } else if (state.carMode === "camera" && !trial.hidden && visionMode !== "auto") {
+        trial.click();
+      } else {
+        syncFullArmButton();
+        toast("主动告警介入与全局千问双帧视觉复核均已处于开启状态", "success");
+      }
+    });
+  }
   el("assistant-close").onclick = () => panel.close();
   panel.onclose = () => { ++assistantSeq; snapshot = null; secret.value = ""; };
   panel.onkeydown = event => event.stopPropagation();

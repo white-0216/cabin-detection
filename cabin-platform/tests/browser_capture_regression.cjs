@@ -296,6 +296,17 @@ srv.serve_forever()
     assert.equal(blocked, 0, "Playback switches must not cover added clips");
     await web.click('[data-clip-id="driver-gesture"].clip-chip');
     await web.waitForSelector("#video-review:visible");
+    // Web 完整端必须展示专属三级端云架构溯源坞 (#web-ai-dock)，且隐藏车载触控屏专属底部双舱台 (#car-ai-console)
+    assert.equal(await web.isVisible("#web-ai-dock"), true, "Web terminal should display #web-ai-dock");
+    assert.equal(await web.isVisible("#car-ai-console"), false, "Web terminal must hide #car-ai-console");
+    assert.equal(await web.locator("#web-ai-dock .web-arch-card").count(), 3);
+    assert.ok((await web.locator('#timeline-heat [data-kind="vision_mark"]').count()) >= 1, "Timeline should mark vision candidate timestamps");
+    const webPaneAlign = await web.evaluate(() => {
+      const l = document.querySelector("#viewport-frame").getBoundingClientRect().top;
+      const r = document.querySelector("#twin-frame").getBoundingClientRect().top;
+      return Math.abs(l - r);
+    });
+    assert.ok(webPaneAlign <= 0.5, `Left and right stage frames must align horizontally (diff=${webPaneAlign}px)`);
     await web.waitForSelector('#btn-stage-llm-switch[aria-checked="true"]');
     await web.click("#video-review");
     await web.waitForSelector("#video-privacy:visible");
@@ -773,8 +784,32 @@ srv.serve_forever()
         assert.equal(pos.top, positions[0].top, `${width}px gesture moved the camera view`);
         assert.ok(pos.singleLine && pos.overflow <= 1, `${width}px gesture wrapped or overflowed`);
       }
+      // 树莓派车载屏专属底部双舱工作台 (#car-ai-console) 必须在 1506×941 与 1280×800 均可见、满屏贴底且零纵向滚动溢出
+      const carConsoleFit = await live.evaluate(() => {
+        const c = document.querySelector("#car-ai-console");
+        const w = document.querySelector("#web-ai-dock");
+        const cr = c.getBoundingClientRect();
+        const lTop = document.querySelector("#viewport-frame").getBoundingClientRect().top;
+        const rTop = document.querySelector("#twin-frame").getBoundingClientRect().top;
+        const hitPills = [...document.querySelectorAll('#car-behavior-grid .behavior-pill[data-hit="true"]')].map(n => n.dataset.behavior);
+        return {
+          carVisible: getComputedStyle(c).display !== "none" && cr.height >= 80,
+          webHidden: getComputedStyle(w).display === "none",
+          scrollH: document.documentElement.scrollHeight,
+          innerH: window.innerHeight,
+          bottomGap: window.innerHeight - cr.bottom,
+          paneDiff: Math.abs(lTop - rTop),
+          pillCount: document.querySelectorAll("#car-behavior-grid .behavior-pill").length,
+          hitPills
+        };
+      });
+      assert.ok(carConsoleFit.carVisible && carConsoleFit.webHidden, `${width}x${height} car console visibility mismatch`);
+      assert.equal(carConsoleFit.pillCount, 7, "7 driver distraction behavior pills expected");
+      assert.ok(carConsoleFit.scrollH <= carConsoleFit.innerH + 1, `${width}x${height} overflowed vertically (${carConsoleFit.scrollH} > ${carConsoleFit.innerH})`);
+      assert.ok(carConsoleFit.bottomGap >= 4 && carConsoleFit.bottomGap <= 28, `${width}x${height} bottom space not filled cleanly (gap=${carConsoleFit.bottomGap}px)`);
+      assert.ok(carConsoleFit.paneDiff <= 0.5, `${width}x${height} dual stage panes misaligned by ${carConsoleFit.paneDiff}px`);
     }
-    console.log("[PASS] Gesture alerts keep the dual viewport fixed at 1280x800 and 1506x941");
+    console.log("[PASS] Gesture alerts and full-viewport Car AI Console fit cleanly at 1280x800 and 1506x941");
 
     // 校验「感知时序定位」与「板载功率 / 能效」跨位数剧烈变化（8ms/9.4fps/2.56W -> 32.4ms/29.8fps/4.77W -> 108.6ms/14.2fps/10.25W）时，CPU 高精与后续仪表 0.0px 不抖动且 1280×800 单行零溢出
     const tagRects = [];
@@ -867,6 +902,9 @@ srv.serve_forever()
     await live.waitForFunction(() => document.querySelector("#twin-ai-hud").textContent.includes("疑似手机贴耳"),
       null, {timeout:4000});
     assert.match(await live.innerText("#twin-ai-hud"), /单手握盘/);
+    const activeBehaviors = await live.locator('#car-behavior-grid .behavior-pill[data-hit="true"]').evaluateAll(
+      nodes => nodes.map(n => n.dataset.behavior).sort());
+    assert.deepEqual(activeBehaviors, ["单手握盘", "手机贴耳"]);
     assert.deepEqual(interventions, [1,3,3.1], "One visual pair gets just one intervention");
     console.log("[PASS] Two visual labels and duplicate SSE updates spend one explanation");
     await live.click("#btn-car-live-pause");
@@ -948,7 +986,11 @@ srv.serve_forever()
     assert.equal(await live.locator("#assistant-chat-stream .chat-prev-turn").count(), 1);
     assert.match(await live.innerText("#assistant-chat-stream"), new RegExp(firstQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 4)));
     await live.click("#assistant-close");
-    console.log("[PASS] Stage auto-AI toggle, dual-seat cards, 3-tier pipeline and multi-turn visible chat stream verified");
+    // 验证车载屏底部免弹窗快捷追问按钮直接在 #car-copilot-readout 渲染回答且不弹出遮挡对话框
+    await live.click('.car-ask-btn[data-car-ask-mode="review"]');
+    await live.waitForFunction(() => (document.querySelector("#car-copilot-readout")?.textContent || "").includes("[刚才发生了什么？]"));
+    assert.equal(await live.evaluate(() => document.querySelector("#cabin-assistant").open), false);
+    console.log("[PASS] Stage auto-AI toggle, dual-seat cards, 3-tier pipeline, inline car quick-ask and multi-turn visible chat stream verified");
 
     await live.close();
     console.log("[PASS] SSE coalesces the latest error and resumes on a fresh frame");

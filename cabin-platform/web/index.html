@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261223trace2" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261223dualui1" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -152,7 +152,7 @@
                 <span id="twin-ai-verify" class="twin-ai-verify">事实一致性核验 ✓</span>
                 <span id="twin-ai-latency" class="twin-ai-latency"></span>
                 <div class="twin-ai-actions">
-                  <button type="button" id="btn-hud-speak" class="twin-ai-btn" title="语音播报本次解读">🔊 播报</button>
+                  <button type="button" id="btn-hud-speak" class="twin-ai-btn" title="语音播报本次解读">▸ 播报</button>
                   <button type="button" id="btn-hud-followup" class="twin-ai-btn" data-primary="true">追问复盘 ↗</button>
                   <button type="button" id="btn-hud-close" class="twin-ai-close" title="收起浮层" aria-label="收起解读">×</button>
                 </div>
@@ -235,9 +235,111 @@
           <button id="btn-stage-llm-switch" type="button" class="ctrl-btn stage-llm-switch" role="switch" aria-checked="false" hidden title="一键开启或关闭云端大模型（关闭后退回纯本地规则，用于对比端云容错）">大模型 · 关</button>
           <button id="btn-stage-auto-ai" type="button" class="ctrl-btn stage-auto-pill" aria-pressed="false" hidden title="开启后：一旦检测到新危险动作或未系安全带，大模型自动主动介入并在右侧孪生舱弹出解读卡片">⚡ 主动介入 · 关</button>
           <button id="btn-stage-ai-brief" type="button" class="ctrl-btn" data-accent="aurum" disabled title="手动调用大模型立即解读当前画面态势">✨ AI 解读</button>
-          <button id="btn-stage-tts" type="button" class="ctrl-btn" title="朗读或停止当前座舱提醒与 AI 解读">🔊 播报</button>
+          <button id="btn-stage-tts" type="button" class="ctrl-btn" title="朗读或停止当前座舱提醒与 AI 解读">▸ 播报</button>
           <button id="btn-run-copilot" type="button" class="ctrl-btn" title="重新核对当前帧态势">刷新</button>
           <button id="btn-stage-open-qa" type="button" class="ctrl-btn stage-qa-shortcut" disabled>AI 问答与复盘</button>
+        </div>
+      </section>
+
+      <!-- 树莓派车载触控屏专属底部双舱态势工作台（充分利用 1280×800 / 0.85x 屏底空间，免弹窗直控七类视觉复核与快捷追问） -->
+      <section id="car-ai-console" class="car-ai-console" aria-label="车载端云多模态态势工作台">
+        <div class="car-console-card car-vision-deck" id="car-vision-deck" data-state="idle">
+          <div class="car-card-head">
+            <div class="car-card-title-group">
+              <span class="car-card-kicker">◈ 千问双帧视觉行为复核</span>
+              <span id="car-vision-meta" class="car-card-meta">待开启授权 · 候选姿态自动触发 (≥8s 节流)</span>
+            </div>
+            <div class="car-card-actions">
+              <button type="button" id="btn-car-vision-once" class="ctrl-btn car-touch-mini" hidden>立即复核</button>
+              <button type="button" id="btn-car-vision-toggle" class="ctrl-btn car-touch-mini" data-accent="aurum" aria-pressed="false">开启视觉复核</button>
+            </div>
+          </div>
+          <div id="car-behavior-grid" class="car-behavior-grid" aria-label="七类主驾分心行为监测矩阵">
+            <span class="behavior-pill" data-behavior="手机贴耳">手机贴耳</span>
+            <span class="behavior-pill" data-behavior="低头看手机">低头看手机</span>
+            <span class="behavior-pill" data-behavior="饮水">饮水</span>
+            <span class="behavior-pill" data-behavior="进食">进食</span>
+            <span class="behavior-pill" data-behavior="吸烟">吸烟</span>
+            <span class="behavior-pill" data-behavior="单手托头">单手托头</span>
+            <span class="behavior-pill" data-behavior="单手握盘">单手握盘</span>
+          </div>
+          <div id="car-vision-summary" class="car-vision-summary">双帧间隔 0.35s 裁剪主驾区并遮罩副驾隐私 · 命中结果自动同步右侧端云研判与复盘时间轴</div>
+        </div>
+
+        <div class="car-console-card car-copilot-deck" id="car-copilot-deck" data-route="local">
+          <div class="car-card-head">
+            <div class="car-card-title-group">
+              <span class="car-card-kicker">⚡ 端云协同副驾实时研判</span>
+              <div id="car-route-strip" class="car-route-strip" data-route="local">
+                <span class="route-node" data-node="edge">① 六模型 &lt;2ms</span>
+                <span class="route-sep">→</span>
+                <span class="route-node" data-node="cloud" id="car-route-cloud">② Qwen3.7 在线</span>
+                <span class="route-sep">→</span>
+                <span class="route-node" data-node="guard" id="car-route-guard">③ 本地事实核验</span>
+              </div>
+            </div>
+            <span id="car-copilot-timing" class="car-card-meta">实时就绪</span>
+          </div>
+          <div id="car-copilot-readout" class="car-copilot-readout">正在同步前排双席姿态、安全带三态与近期事件时间轴…</div>
+          <div class="car-quick-asks" aria-label="车载免弹窗触控快捷追问">
+            <button type="button" class="ctrl-btn car-ask-btn" data-car-ask-mode="review" data-car-ask-q="">刚才发生了什么？</button>
+            <button type="button" class="ctrl-btn car-ask-btn" data-car-ask-mode="explain" data-car-ask-q="">当前风险优先级</button>
+            <button type="button" class="ctrl-btn car-ask-btn" data-car-ask-mode="qa" data-car-ask-q="主驾抬手几次？有哪些视觉复核记录？">异常与复核统计</button>
+            <button type="button" class="ctrl-btn car-ask-btn" data-car-ask-mode="qa" data-car-ask-q="主驾在打电话吗？">打电话核验</button>
+            <button type="button" id="btn-car-open-full-qa" class="ctrl-btn car-ask-btn" data-accent="aurum">完整多轮问答 ↗</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 网页端演示专属：三级端云多模态协同透明溯源看板与一键答辩导览坞（仅在 Web 完整端显示） -->
+      <section id="web-ai-dock" class="web-ai-dock" aria-label="端云多模态协同实时链路与答辩导览">
+        <div class="web-dock-top">
+          <div class="web-dock-title-row">
+            <span class="web-dock-eyebrow">◈ 端云多模态协同架构实时溯源</span>
+            <span id="web-dock-subtitle" class="time-readout">前 5 段为双席六模型全场景基准 · 后 4 段为千问双帧多模态分心行为实测（看手机 / 贴耳通话 / 饮水 / 托头）</span>
+          </div>
+          <div class="web-dock-presets">
+            <button type="button" id="btn-web-full-arm" class="ctrl-btn web-arm-btn" data-accent="aurum">⚡ 一键点亮主动介入 + 全局视觉复核</button>
+            <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="review" data-web-q="">刚才发生了什么？</button>
+            <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="explain" data-web-q="">并发风险处置优先级</button>
+            <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="qa" data-web-q="主驾有哪些视觉复核记录？">查询千问视觉记录</button>
+            <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="qa" data-web-q="主驾在打电话吗？">打电话边界核验</button>
+          </div>
+        </div>
+        <div class="web-arch-grid">
+          <article class="web-arch-card" id="web-tier-edge" data-active="true">
+            <div class="web-arch-head">
+              <strong>① 本地六模型感知与确定性规则</strong>
+              <span id="web-edge-latency" class="web-arch-pill" data-tone="teal">&lt; 2 ms 实时兜底</span>
+            </div>
+            <p id="web-edge-desc" class="web-arch-desc">在位检出 · 安全带 7 帧加权三态锁止 · 0.25s 离盘门控与刚体防抖骨骼，断网或无密钥时 100% 零中断守护。</p>
+          </article>
+          <article class="web-arch-card" id="web-tier-vision" data-state="idle">
+            <div class="web-arch-head">
+              <strong>② Qwen3.7-Flash 双帧多模态行为复核</strong>
+              <div class="web-arch-actions">
+                <span id="web-vision-pill" class="web-arch-pill">待开启</span>
+                <button type="button" id="btn-web-vision-toggle" class="vision-btn web-mini-vision-btn" aria-pressed="false">开启全局复核</button>
+              </div>
+            </div>
+            <div id="web-behavior-tags" class="web-behavior-tags">
+              <span class="behavior-pill" data-behavior="手机贴耳">手机贴耳</span>
+              <span class="behavior-pill" data-behavior="低头看手机">低头看手机</span>
+              <span class="behavior-pill" data-behavior="饮水">饮水</span>
+              <span class="behavior-pill" data-behavior="进食">进食</span>
+              <span class="behavior-pill" data-behavior="吸烟">吸烟</span>
+              <span class="behavior-pill" data-behavior="单手托头">单手托头</span>
+              <span class="behavior-pill" data-behavior="单手握盘">单手握盘</span>
+            </div>
+            <p id="web-vision-desc" class="web-arch-desc">时间轴青色标记为姿态候选触发点；开启全局复核后跨片段持续生效，自动截取 0.35s 双帧送检千问视觉。</p>
+          </article>
+          <article class="web-arch-card" id="web-tier-llm" data-route="local">
+            <div class="web-arch-head">
+              <strong>③ 端云语义研判 · CPA 容灾与多轮复盘</strong>
+              <span id="web-llm-pill" class="web-arch-pill">Qwen3.7-Flash 在线</span>
+            </div>
+            <p id="web-llm-desc" class="web-arch-desc">仅上传脱敏结构化状态与近 5 条事件，所有结论经本地事实一致性核验（零幻觉），主链路超时自动切换 CPA 备用或本地规则。</p>
+          </article>
         </div>
       </section>
     </main>
@@ -627,6 +729,6 @@
       <button class="vision-btn" id="vision-single">仅本次复核</button>
       <button class="vision-btn" id="vision-enable">同意并自动复核</button></div>
   </dialog>
-  <script src="/js/app.js?v=20261223trace2"></script>
+  <script src="/js/app.js?v=20261223dualui1"></script>
 </body>
 </html>
