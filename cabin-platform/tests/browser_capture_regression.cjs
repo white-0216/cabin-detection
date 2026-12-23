@@ -337,6 +337,10 @@ srv.serve_forever()
     await web.click("#video-once");
     assert.match(await web.innerText("#vision-result"), /复用记录 · 千问视觉 · 800 ms/);
     assert.equal(framesSent.length, 1);
+    assert.equal(await web.locator('#web-behavior-tags [data-hit="true"]').count(), 1);
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 0; });
+    await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0001"));
+    assert.equal(await web.locator('#web-behavior-tags [data-hit="true"]').count(), 0, "Future labels must clear on rewind");
     await web.click('[data-clip-id="front-alert"].clip-chip');
     await web.waitForFunction(() => {
       const video = document.querySelector("#stage-video");
@@ -347,6 +351,11 @@ srv.serve_forever()
     assert.equal(await web.isVisible("#vision-consent"), false);
     assert.equal(await web.isVisible("#vision-result"), false, "Do not carry over previous clip evidence");
     assert.equal(framesSent.length, 1, "Switching clips alone must not send an image");
+    await web.locator('.jump-pill[data-level="vision"]').first().click();
+    await web.waitForFunction(() => !document.querySelector("#stage-video").seeking &&
+      document.querySelector("#timeline-readout").textContent.includes("0114"));
+    assert.equal(await web.evaluate(() => document.querySelector("#stage-video").paused), true);
+    assert.equal(framesSent.length, 1, "Seeking to a candidate while paused must not send images");
     await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 3.3; });
     await web.waitForFunction(() => !document.querySelector("#stage-video").seeking &&
       document.querySelector("#timeline-readout").textContent.includes("03.30s"));
@@ -740,6 +749,11 @@ srv.serve_forever()
       seq: 15, state: "match", auto: true, ms: 1650, labels: ["单手托头", "单手握盘"]}};
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
     await live.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似单手托头、单手握盘"));
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }),
+      {...makeValidPayload(16, 53), vision: {seq:16, state:"unclear", auto:true, detail:"采集中断，未发送"}});
+    await live.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("采集中断"));
+    assert.equal(await live.textContent("#car-vision-meta"), "本地检查 · 未发送");
+    assert.equal(await live.locator('#car-behavior-grid [data-hit="true"]').count(), 0);
     await live.click("#vision-trial");
     await live.waitForSelector("#vision-result", {state: "hidden"});
     await live.click("#vision-trial");
