@@ -152,7 +152,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "docs/validation/", "url": f"{GITHUB_REPO_URL}/tree/main/docs/validation"},
         ],
         "metric_value": "5 段基准 · 12 项指标 · CSV 汇总",
-        "walkthrough": "打开「真值打标与十二项指标核算」，选择「已标注片段汇总」。若包含上传视频，请分开统计内置五段。",
+        "walkthrough": "打开「标注与十二项指标」，选择「已标注片段汇总」。若包含上传视频，请分开统计内置五段。",
         "done_items": [
             "五段内置视频共 1,670 帧，支持按席位查看并导出标注汇总。",
             "当前回放投票在 1,682 个有效安全带座位帧上全部判对。样本参与过校准。",
@@ -233,7 +233,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
     },
     {
         "id": "llm",
-        "title": "03 · 大模型态势介入",
+        "title": "03 · 大模型问答与复核",
         "files": "engine/llm_copilot.py · engine/driver_vision.py",
         "readme_url": f"{GITHUB_README_BASE}#module-03",
         "discuss_num": 28,
@@ -297,7 +297,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "web/styles/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/styles"},
         ],
         "metric_value": "双席数字孪生 · 网页与车载屏",
-        "walkthrough": "选择「五模块全能综合总览」第 266 帧，确认主驾已系带、仅副驾提醒。点击视觉候选只定位，暂停时需手动提交。",
+        "walkthrough": "选择「双人入座与抬手测试」第 266 帧，确认主驾已系带、仅副驾提醒。点击视觉候选只定位，暂停时需手动提交。",
         "done_items": [
             "原片骨架与双席数字孪生同步显示，支持逐帧定位和告警跳转。",
             "网页展示本地感知、视觉复核和模型解读。车载屏支持就地追问与播报。",
@@ -547,7 +547,7 @@ class TeamProgressHub:
         for g in data.get("groups", []):
             g_copy = json.loads(json.dumps(g, ensure_ascii=False))
             d_meta = default_meta.get(g_copy.get("id"), {})
-            for k in ("readme_url", "file_links", "discuss_num", "discuss_url", "progress_form_url"):
+            for k in ("title", "walkthrough", "readme_url", "file_links", "discuss_num", "discuss_url", "progress_form_url"):
                 if k in d_meta:
                     g_copy[k] = d_meta[k]
             web_updates = g_copy.get("updates") or []

@@ -11,10 +11,10 @@
   "use strict";
 
   const BELT_TEXT = {
-    fastened: "斜挎安全带已锁止",
-    waist_only: "仅系腰带 · 肩带缺失",
+    fastened: "安全带已系好",
+    waist_only: "仅系腰带（未系肩带）",
     unfastened: "未系安全带",
-    unknown: "织带状态待确认"
+    unknown: "安全带待确认"
   };
 
   const AGE_TEXT = {
@@ -761,7 +761,7 @@
 
       const cabins = [
         {
-          title: "主驾数字孪生舱",
+          title: "主驾席位",
           cx: rect.width * 0.25,
           accent: "#4ee3d4",
           active: this.driverActive,
@@ -775,7 +775,7 @@
           isDriver: true
         },
         {
-          title: "副驾数字孪生舱",
+          title: "副驾席位",
           cx: rect.width * 0.75,
           accent: "#ffb754",
           active: this.codriverActive,
@@ -797,8 +797,8 @@
         ctx.fillText(cb.title, cb.cx - unit * 0.92, 24);
 
         const stateTxt = cb.active
-          ? (cb.handAlert ? (cb.handSide === "both" ? "双手离盘告警" : "离盘告警") : "乘员在位")
-          : "空座待机";
+          ? (cb.handAlert ? (cb.handSide === "both" ? "双手抬起" : "抬手提醒") : "有人")
+          : "空座";
         ctx.font = "500 11px 'JetBrains Mono', 'AlimamaFangYuanTiVF', sans-serif";
         ctx.fillStyle = cb.handAlert ? "#ff5d6c" : (cb.active ? "#34d399" : "rgba(160, 174, 192, 0.65)");
         const tw = ctx.measureText(stateTxt).width;
@@ -815,7 +815,7 @@
           const bioParts = [AGE_TEXT[cb.age], GENDER_TEXT[cb.gender]].filter(Boolean).join("·");
           const bioStr = bioParts ? `${bioParts}  |  ` : "";
           const tiltStr = `倾角 ${Math.abs(cb.model.spineDeg).toFixed(2)}°`;
-          const beltStr = BELT_TEXT[cb.belt] || "织带待检";
+          const beltStr = BELT_TEXT[cb.belt] || "安全带待确认";
 
           ctx.save();
           ctx.font = "500 11.5px 'AlimamaFangYuanTiVF', 'JetBrains Mono', sans-serif";
@@ -824,17 +824,17 @@
 
           ctx.font = "400 11px 'JetBrains Mono', 'AlimamaFangYuanTiVF', sans-serif";
           ctx.fillStyle = "rgba(163, 177, 198, 0.82)";
-          const line2 = `${bioStr}脊柱${tiltStr}`;
+          const line2 = `${bioStr}坐姿${tiltStr}`;
           ctx.fillText(line2, cb.cx - ctx.measureText(line2).width * 0.5, rect.height - 10);
           ctx.restore();
         } else {
           ctx.save();
           ctx.font = "500 12px 'AlimamaFangYuanTiVF', sans-serif";
           ctx.fillStyle = "rgba(163, 177, 198, 0.45)";
-          const idleTxt = "前排席位未检出乘员";
+          const idleTxt = "当前无人";
           ctx.fillText(idleTxt, cb.cx - ctx.measureText(idleTxt).width * 0.5, seatCy + 4);
           ctx.font = "400 11px 'JetBrains Mono', sans-serif";
-          const subTxt = "低功耗周期静默巡检";
+          const subTxt = "待机中";
           ctx.fillText(subTxt, cb.cx - ctx.measureText(subTxt).width * 0.5, rect.height - 14);
           ctx.restore();
         }

@@ -8,8 +8,8 @@
   "use strict";
 
   const BELT_SHORT = {
-    fastened: "已系带",
-    belt: "已系带",
+    fastened: "已系好",
+    belt: "已系好",
     waist_only: "仅系腰带",
     unfastened: "未系带",
     no_belt: "未系带",
@@ -455,12 +455,12 @@
             (alertWrists[0][0] + alertWrists[1][0]) * 0.5,
             Math.min(alertWrists[0][1], alertWrists[1][1])
           ];
-          drawAlertTag(midPt, "双手离盘告警");
+          drawAlertTag(midPt, "双手抬起");
         } else if (alertWrists.length === 2) {
-          drawAlertTag(alertWrists[0], "离盘告警");
-          drawAlertTag(alertWrists[1], "离盘告警");
+          drawAlertTag(alertWrists[0], "抬手提醒");
+          drawAlertTag(alertWrists[1], "抬手提醒");
         } else {
-          drawAlertTag(alertWrists[0], (highlightLeft && highlightRight) ? "双手离盘告警" : "离盘告警");
+          drawAlertTag(alertWrists[0], (highlightLeft && highlightRight) ? "双手抬起" : "抬手提醒");
         }
         ctx.restore();
       }
@@ -515,7 +515,7 @@
         {
           seatRole: "driver",
           shortRole: "主驾",
-          boxLabel: "主驾定位框",
+          boxLabel: "主驾",
           key: drvKey,
           color: "#4ee3d4",
           boxColor: "rgba(78, 227, 212, 0.72)",
@@ -528,7 +528,7 @@
         {
           seatRole: "codriver",
           shortRole: "副驾",
-          boxLabel: "副驾定位框",
+          boxLabel: "副驾",
           key: codKey,
           color: "#ffb754",
           boxColor: "rgba(255, 183, 84, 0.72)",
