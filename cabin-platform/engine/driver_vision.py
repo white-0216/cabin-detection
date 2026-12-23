@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import math
 import secrets
 import subprocess
@@ -136,6 +137,19 @@ def review_images(images, config):
     return interpret(choice["message"]["content"])
 
 
+def timed_review(images, config, timing, source):
+    start = time.monotonic()
+    status = "error"
+    try:
+        labels = review_images(images, config)
+        status = "match" if labels else "unclear"
+        return labels
+    finally:
+        timing["ms"] = round((time.monotonic() - start) * 1000)
+        logging.getLogger(__name__).warning("vision source=%s provider=qwen result=%s ms=%d",
+                                           source, status, timing["ms"])
+
+
 def video_poses(frame, flip):
     """Reassign seats once, in the same coordinate system as the overlay."""
     main, other = ("codriver", "driver") if flip else ("driver", "codriver")
@@ -227,10 +241,8 @@ def review_video(repo, clip, index, flip, budget, config):
               for f, p in ((frames[before], poses[0]), (frames[index], poses[-1]))]
     if budget.reserve():
         return dict(meta, state="error", detail="服务端调用额度不可用")
-    start = time.monotonic()
-    labels = review_images(images, config)
-    return dict(meta, state="match" if labels else "unclear", labels=labels,
-                ms=round((time.monotonic() - start) * 1000))
+    labels = timed_review(images, config, meta, "video")
+    return dict(meta, state="match" if labels else "unclear", labels=labels)
 
 
 class DriverVision:
@@ -396,10 +408,8 @@ class DriverVision:
                         return
                     self.last_submit = time.monotonic()
                     self.status = dict(meta, state="loading")
-                start = time.monotonic()
-                labels = review_images(images, config)
-                result = dict(meta, state="match" if labels else "unclear",
-                              labels=labels, ms=round((time.monotonic()-start)*1000))
+                labels = timed_review(images, config, result, "camera")
+                result = dict(meta, state="match" if labels else "unclear", labels=labels, ms=result["ms"])
             finally:
                 llm.SLOTS.release()
         except urllib.error.HTTPError as exc:

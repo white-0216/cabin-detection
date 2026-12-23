@@ -311,6 +311,8 @@ srv.serve_forever()
     assert.equal(framesSent[0].clip_id, "driver-gesture");
     assert.equal(framesSent[0].consent, true);
     assert.equal(framesSent[0].index, 41);
+    assert.match(await web.innerText("#vision-result"), /千问视觉 · 800 ms/);
+    assert.match(await web.innerText("#copilot-provider"), /本地规则 · 请求/);
     assert.equal(videoAlerts.length, 1);
     await web.click("#copilot-open");
     await web.waitForSelector("#assistant-form button:enabled");
@@ -322,6 +324,7 @@ srv.serve_forever()
     await web.locator("#assistant-links button").filter({hasText:"饮水"}).click();
     await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0042"));
     await web.click("#video-once");
+    assert.match(await web.innerText("#vision-result"), /复用记录 · 千问视觉 · 800 ms/);
     assert.equal(framesSent.length, 1);
     await web.click('[data-clip-id="front-alert"].clip-chip');
     await web.waitForFunction(() => {
@@ -369,6 +372,25 @@ srv.serve_forever()
     assert.equal(await web.innerText("#hud-banner"), "副驾未系安全带");
     await web.waitForFunction(() => document.querySelector("#copilot-label").textContent.includes("副驾未系"));
     console.log("[PASS] Driver belt stays fastened at frame 266 and passenger warning remains");
+    await web.click("#copilot-open");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.doesNotMatch(await web.innerText("#assistant-time"), /CPA|千问/);
+    await web.route("**/api/copilot/analyze", async route => {
+      if (route.request().postDataJSON().mode !== "qa") return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      Object.assign(json, {model_label: "CPA · fixture", fallback_reason: "timeout",
+        model_elapsed_ms: 1450, model_attempts: [{provider:"qwen", ms:1000}, {provider:"cpa", ms:450}]});
+      Object.assign(json.assistant, {source:"model", validation:"ok"});
+      await route.fulfill({response, json});
+    });
+    await web.fill("#assistant-input", "主驾抬手几次？");
+    await web.click("#assistant-form button");
+    await web.waitForSelector("#assistant-form button:enabled");
+    assert.match(await web.innerText("#assistant-origin"), /CPA 备用/);
+    assert.match(await web.innerText("#pipeline-cloud-name"), /千问 → CPA/);
+    assert.match(await web.innerText("#assistant-time"), /千问 1.00 秒 → CPA 450 ms/);
+    console.log("[PASS] Video Q&A distinguishes local evidence from timed CPA failover");
     await web.close();
     await control("video-off");
 

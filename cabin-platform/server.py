@@ -600,7 +600,9 @@ class AppContext:
         return bool(self.pi_bridge.is_capture_enabled())
 
     def video_vision_enabled(self) -> bool:
-        if not self.allowed_host or not self.gate.enabled or os.getenv("CABIN_VIDEO_VISION") != "1":
+        web = self.allowed_host and self.gate.enabled and os.getenv("CABIN_VIDEO_VISION") == "1"
+        kiosk = self.car_screen and not self.allowed_host and os.getenv("CABIN_PI_VISION") == "1"
+        if not (web or kiosk):
             return False
         config = model_config()
         return bool(config and config.provider == "qwen")
@@ -798,6 +800,16 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if origin and origin not in (f"http://{host}", f"https://{host}"):
                 return False
         return True
+
+    def _kiosk_request(self) -> bool:
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
+        return (self.client_address[0] == "127.0.0.1" and self.headers.get("X-Forwarded-For") is None
+                and host in (f"127.0.0.1:{port}", f"localhost:{port}")
+                and (self.command == "GET" or self.headers.get("Origin") == "http://" + host))
+
+    def _video_allowed(self) -> bool:
+        return CTX.video_vision_enabled() and (not CTX.car_screen or self._kiosk_request())
 
     def _ensure_post_stream_clean(self) -> None:
         if getattr(self, "command", "") != "POST" or getattr(self, "_post_stream_clean", False):
@@ -1052,7 +1064,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json({}, 404)
                 return
             extra = {}
-            if CTX.video_vision_enabled():
+            if self._video_allowed():
                 extra["vision_marks"] = [video_marks(payload["frames"], flip) for flip in (False, True)]
             self._send_json(
                 {**payload, **extra, "mirrored_hand_intervals": mirrored_hand_intervals(payload)},
@@ -1241,7 +1253,7 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/video/vision":
-            if not CTX.video_vision_enabled() or self.headers.get("X-Cabin-Session"):
+            if not self._video_allowed() or self.headers.get("X-Cabin-Session"):
                 self._send_json({"error": "当前环境未启用共享千问视觉复核"}, 403)
                 return
             body = self._read_json_body(2048) or {}
@@ -1397,24 +1409,27 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             # Only previously issued references can contribute visual evidence.
             # A pause releases the camera, so reading a frozen snapshot needs no live lease.
             body.pop("_observed", None)
-            if local and CTX.car_screen and not CTX.allowed_host and isinstance(body.get("vision_refs"), list):
+            if (local and CTX.car_screen and not CTX.allowed_host and not body.get("clip_id")
+                    and isinstance(body.get("vision_refs"), list)):
                 body["_observed"] = CTX.vision.observations(body.get("client_id"), body["vision_refs"])
-            elif CTX.video_vision_enabled() and isinstance(body.get("vision_refs"), list):
+            elif self._video_allowed() and isinstance(body.get("clip_id"), str) and isinstance(body.get("vision_refs"), list):
                 scope = (owner, body.get("client_id"), body.get("clip_id"), body.get("flip_seats") is True)
                 body["_observed"] = CTX.vision.observations(scope, body["vision_refs"])
                 body["_observed"].sort(key=lambda row: row["start"])
+            started = time.perf_counter()
             answer = analyze_cockpit_context(body, budget=CTX.copilot_budget, personal=personal)
+            answer["analysis_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            if answer.get("model_attempts"):
+                decision = answer.get("assistant") or answer.get("intervention") or {}
+                self.log_message("text attempts=%s result=%s", json.dumps(answer["model_attempts"]),
+                                 decision.get("source", "rules"))
             if personal is False and token != "offline":
                 answer["session_expired"] = True
             self._send_json(answer)
             return
 
         if path == "/api/device/vision":
-            host = self.headers.get("Host", "")
-            port = self.server.server_port
-            if (self.client_address[0] != "127.0.0.1" or self.headers.get("X-Forwarded-For") is not None
-                    or host not in (f"127.0.0.1:{port}", f"localhost:{port}")
-                    or self.headers.get("Origin") != "http://" + host or not CTX.vision_available()):
+            if not self._kiosk_request() or not CTX.vision_available():
                 self._send_json({"ok": False}, 403)
                 return
             body = self._read_json_body(1024) or {}

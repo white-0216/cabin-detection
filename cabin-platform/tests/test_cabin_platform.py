@@ -65,11 +65,11 @@ class CabinHttpTestBase(unittest.TestCase):
         server.CTX = self._orig_ctx
         self._tmp_dir.cleanup()
 
-    def _post_json(self, path: str, payload: dict) -> tuple[int, dict]:
+    def _post_json(self, path: str, payload: dict, headers=None) -> tuple[int, dict]:
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}",
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(headers or {})},
             method="POST",
         )
         try:
@@ -189,7 +189,10 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             with review.cv:
                 self.assertTrue(review.cv.wait_for(lambda: not review.worker, timeout=2))
             review.last_submit -= 20
-            self.assertEqual(feed()["labels"], ["饮水"])
+            matched = feed()
+            self.assertEqual(matched["labels"], ["饮水"])
+            self.assertGreaterEqual(matched["ms"], 0)
+            self.assertNotIn("detail", matched)
             self.assertEqual(call.call_count, 1)
             review.deadline -= 13
             self.assertIsNone(feed())
@@ -203,6 +206,21 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             self.assertFalse(feed()["present"])
             self.assertIsNone(review.feed("B", False, payload, b"synthetic"))
             self.assertEqual(call.call_count, 1)
+            review.close()
+            payload["frame"]["codriver_present"] = False
+            call.side_effect = None
+            call.return_value = []
+            review.control("A", "once", False)
+            self.assertEqual(feed()["state"], "sampling")
+            with review.cv:
+                review.pair["at"] -= .4
+            feed()
+            with review.cv:
+                self.assertTrue(review.cv.wait_for(lambda: not review.worker, timeout=2))
+            unclear = feed()
+            self.assertEqual(unclear["state"], "unclear")
+            self.assertGreaterEqual(unclear["ms"], 0)
+            self.assertNotIn("detail", unclear)
 
     def test_non_pi_linux_and_untrusted_ssh_port_rejected(self) -> None:
         """普通有摄像头的 Linux 电脑、或同网段非树莓派设备仅开放 TCP 22，不得被识别为树莓派。"""
@@ -675,6 +693,18 @@ class AccessGateAndUploadTests(CabinHttpTestBase):
             self.assertEqual(answer["visual_count"], 1)
             self.assertEqual(answer["evidence"][0]["seq"], 7)
             self.assertEqual(review.call_count, 1)
+            self.assertGreaterEqual(result["ms"], 0)
+            self.assertNotIn("model_attempts", answer)
+            self.ctx.car_screen = True
+            origin = {"Origin": f"http://127.0.0.1:{self.port}"}
+            self.assertEqual(self._post_json(path, data)[0], 403)
+            self.assertEqual(self._post_json(path, data, dict(origin, **{"X-Forwarded-For":"192.168.137.1"}))[0], 403)
+            status, kiosk = self._post_json(path, data, origin)
+            self.assertEqual(status, 200)
+            query["vision_refs"] = [kiosk["ref"]]
+            self.assertEqual(self._post_json("/api/copilot/analyze", query, origin)[1]["visual_count"], 1)
+            query.pop("clip_id")
+            self.assertNotIn("visual_count", self._post_json("/api/copilot/analyze", query, origin)[1])
 
     def test_aborted_video_upload_cleans_partial_file_and_skips_queue(self) -> None:
         """上传中途断开（未达 Content-Length）时不得进入推理队列，且立即清理临时残缺文件。"""
@@ -1242,6 +1272,10 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             self.assertEqual(first["model_label"], "CPA · gpt-6-luna")
             second = cp.analyze_cockpit_context(data, budget=budget)
             self.assertEqual(second["fallback_reason"], "cooldown")
+            self.assertEqual([a["provider"] for a in first["model_attempts"]], ["qwen", "cpa"])
+            self.assertEqual([a["provider"] for a in second["model_attempts"]], ["cpa"])
+            self.assertAlmostEqual(sum(a["ms"] for a in first["model_attempts"]), first["model_elapsed_ms"])
+            self.assertNotIn("fixture-", json.dumps(first["model_attempts"]))
             self.assertEqual([c.args[2] for c in send.call_args_list],
                              ["fixture-qwen-primary", "fixture-cpa-backup", "fixture-cpa-backup"])
             self.assertEqual([c.args[4] for c in send.call_args_list],
@@ -1264,6 +1298,7 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             self.assertEqual(send.call_count, 2)
             self.assertEqual(both_failed["assistant"]["source"], "rules")
             self.assertEqual(both_failed["fallback_reason"], "timeout")
+            self.assertEqual([a["status"] for a in both_failed["model_attempts"]], ["timeout", "timeout"])
             send.reset_mock()
             send.side_effect = [ok]
             normal = cp.analyze_cockpit_context(data)

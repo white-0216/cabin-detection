@@ -865,7 +865,9 @@ def _question_request(local, t, events, prompt, budget, config):
     start = time.perf_counter()
     info = bounded_post(t, events, config.key, config.model, config.base, prompt, budget=budget)
     if info["status"] not in ("busy", "budget_exhausted", "budget_unavailable"):
-        local["model_elapsed_ms"] = round((time.perf_counter() - start) * 1000, 2)
+        ms = round((time.perf_counter() - start) * 1000, 2)
+        local["model_elapsed_ms"] = ms
+        local["model_attempts"] = [{"provider": config.provider, "ms": ms, "status": info["status"]}]
     return info
 
 
@@ -1168,6 +1170,7 @@ def analyze_cockpit_context(payload, *, audit=None, budget=None, personal=None):
     # Re-run the same local validation on the backup. Each outbound attempt reserves
     # its own slot and budget. Never retry a local decision or exhausted budget.
     result = run(backup)
+    result["model_attempts"] = first["model_attempts"] + result.get("model_attempts", [])
     if "model_elapsed_ms" in result:
         result["fallback_reason"] = reason
         result["model_elapsed_ms"] = round(first["model_elapsed_ms"] + result["model_elapsed_ms"], 2)

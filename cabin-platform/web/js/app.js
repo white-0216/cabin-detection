@@ -120,11 +120,11 @@
       once.disabled = busy;
     }
     const frame = v.seq ? " · #" + v.seq : "";
-    const time = Number.isFinite(v.ms) ? " · " + (v.ms / 1000).toFixed(1) + " 秒" : "";
+    const time = Number.isFinite(v.ms) ? " · " + durationText(v.ms) : "";
     let text;
     if (v.state === "match") text = "上次千问视觉 · 疑似" + v.labels.join("、") + frame + time;
     else if (v.state === "unclear") text = v.detail || ("千问视觉 · 无法确认" + frame + time);
-    else if (v.state === "error") text = "复核失败 · " + v.detail;
+    else if (v.state === "error") text = (time ? "千问视觉失败" + time : "本地复核未完成") + " · " + v.detail;
     else if (v.state === "loading") text = "千问视觉 · 正在复核" + frame;
     else if (v.state === "sampling") text = "本地采样 · " + v.reason + frame;
     else text = "本地观察 · " + (!v.present ? "等待主驾入镜" : v.candidate || "等待动作");
@@ -185,7 +185,7 @@
     results: new Map(), marker: 0, resume: false };
 
   function syncVideoReview() {
-    const visible = Boolean(state.currentClip?.vision_marks && liveImg.hidden && !cueLoading);
+    const visible = Boolean(state.currentClip?.vision_marks && state.carMode !== "camera" && liveImg.hidden && !cueLoading);
     el("video-vision").hidden = !visible;
     el("twin-caption").hidden = visible;
     videoTrial.setAttribute("aria-pressed", String(playbackReview.auto));
@@ -225,10 +225,11 @@
       .filter(item => item.ref && item.index <= state.currentFrameIdx).map(item => item.ref);
   }
 
-  function displayVideoResult(v) {
+  function displayVideoResult(v, reused = false) {
     const status = v.state === "match" ? "疑似" + v.labels.join("、") :
       v.detail || "未能确认具体行为";
-    const provider = v.kind === "vision" || Number.isFinite(v.ms) ? "千问视觉" : "视频复核";
+    const provider = (reused ? "复用记录 · " : "") + (Number.isFinite(v.ms)
+      ? "千问视觉 · " + durationText(v.ms) : v.kind === "vision" ? "千问视觉记录" : "本地检查");
     showVision(provider + " · " + formatSec(v.start) + " · #" + v.seq + " · " + status, v.state);
   }
 
@@ -236,10 +237,10 @@
     const r = playbackReview;
     const clip = state.currentClip;
     if (r.running || !clip?.vision_marks || !qaConfigured || copilotToken || cueLoading ||
-        !liveImg.hidden || state.space !== "demo" || document.hidden) return;
+        !liveImg.hidden || state.carMode === "camera" || state.space !== "demo" || document.hidden) return;
     const existing = r.results.get(index);
     if (existing) {
-      if (manual) displayVideoResult(existing);
+      if (manual) displayVideoResult(existing, true);
       return;
     }
     const frame = clip.frames[index];
@@ -249,7 +250,8 @@
     }
     const ctrl = new AbortController();
     r.running = ctrl;
-    r.lastSent = performance.now();
+    const started = performance.now();
+    r.lastSent = started;
     syncVideoReview();
     showVision("千问视觉 · 正在复核 " + formatSec(frame.time) + " 的主驾画面", "loading");
     const timeout = setTimeout(() => ctrl.abort(), 25000);
@@ -261,7 +263,7 @@
       const v = await response.json();
       if (r.running !== ctrl || clip !== state.currentClip) return;
       if (!response.ok || v.index !== index) {
-        showVision(v.error || "视频复核暂不可用", "error");
+        showVision((v.error || "视频复核暂不可用") + " · 请求 " + durationText(performance.now() - started), "error");
         return;
       }
       if (v.state !== "error") {
@@ -283,7 +285,7 @@
         }
       }
     } catch (_) {
-      if (r.running === ctrl) showVision("复核中断，请稍后重试", "error");
+      if (r.running === ctrl) showVision("复核中断 · 请求 " + durationText(performance.now() - started), "error");
     } finally {
       clearTimeout(timeout);
       if (r.running === ctrl) {
@@ -402,6 +404,10 @@
   function syncCarModeUI() {
     syncVision();
     const inCam = state.carMode === "camera";
+    if (inCam && (playbackReview.auto || playbackReview.running || (consent.open && consent.dataset.source === "video"))) {
+      stopVideoReview();
+    }
+    syncVideoReview();
     document.querySelectorAll("#car-mode-nav [data-car-mode]").forEach((btn) => {
       btn.dataset.active = String(btn.dataset.carMode === state.carMode);
     });
@@ -434,6 +440,7 @@
     } else {
       stopLiveLoop(true);
       exitLiveSnapshotView();
+      syncVideoReview();
       if (state.currentClip) {
         el("clip-tag-label").textContent = `${state.currentClip.title} · ${state.currentClip.tag}`;
       }
@@ -765,7 +772,7 @@
     if (!payload) {
       let resp;
       try {
-        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=video2`);
+        resp = await apiFetch(`/api/clips/${encodeURIComponent(clipId)}?v=trace1`);
       } catch (_) {
         return;
       }
@@ -1122,6 +1129,7 @@
     if (!cue) return;
     const request = ++analysisRequest;
     const requestedToken = copilotToken;
+    const started = performance.now();
     const live = !liveImg.hidden && state.liveFrame;
     const frame = live
       ? state.liveFrame
@@ -1174,13 +1182,9 @@
         else configureAssistant(res.demo_mode, res.qa_configured, res.timeline_enabled, res.brief_enabled, res.model_label, res.fallback_label);
       }
       const provBadge = el("copilot-provider");
-      if (res.qa_configured && copilotToken !== "offline") {
-        provBadge.dataset.tier = "cloud";
-        provBadge.textContent = `本地规则 · ${res.model_label || "云模型"} 就绪`;
-      } else {
-        provBadge.dataset.tier = "local";
-        provBadge.textContent = res.provider || "规则基线";
-      }
+      provBadge.dataset.tier = "local";
+      provBadge.textContent = "本地规则 · 请求 " + durationText(performance.now() - started);
+      provBadge.title = "当前提醒由本地规则生成，耗时包含网络往返";
       const voice = el("copilot-voice");
       voice.dataset.idleHint = (!frame.driver_present && !frame.codriver_present)
         ? "前排空座低功耗巡检中 · 乘员入座或触发告警时自动介入"
@@ -1334,7 +1338,7 @@
         note.textContent = title + " · " + text;
         note.title = note.textContent;
         showTwinHud({ stateName: okModel ? "ok" : "fallback", model: title,
-          verify: "仅代表采样时刻", latency: timing, text });
+          verify: "采样时刻", latency: attemptTimes(result) || timing, text });
         return;
       }
       const fallbackTxt = (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒";
@@ -1345,21 +1349,22 @@
       if (okModel) {
         if (el("copilot-provider")) {
           el("copilot-provider").dataset.tier = "cloud";
-          el("copilot-provider").textContent = `${usedLabel} 已主动介入`;
+          el("copilot-provider").textContent = usedLabel + " · " + durationText(result.model_elapsed_ms ?? performance.now() - started);
+          el("copilot-provider").title = timing;
         }
         showTwinHud({
           stateName: "ok",
           model: `${usedLabel} 主动安全介入`,
-          verify: result.fallback_reason ? "自动容灾接管 · 事实已核验 ✓" : "事实一致性 100% 核验 ✓",
-          latency: Number.isFinite(result.model_elapsed_ms) ? `模型 ${durationText(result.model_elapsed_ms)}` : timing,
+          verify: "已核对",
+          latency: attemptTimes(result) || timing,
           text: a.text
         });
       } else {
         showTwinHud({
           stateName: "fallback",
-          model: "端云容灾保护 · 本地规则兜底",
-          verify: "零中断保留本地告警",
-          latency: timing,
+          model: "本地规则",
+          verify: "保留提醒",
+          latency: attemptTimes(result) || timing,
           text: `${fallbackTxt}：${el("copilot-voice")?.textContent?.replace(/[“”]/g, "") || el("copilot-label")?.textContent || "请留意当前座舱告警"}`
         });
       }
@@ -1430,8 +1435,8 @@
       showTwinHud({
         stateName: isModel ? "ok" : "fallback",
         model: isModel ? `${usedLabel} 现场深度研判` : (hasActiveRisk ? "端云容灾 · 本地事实解读" : "本地实时态势摘要"),
-        verify: isModel ? (result.fallback_reason ? "CPA 容灾接管 · 事实已核验 ✓" : "事实一致性 100% 核验 ✓") : "证据绑定零幻觉",
-        latency: Number.isFinite(result.model_elapsed_ms) ? `模型 ${durationText(result.model_elapsed_ms)}` : timing,
+        verify: isModel ? "已核对" : "本地依据",
+        latency: attemptTimes(result) || timing,
         text: a.answer || el("copilot-label")?.textContent || "当前座舱态势平稳。"
       });
     } catch (_) {
@@ -1640,7 +1645,9 @@
     const pipe = el("assistant-pipeline");
     if (!pipe) return;
     if (el("pipeline-cloud-name")) {
-      el("pipeline-cloud-name").textContent = "② " + (modelLabel.replace(/^CPA · /, "CPA ") || "云模型");
+      const attempted = result.model_attempts?.map(a => a.provider === "cpa" ? "CPA" : "千问");
+      el("pipeline-cloud-name").textContent = "② " + (attempted?.length ? attempted.join(" → ") :
+        a?.source === "model" ? responseModel(result) : "未调用云模型");
     }
     if (!a || a.validation === "local" || a.validation === "private_input" || a.source === "rules") {
       pipe.dataset.route = (demoMode === "unified" && a && a.validation !== "local" && a.validation !== "private_input") ? "fallback" : "local";
@@ -1865,11 +1872,15 @@
     badge.dataset.state = state;
   }
   function durationText(ms) {
-    return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " 秒";
+    return ms < 1 ? "<1 ms" : ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " 秒";
   }
   function responseModel(result) {
     const label = result.model_label || modelLabel;
-    return result.fallback_reason ? "千问已切换至 " + label : label;
+    return result.fallback_reason ? "CPA 备用" : label;
+  }
+  function attemptTimes(result) {
+    return (result.model_attempts || []).map(a =>
+      (a.provider === "cpa" ? "CPA" : "千问") + " " + durationText(a.ms)).join(" → ");
   }
   function receipt(result, started) {
     let text = "总耗时 " + durationText(performance.now() - started);
@@ -1886,7 +1897,7 @@
       if (timed) {
         stats.timed++;
         stats.modelMs += result.model_elapsed_ms;
-        text += " · 模型 " + durationText(result.model_elapsed_ms);
+        text += " · " + (attemptTimes(result) || "模型 " + durationText(result.model_elapsed_ms));
       }
     }
     renderStats();

@@ -1662,8 +1662,22 @@ body[data-terminal="car_screen"] .layer-toggle {
   }
 }
 
-/* 树莓派 1280×800 车载触控屏一屏紧凑自适应（零纵向截断、完整露出底部主动关怀栏） */
-@media (max-height: 920px) and (min-width: 1081px) {
+/* Keep both panes visible on a 1024×768 kiosk, including at 100% zoom. */
+@media (min-width: 1000px) and (max-width: 1080px) {
+  body[data-terminal="car_screen"] {
+    & .dual-stage-grid { grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1.06fr); }
+    & .stage-v-divider { height: auto; width: 1px; }
+    & .scenario-bar { flex-wrap: nowrap; }
+    & .clip-strip { flex: 1 1 0; min-width: 0; gap: 4px; }
+    & .mini-switches { flex-shrink: 0; gap: 6px; }
+    & .clip-chip, & .ctrl-btn { font-size: 12px; padding: 4px 7px; }
+    & .kpi-band { grid-template-columns: 1fr 1fr 1.25fr 1.12fr; }
+    & .kpi-band .kpi-cell { padding-inline: 5px; }
+    & .kpi-band .kpi-value { font-size: 14px; gap: 4px; white-space: nowrap; flex-wrap: nowrap; }
+    & .kpi-band .kpi-sub { font-size: 11px; }
+  }
+}
+@media (max-height: 920px) and (min-width: 1000px) {
   .cockpit-shell {
     padding: 10px 18px 14px;
     gap: 9px;
@@ -1874,7 +1888,7 @@ body[data-terminal="car_screen"] #btn-stage-open-qa {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-bottom: 4px;
   min-width: 0;
 }
