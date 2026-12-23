@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         > 💡 **提示**：如果只是日常简短同步或贴单次图表，也可以直接前往对应板块主帖下方评论：
-        > [#26 树莓派帧率与功耗](https://github.com/white-0216/cabin-detection/issues/26) · [#27 测试与评价指标](https://github.com/white-0216/cabin-detection/issues/27) · [#28 大模型态势介入](https://github.com/white-0216/cabin-detection/issues/28) · [#29 前端视觉与交互](https://github.com/white-0216/cabin-detection/issues/29)
+        > [#26 树莓派帧率与功耗](https://github.com/white-0216/cabin-detection/issues/26) · [#27 测试与评价指标](https://github.com/white-0216/cabin-detection/issues/27) · [#28 大模型问答与复核](https://github.com/white-0216/cabin-detection/issues/28) · [#29 前端视觉与交互](https://github.com/white-0216/cabin-detection/issues/29)
 
   - type: dropdown
     id: module
@@ -17,7 +17,7 @@ body:
       options:
         - "01 · 树莓派帧率与功耗（关联主帖 #26）"
         - "02 · 测试与评价指标（关联主帖 #27）"
-        - "03 · 大模型态势介入（关联主帖 #28）"
+        - "03 · 大模型问答与复核（关联主帖 #28）"
         - "04 · 前端视觉与交互（关联主帖 #29）"
     validations:
       required: true

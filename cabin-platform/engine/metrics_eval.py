@@ -28,7 +28,7 @@ def seed_default_ground_truths(eval_dir: Path) -> None:
             "driver_gender": "male",
             "flip_seats": False,
             "hand_intervals": [{"start": 0.5, "end": 0.7}, {"start": 1.0, "end": 1.8}],
-            "tester_note": "五模块全能综合总览（双人在位+系带对比+单手离盘告警+属性+语音）",
+            "tester_note": "双人入座与抬手测试（双席在座、系带对比、单手离盘告警、乘员属性与语音提醒）",
         },
         "front-alert": {
             "clip_id": "front-alert",
