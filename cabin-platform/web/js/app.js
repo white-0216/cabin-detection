@@ -94,7 +94,7 @@
   function endVision(keepResult = false) {
     ++visionEpoch;
     if (consent.open) consent.close();
-    if (state.currentClip?.vision_marks) stopVideoReview();
+    if (playbackReview.auto || playbackReview.running) stopVideoReview();
     clearInterval(visionTimer);
     if (visionMode || visionSending) visionOff = visionRequest("off").catch(() => false);
     visionMode = "";
@@ -189,21 +189,31 @@
     el("video-vision").hidden = !visible;
     el("twin-caption").hidden = visible;
     videoTrial.setAttribute("aria-pressed", String(playbackReview.auto));
-    videoTrial.textContent = playbackReview.auto ? "自动复核 · 开" : "视觉复核 · 关";
+    videoTrial.textContent = playbackReview.auto ? "全局复核 · 开" : "视觉复核 · 关";
+    videoTrial.title = playbackReview.auto ? "本页切换视频后继续自动复核，点击关闭" : "选择仅本次复核或全局自动复核";
     videoOnce.hidden = !playbackReview.auto;
     videoOnce.disabled = Boolean(playbackReview.running);
     if (!playbackReview.auto && playbackReview.running) videoTrial.textContent = "停止等待";
   }
 
-  function stopVideoReview(reset = false) {
+  function stopVideoReview() {
+    playbackReview.auto = false;
+    cancelVideoRequest();
+  }
+
+  function resetClipReview() {
+    // Consent belongs to this page. Evidence and trigger positions belong to one clip and seat.
+    playbackReview.results.clear();
+    playbackReview.lastIndex = -1;
+    playbackReview.marker = 0;
+    playbackReview.lastSent = -Infinity;
+    cancelVideoRequest();
+  }
+
+  function cancelVideoRequest() {
     playbackReview.running?.abort();
     playbackReview.running = null;
-    playbackReview.auto = false;
     playbackReview.resume = false;
-    if (reset) {
-      playbackReview.results.clear();
-      playbackReview.lastIndex = -1;
-    }
     if (consent.open && consent.dataset.source === "video") consent.close();
     if (liveImg.hidden) visionResult.hidden = true;
     syncVideoReview();
@@ -303,6 +313,7 @@
   function openVisionDialog(isVideo) {
     consent.dataset.source = isVideo ? "video" : "camera";
     el("video-privacy").hidden = !isVideo;
+    el("vision-enable").textContent = isVideo ? "同意并开启全局复核" : "同意并自动复核";
     el("pi-privacy").hidden = isVideo;
     el("vision-title").textContent = isVideo ? "视频主驾视觉复核" : "主驾视觉复核 · 试用";
     consent.showModal();
@@ -322,7 +333,7 @@
     if (action === "once") return reviewVideo(state.currentFrameIdx, true);
     playbackReview.auto = true;
     syncVideoReview();
-    showVision("自动复核已开启 · 播放视频，等待主驾动作", "idle");
+    showVision("全局复核已开启 · 切换视频后继续检测主驾动作", "idle");
     if (playbackReview.resume) video.play().catch(() => {});
   }
 
@@ -489,7 +500,7 @@
   // 左右席位镜像、实景人体骨架与原片参考角标开关
   el("tog-flip").addEventListener("change", () => {
     endVision();
-    stopVideoReview(true);
+    resetClipReview();
     state.flipSeats = el("tog-flip").checked;
     stageRenderer.setOptions({ flip: state.flipSeats });
     twinRenderer.setFlip(state.flipSeats);
@@ -716,7 +727,7 @@
   async function selectClip(clipId) {
     resetCue();
     cueLoading = true;
-    stopVideoReview(true);
+    resetClipReview();
     exitLiveSnapshotView();
     const reqToken = ++state.selectToken;
     ++summaryRequest;

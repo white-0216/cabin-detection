@@ -324,19 +324,46 @@ srv.serve_forever()
     await web.click("#video-once");
     assert.equal(framesSent.length, 1);
     await web.click('[data-clip-id="front-alert"].clip-chip');
+    await web.waitForFunction(() => {
+      const video = document.querySelector("#stage-video");
+      return video.dataset.clipId === "front-alert" && video.readyState >= 2 &&
+        document.querySelector("#video-review").offsetWidth > 0;
+    });
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "true");
+    assert.equal(await web.isVisible("#vision-consent"), false);
+    assert.equal(await web.isVisible("#vision-result"), false, "Do not carry over previous clip evidence");
+    assert.equal(framesSent.length, 1, "Switching clips alone must not send an image");
+    await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 3.3; });
+    await web.waitForFunction(() => !document.querySelector("#stage-video").seeking &&
+      document.querySelector("#timeline-readout").textContent.includes("03.30s"));
+    await web.click("#btn-play");
+    await web.waitForFunction(() => {
+      const result = document.querySelector("#vision-result");
+      return !result.hidden && result.textContent.includes("疑似饮水");
+    });
+    await web.evaluate(() => document.querySelector("#stage-video").pause());
+    assert.equal(framesSent.length, 2);
+    assert.equal(framesSent[1].clip_id, "front-alert");
+    assert.equal(framesSent[1].index, 113, "New clip must use its own first trigger and cooldown");
+    await web.click("#video-review");
     await web.waitForSelector('#video-review[aria-pressed="false"]');
     await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 1.5; });
     await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("01.50s"));
     await web.click("#video-review");
     await web.click("#vision-single");
-    await web.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似饮水"));
-    assert.equal(framesSent.length, 2);
-    assert.equal(framesSent[1].clip_id, "front-alert");
+    await web.waitForFunction(() => {
+      const result = document.querySelector("#vision-result");
+      return !result.hidden && result.textContent.includes("疑似饮水");
+    });
+    assert.equal(framesSent.length, 3);
+    assert.equal(framesSent[2].clip_id, "front-alert");
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "false");
     assert.deepEqual(cameraCalls, []);
-    console.log("[PASS] Video review consent, playback trigger, proactive, QA, seek and per-clip state");
+    console.log("[PASS] Video review consent, cross-clip triggers, proactive, QA, seek and single review");
     await web.click('[data-clip-id="driver-gesture"].clip-chip');
     await web.waitForFunction(() => document.querySelector("#stage-video").readyState >= 2 &&
       document.querySelector("#timeline-readout").textContent.includes("0270"));
+    assert.equal(await web.getAttribute("#video-review", "aria-pressed"), "false");
     await web.evaluate(() => { document.querySelector("#stage-video").currentTime = 8.833; });
     await web.waitForFunction(() => document.querySelector("#timeline-readout").textContent.includes("0266"));
     assert.equal(await web.innerText("#hud-banner"), "副驾未系安全带");
