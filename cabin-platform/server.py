@@ -1347,6 +1347,11 @@ class CabinHTTPHandler(BaseHTTPRequestHandler):
             if token:
                 # Missing/expired personal keys never fall through to a shared paid credential.
                 personal = (CTX.copilot_sessions.lookup(token, owner) if secure else None) or False
+            # Only previously issued references can contribute visual evidence.
+            # A pause releases the camera, so reading a frozen snapshot needs no live lease.
+            body.pop("_observed", None)
+            if local and CTX.car_screen and not CTX.allowed_host and isinstance(body.get("vision_refs"), list):
+                body["_observed"] = CTX.vision.observations(body.get("client_id"), body["vision_refs"])
             answer = analyze_cockpit_context(body, budget=CTX.copilot_budget, personal=personal)
             if personal is False and token != "offline":
                 answer["session_expired"] = True

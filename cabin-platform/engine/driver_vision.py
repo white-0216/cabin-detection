@@ -5,6 +5,8 @@ import base64
 import io
 import json
 import math
+import secrets
+from collections import deque
 import threading
 import time
 import urllib.error
@@ -132,8 +134,17 @@ class DriverVision:
         self.cv = threading.Condition()
         self.worker = None
         self.generation = 0
+        # Paused snapshots keep point observations, never image data or prompts.
+        self.records = deque(maxlen=200)
         self.last_submit = -100.0
         self._reset()
+
+    def observations(self, client, refs):
+        if not isinstance(client, str) or not client or not isinstance(refs, list):
+            return []
+        wanted = {ref for ref in refs[-200:] if isinstance(ref, str) and len(ref) <= 64}
+        with self.cv:
+            return [dict(row) for owner, ref, row in self.records if owner == client and ref in wanted]
 
     def _reset(self):
         self.generation += 1
@@ -221,7 +232,8 @@ class DriverVision:
             if not self.worker and (manual or (ready and now - self.last_submit >= 8)):
                 self.manual_until = 0
                 self.fired = True
-                meta = {"seq": payload["seq"], "reason": "手动复核" if manual else reason}
+                meta = {"seq": payload["seq"], "start": llm.seconds(frame.get("time")),
+                        "reason": "手动复核" if manual else reason}
                 self.status = dict(meta, state="sampling")
                 self.pair = {"at": now}
                 self.worker = threading.Thread(target=self._run, daemon=True, name="cabin-vision",
@@ -287,6 +299,12 @@ class DriverVision:
                 if self.generation == gen:
                     self.pair = None
                     if self._valid(gen):
+                        if result["state"] == "match" and meta["start"] is not None:
+                            result["ref"] = secrets.token_urlsafe(18)
+                            row = dict(kind="vision", state="observed", start=meta["start"],
+                                       seq=meta["seq"], labels=list(result["labels"]))
+                            row["id"] = f"vision@{round(row['start'] * 1000)}#{row['seq']}"
+                            self.records.append((self.owner, result["ref"], row))
                         self.status = result
                     else:
                         self._reset()

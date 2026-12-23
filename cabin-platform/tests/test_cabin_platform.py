@@ -152,7 +152,7 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
     def test_vision_single_flight_revocation_and_expiry(self):
         from engine import driver_vision as dv
         review = self.ctx.vision
-        payload = dict(seq=8, frame=dict(driver_present=True, driver_hand_raised=True,
+        payload = dict(seq=8, frame=dict(time=1.25, driver_present=True, driver_hand_raised=True,
                                         front_pose={"driver": {"box": [5, 4, 160, 230]}}))
         feed = lambda: review.feed("A", False, payload, b"synthetic")
         gate, started = threading.Event(), threading.Event()
@@ -194,6 +194,10 @@ class DeviceIdentityAndLeaseTests(CabinHttpTestBase):
             review.deadline -= 13
             self.assertIsNone(feed())
             self.assertFalse(review.control("A", "ping", False))
+            ref = review.records[-1][1]
+            self.assertEqual(review.observations("B", [ref]), [])
+            self.assertEqual(review.observations("A", [ref, ref]), [
+                dict(kind="vision", state="observed", start=1.25, seq=8, labels=["饮水"], id="vision@1250#8")])
             review.control("A", "once", False)
             payload["frame"]["codriver_present"] = True
             self.assertFalse(feed()["present"])
@@ -848,6 +852,65 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual((ev["hand_hits"], ev["predicted_hand_intervals"]), (2, 2))
         self.assertEqual(_rule_based_copilot(frames[1], [], True)["risk_level"], "danger")
         self.assertNotEqual(_rule_based_copilot(frames[0], [], True)["risk_level"], "danger")
+
+    def test_visual_history_questions_and_verified_intervention(self):
+        from engine import llm_copilot as cp
+        examples = ["接打电话", "玩手机", "喝水", "吃东西", "抽烟", "单手握方向盘", "单手托头"]
+        labels = list(cp.VISUAL)
+        self.assertEqual(len(examples), len(labels))
+        for i, label in enumerate(labels):
+            self.ctx.vision.records.append(("A", str(i), dict(
+                kind="vision", state="observed", start=i+.25, seq=i+1,
+                id=f"vision@{i*1000+250}#{i+1}", labels=[label])))
+        data = dict(mode="review", frame={"time": 7, "driver_present": True, "driver_belt_status": "normal"},
+                    timeline=[dict(kind="hand", start=0, end=1)], client_id="A",
+                    vision_refs=[str(n) for n in range(7)] + ["0", "fake"])
+
+        def run(**kwargs):
+            status, value = self._post_json("/api/copilot/analyze", dict(data, **kwargs))
+            self.assertEqual(status, 200)
+            return value
+
+        cfg = cp.personal_config("qwen", "fixture-browser-shared")
+        with patch.dict(cp.os.environ, {"CABIN_DEMO_MODE":"unified", "CABIN_LLM_FALLBACK_PROVIDER":""}), \
+                patch.object(cp, "model_config", return_value=cfg), patch.object(cp, "bounded_post") as post:
+            r = run()
+            self.assertEqual(r["visual_count"], 7)
+            self.assertEqual(len(r["assistant"]["evidence_ids"]), 8)
+            self.assertEqual(r["risk_level"], "normal")
+            self.assertIn("7 条记录", run(mode="qa", question="刚才发生了什么？")["assistant"]["answer"])
+            for i, question in enumerate(examples):
+                a = run(mode="qa", question="主驾有没有" + question + "？")["assistant"]
+                self.assertIn("疑似" + labels[i], a["answer"])
+                self.assertEqual(a["evidence_ids"], [f"vision@{i*1000+250}#{i+1}"])
+            follow = run(mode="qa", question="持续了多久？", previous_focus=a["focus"])["assistant"]
+            self.assertIn("无法确认持续时长", follow["answer"])
+            self.assertEqual(follow["evidence_ids"], a["evidence_ids"])
+            self.assertIn("无法", run(mode="qa", question="副驾打电话了吗？")["assistant"]["answer"])
+            self.assertEqual(run(mode="qa", question="主驾喝水了吗？", frame={"time":1})["assistant"]["evidence_ids"], [])
+            self.assertNotIn("visual_count", run(client_id="B", _observed=[{"labels":["饮水"]}]))
+            self.assertNotIn("visual_count", run(vision_refs=["fake"]))
+            run(mode="intervene", opt_in=True, visual_alert=True, vision_refs=["fake"])
+            run(mode="intervene", opt_in=False, visual_alert=True, vision_refs=["0"])
+            post.assert_not_called()
+
+            def answer(*args, **kwargs):
+                body = json.loads(args[-1][1]["content"])
+                self.assertNotIn("image_url", str(body))
+                self.assertEqual(body["evidence_ids"], ["vision@250#1"])
+                return dict(status="received", raw=cp.compact(dict(risk_level="warning",
+                    evidence_ids=body["evidence_ids"], sentences=[body["sentence_choices"][0][0]])))
+
+            post.side_effect = answer
+            opts = dict(mode="intervene", opt_in=True, visual_alert=True, vision_refs=["0"])
+            alert = run(**opts)["intervention"]
+            self.assertEqual(alert["source"], "model")
+            self.assertIn("疑似手机贴耳", alert["text"])
+            post.side_effect = None
+            post.return_value = dict(status="received", raw="{}")
+            alert = run(**opts)["intervention"]
+            self.assertEqual(alert["source"], "rules")
+            self.assertIn("疑似手机贴耳", alert["text"])
 
     def test_copilot_review_separates_ended_and_ongoing_evidence(self):
         import engine.llm_copilot as cp

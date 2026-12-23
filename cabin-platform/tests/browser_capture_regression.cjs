@@ -71,6 +71,12 @@ class HarnessHandler(server.CabinHTTPHandler):
             released.clear()
         elif self.path == "/test/release-requested":
             assert release_requested.wait(5), "release request did not reach server"
+        elif self.path == "/test/visual-match":
+            body = self._read_json_body()
+            server.CTX.car_screen = True
+            row = dict(kind="vision", state="observed", start=2.5, seq=22, id="vision@2500#22",
+                       labels=["手机贴耳", "单手握盘"])
+            server.CTX.vision.records.append((body["client_id"], "test-match", row))
         elif self.path == "/test/stall":
             stall.set()
         elif self.path == "/api/device/capture" and stall.is_set():
@@ -707,10 +713,38 @@ srv.serve_forever()
     }
     assert.deepEqual(interventions, [1, 3], "Ending one alert must not count as a new one");
     console.log("[PASS] Shared model switch resets opt-in and only new alerts consume an explanation");
+
+    const seed = await ctx.request.post(basePiUrl + "/test/visual-match",
+      {data: {client_id: visionCommands[0].client_id}});
+    assert.ok(seed.ok());
+    await live.click("#vision-trial");
+    await live.click("#vision-enable");
+    await live.waitForSelector("#vision-once:visible");
+    for (const seq of [24,25,26]) {
+      const message = makeValidPayload(seq, 40);
+      Object.assign(message.frame, {time: 3.1, driver_hand_raised: true,
+        codriver_present: true, codriver_belt_status: "unfastened"});
+      message.vision = {state:"match", auto:true, seq:22, start:2.5, ref:"test-match",
+        labels:["手机贴耳","单手握盘"]};
+      await live.evaluate(m => window.testEvents.onmessage({data:JSON.stringify(m)}), message);
+      await live.waitForFunction(n => document.querySelector("#hw-seq-count").textContent.includes("#00"+n), seq);
+    }
+    await live.waitForFunction(() => document.querySelector("#twin-ai-hud").textContent.includes("疑似手机贴耳"),
+      null, {timeout:4000});
+    assert.match(await live.innerText("#twin-ai-hud"), /单手握盘/);
+    assert.deepEqual(interventions, [1,3,3.1], "One visual pair gets just one intervention");
+    console.log("[PASS] Two visual labels and duplicate SSE updates spend one explanation");
     await live.click("#btn-car-live-pause");
     await live.click("#copilot-open");
     await live.waitForSelector("#assistant-form button:enabled");
     assert.equal(await live.innerText("#assistant-video"), "摄像头快照");
+    assert.match(await live.innerText("#assistant-answer"), /疑似手机贴耳、单手握盘/);
+    assert.match(await live.innerText("#assistant-links"), /手机贴耳.*#22 采样/);
+    await live.fill("#assistant-input", "刚才主驾打电话了吗？");
+    await live.click("#assistant-form button");
+    await live.waitForSelector("#assistant-form button:enabled");
+    assert.match(await live.innerText("#assistant-answer"), /2\.50 秒.*疑似手机贴耳.*不等于/);
+    console.log("[PASS] Frozen visual evidence and phone question cite the source frame");
     const touchTargets = await live.locator("#cabin-assistant footer button:visible").evaluateAll(
       buttons => buttons.map(button => button.getBoundingClientRect().height));
     assert.ok(touchTargets.length && touchTargets.every(h => h >= 48));

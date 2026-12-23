@@ -112,6 +112,7 @@
 
   function renderVision(v) {
     if (!visionMode || !v || visionSending) return;
+    recordVisualReview(v);
     const busy = ["waiting", "sampling", "loading"].includes(v.state);
     if (busy !== visionBusy) {
       visionBusy = busy;
@@ -915,7 +916,7 @@
     const source = (live ? "live" + state.liveRunEpoch : "clip" + state.selectToken) + ":" + state.flipSeats;
     if (source !== cueState?.source || index < cueState.index || f.time < cueState.time) {
       resetCue();
-      cueState = { source, index: -1, active: new Map(), events: [], risk: "" };
+      cueState = { source, index: -1, active: new Map(), events: [], visionRefs: new Set(), risk: "" };
     }
     const s = cueState;
     const flip = !live && state.flipSeats;
@@ -932,7 +933,7 @@
     if (!manual && key === s.key) return;
     clearTimeout(s.retryTimer);
     if (risk !== s.risk) {
-      clearIntervention();
+      if (!s.visualAlert) clearIntervention();
       window.speechSynthesis?.cancel();
       if (el("btn-stage-tts")) el("btn-stage-tts").textContent = "🔊 播报";
     }
@@ -1023,7 +1024,7 @@
       }
       if (requestedToken === copilotToken && res.brief_enabled && res.qa_configured && cue.alert && !cue.manual &&
           res.risk_level !== "normal" && autoRemaining > 0) {
-        requestIntervention(frame, cue, live);
+        scheduleIntervention(frame, cue, live);
       }
       // A later explanation may update the card, never speak the same warning twice.
       if (!cue.manual && !(cue.alert && res.cloud_enabled)) return;
@@ -1068,15 +1069,64 @@
 
   function clearIntervention() {
     ++interventionSeq;
+    clearTimeout(cueState?.handTimer);
+    if (cueState) cueState.visualAlert = false;
     note.hidden = true;
     note.textContent = "";
     hideTwinHud();
   }
 
+  // Each completed pair is one historical point, even when it matches two labels.
+  function visualEvidence(refs) {
+    return refs ? { client_id: CLIENT_ID, vision_refs: [...refs] } : {};
+  }
+
+  function recordVisualReview(v) {
+    if (v?.state !== "match" || !v.ref || !cueState || !state.liveRunning) return;
+    const refs = cueState.visionRefs;
+    if (refs.has(v.ref)) return;
+    refs.add(v.ref);
+    if (refs.size > 200) refs.delete(refs.values().next().value);
+    if (panel.open) el("assistant-sync-now").textContent = "有新复核 · 同步";
+    if (autoRemaining <= 0 || !qaConfigured || copilotToken || demoMode !== "unified") return;
+    // A coincident raised arm should not consume the same explanation twice.
+    const hand = cueState.active.get("hand");
+    if (hand) explainedEpisodes.add(hand);
+    clearTimeout(cueState.handTimer);
+    requestIntervention(state.liveFrame, { events: [], visual: v }, true);
+  }
+
+  function scheduleIntervention(frame, cue, live) {
+    const hand = cueState.active.get("hand");
+    if (!live || !visionMode || !hand || cueState.active.size !== 1) {
+      requestIntervention(frame, cue, live);
+      return;
+    }
+    // The fixed local warning is immediate. Let a pending visual result use the
+    // same opt-in slot before spending it on a generic raised-hand explanation.
+    const current = cueState;
+    const deadline = performance.now() + 14000;
+    function check() {
+      if (cueState !== current || !state.liveRunning || current.active.get("hand") !== hand ||
+          autoRemaining <= 0 || explainedEpisodes.has(hand)) return;
+      if (visionBusy && performance.now() < deadline) {
+        current.handTimer = setTimeout(check, 300);
+      } else {
+        requestIntervention(frame, cue, true);
+      }
+    }
+    clearTimeout(current.handTimer);
+    current.handTimer = setTimeout(check, 900);
+  }
+
   async function requestIntervention(frame, cue, live) {
-    const active = [...cueState.active.values()];
-    if (!active.some(e => !explainedEpisodes.has(e))) return;
-    active.forEach(e => explainedEpisodes.add(e));
+    const v = cue.visual;
+    if (!v) {
+      const active = [...cueState.active.values()];
+      if (!active.some(e => !explainedEpisodes.has(e))) return;
+      active.forEach(e => explainedEpisodes.add(e));
+    }
+    cueState.visualAlert = Boolean(v);
     const seq = ++interventionSeq;
     const started = performance.now();
     if (autoRemaining < 99) --autoRemaining;
@@ -1086,15 +1136,16 @@
     showTwinHud({
       stateName: "loading",
       model: `${modelLabel} 正在主动介入研判…`,
-      verify: "本地告警已瞬时触发 (<2ms)",
+      verify: v ? "引用主驾复核 #" + v.seq : "本地告警已瞬时触发 (<2ms)",
       latency: formatSec(frame.time),
-      text: "正在结合当前双席姿态、安全带三态与近期时间轴证据生成安全处置建议…"
+      text: v ? "正在解读疑似" + v.labels.join("、") + "，无需再次上传图片。" : "正在结合当前双席姿态、安全带三态与近期时间轴证据生成安全处置建议…"
     });
     try {
       const resp = await apiFetch("/api/copilot/analyze", {
         signal: AbortSignal.timeout(20000),
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({mode:"intervene", opt_in:true, frame,
+          ...(v ? {visual_alert: true, ...visualEvidence([v.ref])} : {}),
           flip_seats: !live && state.flipSeats, recent_events:cue.events})
       });
       if (!resp.ok) throw Error("intervention");
@@ -1104,6 +1155,15 @@
       const timing = receipt(result, started);
       const okModel = a?.source === "model" && a.validation === "ok";
       const usedLabel = responseModel(result);
+      if (v) {
+        const text = a?.visual && a.text ? a.text : "疑似" + v.labels.join("、") + "，请结合实际画面核实。";
+        const title = okModel ? usedLabel + " 主动解读" : "视觉复核 · 本地解读";
+        note.textContent = title + " · " + text;
+        note.title = note.textContent;
+        showTwinHud({ stateName: okModel ? "ok" : "fallback", model: title,
+          verify: "仅代表采样时刻", latency: timing, text });
+        return;
+      }
       const fallbackTxt = (result.validation_detail || fallbackReason(a?.validation)) + " · 保留本地提醒";
       note.textContent = (okModel
         ? `✨ ${usedLabel} · ${formatSec(frame.time)} 告警解读 · ${a.text}`
@@ -1133,6 +1193,12 @@
     } catch (_) {
       if (seq === interventionSeq) {
         const timing = receipt({}, started);
+        if (v) {
+          note.textContent = "主驾疑似" + v.labels.join("、") + "，解读暂不可用。";
+          showTwinHud({stateName: "fallback", model: "视觉复核", verify: "仅代表采样时刻",
+            latency: timing, text: note.textContent});
+          return;
+        }
         note.textContent = "解读暂不可用 · 保留本地提醒";
         showTwinHud({
           stateName: "fallback",
@@ -1179,7 +1245,7 @@
         signal: AbortSignal.timeout(20000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(reqBody)
+        body: JSON.stringify({ ...reqBody, ...visualEvidence(live && cueState.visionRefs) })
       });
       if (!resp.ok) throw Error("brief");
       const result = await resp.json();
@@ -1415,8 +1481,12 @@
   function buildFollowupSuggestions(result, a, input) {
     const evs = result?.evidence || input?.timeline || input?.recent_events || [];
     const hasHand = evs.some(e => e.kind === "hand") || Boolean(input?.frame?.driver_hand_raised);
-    const hasBelt = evs.some(e => e.kind && e.kind !== "hand");
+    const hasBelt = evs.some(e => e.kind && e.kind !== "hand" && e.kind !== "vision");
     const suggestions = [];
+    if (input?.visionRefs?.length) {
+      suggestions.push("主驾有哪些视觉复核记录？", "最近一次视觉复核是什么时候？");
+      if (a.focus?.startsWith("vision:")) suggestions.push("持续了多久？", "有什么建议？");
+    }
     if (a.focus === "hand") {
       if (a.intent === "count") {
         suggestions.push("哪次持续最久？", "抬手总共多久？", "抬手中间停过吗？");
@@ -1691,7 +1761,7 @@
         el("assistant-budget").value = "99";
         for (const active of cueState?.active.values() || []) explainedEpisodes.add(active);
         updateAutoBudget();
-        toast("已开启大模型主动介入：出现新危险动作或未系安全带时，自动在右侧孪生舱弹出千问解读卡片", "success");
+        toast("已开启大模型主动介入：新告警或视觉复核命中后，在孪生舱显示解读", "success");
       }
     });
   }
@@ -1754,7 +1824,8 @@
     updatePipelineRoute(result, a);
     el("assistant-label").textContent = result.risk_label;
     el("assistant-label").style.color = {danger:"#ff8f86", warning:"#ffd18e", normal:"#a7d9cf"}[result.risk_level];
-    el("assistant-facts").textContent = current.join("\n");
+    el("assistant-facts").textContent = current.join("\n") +
+      (result.visual_count ? "。另有 " + result.visual_count + " 条主驾视觉复核记录" : "");
     el("assistant-actions").textContent = result.actions.join("\n") || "维持静默伴随巡检";
     el("assistant-origin").textContent = a.generated ? responseModel(result) + " 解读 · 事实已核对" :
       a.source === "model" ? responseModel(result) + " 解析 · 本地核对" :
@@ -1765,6 +1836,7 @@
       a.validation === "local" ? "本地事实核算" : "模拟解析不可用 · 本地摘要";
     const noHandHistory = demoMode === "unified" && a.intent === "review" &&
       a.focus === "hand" && !a.evidence_ids.length;
+    if (result.visual_count) el("assistant-origin").textContent += " · 引用千问视觉记录";
     el("assistant-answer").textContent = noHandHistory ?
       "可见记录中没有抬手事件，无法复盘刚才的动作。" + a.answer : a.answer;
     lastBroadcastText = el("assistant-answer").textContent;
@@ -1785,7 +1857,8 @@
       if (!cited.has(event.id)) continue;
       const link = document.createElement(canSeek ? "button" : "span");
       const label = result.review[i].split(" · ")[0];
-      link.textContent = (canSeek ? "▶ " : "") + label + " " + formatSec(event.start) + (event.state === "ended" ? " · 已结束" : " · 进行中");
+      link.textContent = (canSeek ? "▶ " : "") + label + " " + formatSec(event.start) +
+        (event.kind === "vision" ? " · #" + event.seq + " 采样" : event.state === "ended" ? " · 已结束" : " · 进行中");
       if (canSeek) {
         link.type = "button";
         link.className = "ctrl-btn";
@@ -1853,6 +1926,7 @@
         signal,
         method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ frame: input.frame, recent_events: input.recent_events,
+          ...visualEvidence(input.visionRefs),
           timeline: timelineEnabled ? input.timeline || input.recent_events : undefined,
           turns: timelineEnabled ? contextTurns : undefined,
           flip_seats: input.flip_seats, mode, question, previous_focus: focus,
@@ -1936,10 +2010,12 @@
     const live = !liveImg.hidden;
     const frame = live ? state.liveFrame : state.currentClip?.frames?.[state.currentFrameIdx];
     if (!frame || !cueState) return false;
+    el("assistant-sync-now").textContent = "🔄 同步最新帧";
     snapshot = {
       frame,
       live,
       title: state.currentClip?.title,
+      visionRefs: live ? [...cueState.visionRefs] : null,
       flip_seats: !live && state.flipSeats,
       recent_events: cueState.events.slice(-5).map(e => ({ ...e })),
       timeline: timelineEnabled ? cueState.events.map(e => ({ ...e })) : undefined
@@ -2869,6 +2945,7 @@
     endVision();
     state.liveRunEpoch += 1;
     if (freeze) {
+      clearIntervention();
       // Invalidate the capture loop, but keep the frozen frame's chronology until resume.
       cueState.source = "live" + state.liveRunEpoch + ":" + state.flipSeats;
     } else {
@@ -3093,7 +3170,6 @@
         attachLiveMjpegStream(callEpoch);
       }
       state.liveFrame = data.frame;
-      renderVision(data.vision);
       state.livePoseSize = data.pose_size;
       state.liveSeq = data.seq || state.liveSeq + 1;
       if (data.backend) state.activeBackend = data.backend;
@@ -3120,6 +3196,7 @@
         state.lastCopilotKey = sigKey;
         runCopilotAnalysis();
       }
+      renderVision(data.vision);
       return true;
     } catch (_) {
       if (state.liveRunEpoch !== callEpoch) return false;
@@ -3210,7 +3287,6 @@
               return;
             }
             state.liveFrame = latest.frame;
-            renderVision(latest.vision);
             state.livePoseSize = latest.pose_size;
             state.liveSeq = latest.seq || state.liveSeq + 1;
             if (latest.backend) state.activeBackend = latest.backend;
@@ -3234,6 +3310,7 @@
               state.lastCopilotKey = sigKey;
               runCopilotAnalysis();
             }
+            renderVision(latest.vision);
           });
         }
       } catch (_) {}

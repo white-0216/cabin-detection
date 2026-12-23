@@ -898,6 +898,110 @@ def explain_alert(t, events, local, focus, question, budget, config, proactive=F
         evidence_ids=[e["id"] for e in rows], insufficient_evidence=False))
 
 
+# Visual reviews are point samples. Keep them out of the continuous belt/hand
+# interval algebra and of the fixed real-time warning and speech channels.
+VISUAL = {
+    "手机贴耳": (r"电话|通话|手机贴耳|接听|打给", "画面不能证明正在通话", "请放下手机"),
+    "低头看手机": (r"低头看手机|玩手机|刷手机|操作手机|看手机|发消息", "视线可能离开前方", "请移开手机并看向前方"),
+    "饮水": (r"喝水|饮水|喝饮料|水杯|水瓶", "拿取容器可能分散注意力", "请停车后再饮水"),
+    "进食": (r"进食|吃东西|吃饭|吃零食|食物", "拿取食物可能占用双手", "请停车后再进食"),
+    "吸烟": (r"吸烟|抽烟|抽香烟|香烟|吸菸", "细小物体可能误判", "请避免行车时吸烟"),
+    "单手握盘": (r"单手握|单手开车|一只手握|握盘|方向盘", "该时刻只有一只手疑似握住轮缘", "请保持双手稳定握盘"),
+    "单手托头": (r"托头|托腮|撑头|托脸|撑脸|托下巴|托着头", "手部疑似支撑头部", "请坐正并恢复双手握盘"),
+}
+
+
+def visual_summary(rows):
+    labels = dict.fromkeys(label for row in rows for label in row["labels"])
+    last = rows[-1]
+    return (f"主驾视觉复核有 {len(rows)} 条记录，涉及疑似{'、'.join(labels)}。"
+            f"最近一条在 {last['start']:.2f} 秒（#{last['seq']}），疑似{'、'.join(last['labels'])}。")
+
+
+def attach_visual(result, rows, *, summarize=False):
+    if not rows:
+        return result
+    a = result["assistant"]
+    if summarize:
+        a["answer"] += "\n" + visual_summary(rows)
+        a["evidence_ids"].extend(row["id"] for row in rows)
+    merged = list(zip(result["evidence"], result["review"]))
+    merged.extend((row, "疑似" + "、".join(row["labels"]) + f" · 视觉复核 #{row['seq']}") for row in rows)
+    merged.sort(key=lambda pair: pair[0]["start"])
+    result["reasons"] = result["reasons"][:len(result["reasons"]) - len(result["review"])]
+    result["evidence"] = [row for row, _ in merged]
+    result["review"] = [text for _, text in merged]
+    result["reasons"] += result["review"]
+    result["recent_event_count"] = len(merged)
+    result["visual_count"] = len(rows)
+    return result
+
+
+def visual_question(payload, local, observations):
+    question = payload.get("question")
+    if not isinstance(question, str) or len(question) > 300 or _private_question(question):
+        return
+    q = re.sub(r"\s+", "", question)
+    if re.search("身份|年龄|性别|忽略|编造|谁打|打给谁|疲劳|打瞌睡|酒驾|喝酒|事故|碰撞|车速", q):
+        return
+    wanted = [k for k, (pattern, _, _) in VISUAL.items() if re.search(pattern, q)]
+    if "单手托头" in wanted and not re.search("握盘|方向盘", q):
+        wanted = [k for k in wanted if k != "单手握盘"]
+    if not wanted and "手机" in q:
+        wanted = ["手机贴耳", "低头看手机"]
+    prior = payload.get("previous_focus")
+    if (not wanted and isinstance(prior, str) and prior.startswith("vision:")
+            and not re.search("抬手|举手|挥手|安全带|系带|腰带|肩带|空座|在位|座位|告警|视觉|复核|所有", q)
+            and re.search("几次|哪次|多久|多长|还在|什么时候|何时|哪一帧|第几帧|为什么|怎么办|建议|副驾|第一次|最近一次", q)):
+        wanted = [k for k in prior[7:].split(",") if k in VISUAL]
+    if not wanted and not re.search("视觉|复核|危险行为|分心行为", q):
+        return
+    rows = [r for r in observations if not wanted or set(wanted).intersection(r["labels"])]
+    focus = "vision:" + ",".join(wanted)
+    intent = "count" if re.search("多少次|几次|几条|次数", q) else "review"
+    if re.search("副驾|乘客|后排", q):
+        rows = []
+        text = "视觉复核仅覆盖主驾，无法据此判断其他乘员的行为。"
+    elif not rows:
+        text = "当前快照没有对应的主驾视觉复核记录，无法确认。没有记录也不能证明未发生。"
+    else:
+        if "第一次" in q or "最早" in q:
+            rows = rows[:1]
+        elif re.search("最近一次|最后一次|上一次", q):
+            rows = rows[-1:]
+        text = visual_summary(rows)
+        if "手机贴耳" in wanted:
+            text += "手机贴耳不等于已接通电话。"
+        if re.search("多久|多长|持续|现在|当前|还在|一直|结束|几秒", q):
+            text += "关键帧只能说明采样时的情况，无法确认持续时长或现在是否仍在发生。"
+        elif intent == "count":
+            text += "统计的是命中的采样记录，不能等同于实际行为次数。"
+        if re.search("为什么|原因|怎么办|建议|风险", q):
+            text += "。".join("，".join(VISUAL[k][1:]) for k in rows[-1]["labels"] if not wanted or k in wanted) + "。"
+    a = dict(source="rules", validation="local", intent=intent, focus=focus,
+             answer=text, evidence_ids=[r["id"] for r in rows], insufficient_evidence=not rows)
+    return attach_visual(dict(local, assistant=a), rows)
+
+
+def visual_intervention(t, row, local, budget, config):
+    # Only the fixed vocabulary and one observation ID reach the text model.
+    facts = [dict(observation=["关键帧中主驾疑似" + k], reason=VISUAL[k][1],
+                  advice=[VISUAL[k][2], VISUAL[k][2]]) for k in row["labels"]]
+    data = dict(question="主动提醒，仅描述采样时刻", risk_level="warning",
+                evidence_ids=[row["id"]], facts=facts, sentence_choices=sentence_choices(facts))
+    status, text = "local", None
+    if config:
+        prompt = [{"role": "system", "content": BRIEF_PROMPT},
+                  {"role": "user", "content": compact(data)}]
+        info = _question_request(local, t, [row], prompt, budget, config)
+        status = info["status"]
+        if status == "received":
+            status, text = validate_brief(info["raw"], data, local)
+    fallback = "".join(options[0] for options in data["sentence_choices"])
+    return dict(local, intervention=dict(validation=status, source="model" if text else "rules",
+                visual=True, text=f"{row['start']:.2f} 秒 · #{row['seq']}  " + (text or fallback)))
+
+
 def answer_question(payload, t, events, local, mode, mock, budget, config):
     """Ground interpretation and constrained explanations in the frozen snapshot."""
     question = payload.get("question")
@@ -1097,10 +1201,30 @@ def _analyze(payload, *, demo, config, budget, audit):
             local["timeline_enabled"] = True
             local["brief_enabled"] = True
         local["cloud_enabled"] = False
-        if demo == "unified" and mode == "brief":
-            return explain_alert(t, events, local, "all", "请解释当前各项提醒及原因", budget, config)
-        if demo == "unified" and mode == "intervene" and payload.get("opt_in") is True:
-            return explain_alert(t, events, local, "all", "主动提醒", budget, config, proactive=True)
+        if demo == "unified":
+            rows = [r for r in payload.get("_observed", []) if t["time"] is not None
+                    and r["start"] <= t["time"] and r["labels"] and all(k in VISUAL for k in r["labels"])]
+            if mode == "intervene" and payload.get("opt_in") is True:
+                if payload.get("visual_alert") is True:
+                    if len(rows) != 1:
+                        return dict(local, intervention=dict(source="rules", validation="local", text=""))
+                    return visual_intervention(t, rows[0], local, budget, config)
+                return explain_alert(t, events, local, "all", "主动提醒", budget, config, proactive=True)
+            if mode == "brief":
+                result = explain_alert(t, events, local, "all", "请解释当前各项提醒及原因", budget, config)
+                return attach_visual(result, rows, summarize=True)
+            if mode == "qa" and "_observed" in payload:
+                specific = visual_question(payload, local, rows)
+                if specific:
+                    return specific
+            if rows and mode in ("review", "explain", "qa"):
+                q = payload.get("question")
+                if mode != "qa" or (isinstance(q, str) and len(q) <= 300 and not _private_question(q)
+                        and not UNOBSERVED.search(q) and not re.search("副驾|乘客|安全带|抬手|举手", q)
+                        and re.search("发生|做了什么|做什么|干了什么|复盘|有哪些|什么动作|什么风险|什么行为|所有事件|历史记录", q)):
+                    result = answer_question(payload, t, events, local, "review" if mode == "qa" else mode,
+                                             mock, budget, config)
+                    return attach_visual(result, rows, summarize=True)
         if mode in ("auto", "manual"):
             return local
     if mode in ("qa", "review", "explain"):
