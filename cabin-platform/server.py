@@ -1530,7 +1530,7 @@ def main() -> None:
         "--car-screen",
         action="store_true",
         default=os.environ.get("CABIN_CAR_SCREEN", "") in ("1", "true", "yes"),
-        help="树莓派车载触控大屏纯净终端模式（隐藏研发评测台，顶栏直切实时摄像头推理与基准回放）",
+        help="树莓派车载屏模式（隐藏「开发与评测」，连接摄像头后可在「实测视频回放」和「实时摄像头推理」之间切换）",
     )
     args = parser.parse_args()
 

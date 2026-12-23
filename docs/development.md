@@ -10,7 +10,7 @@
    - 直接复用仓库内 `greey0417/models/` 六模型 ONNX 权重，零第三方 Web 框架依赖；
    - 同时支持三种运行形态：
      - **本地免硬件开发**：`python server.py --host 127.0.0.1 --port 18768 --local-open`
-     - **树莓派 `1280×800` 纯净车载屏终端**：`python server.py --host 127.0.0.1 --port 18768 --car-screen`（开放 `/dev/video0` 实时抓拍与硬件遥测，隐藏研发评测台）
+     - **树莓派 `1280×800` 纯净车载屏终端**：`python server.py --host 127.0.0.1 --port 18768 --car-screen`（开放 `/dev/video0` 实时抓拍与硬件遥测，隐藏「开发与评测」入口）
      - **公网团队协作与免硬件评测站**：绑定 `--allowed-host` 与九宫格滑块双步防扫门禁（开放录像回放、MP4 上传六模型推理、真值打标导出 CSV 与协作看板，强制禁用主动摄像头抓拍）。
 2. **底层 C++ 推理流水线与早期本地原型：`greey0417/` + `live-web/`（默认端口 `8766`）**
    - 承载早期 C++17 / OpenCV 流水线源码、模型资产清单以及无三方包模拟会话原型；
@@ -27,10 +27,10 @@
 | **公共宿主与门禁底座** | `cabin-platform/server.py`、`cabin-platform/engine/contract.py` | 路由、九宫格滑块门禁、相机 10s 租约仲裁、标准帧契约；四板块日常无需改动 |
 | **01 · 树莓派帧率与功耗** | `cabin-platform/engine/local_infer.py`、`engine/pi_bridge.py`、`engine/accel_backends.py`、`deploy/` | 六模型推理提速、V4L2 采集、SSH 严格主机指纹直连与片上温升/内存遥测 |
 | **02 · 测试与评价指标** | `cabin-platform/engine/metrics_eval.py`、`data/eval/*_gt.json` | 指标核算脚本扩展、区间真值与 CSV 导出；不硬编码个人绝对路径 |
-| **03 · 大模型态势介入** | `cabin-platform/engine/llm_copilot.py`、`engine/driver_vision.py` | 本地规则、问答、授权双帧视觉复核。文字可切换 CPA，图像仅发千问，分开记录耗时与采用来源 |
+| **03 · 大模型问答与复核** | `cabin-platform/engine/llm_copilot.py`、`engine/driver_vision.py` | 本地规则、问答、授权双帧视觉复核。文字可切换 CPA，图像仅发千问，分开记录耗时与采用来源 |
 | **04 · 前端视觉与交互** | `cabin-platform/web/index.html`、`web/js/*.js`、`web/styles/cockpit.css`、`web/access.html` | 双空间界面、60Hz 双席数字孪生与 `1280×800` 车载屏适配；改静态脚本同步更新 `?v=` 版本号 |
 | **协作看板持久化** | `cabin-platform/engine/team_hub.py` | 运行态生成的 `data/team_progress.json` 与 `data/uploads/*` 已由 Git 忽略，不提交入库 |
-| **四板块交付指南与验收口径** | `cabin-platform/README.md`（含 `#module-01` ~ `#module-04` 锚点） | 与网页协作台 `README ↗` 跳转一一对应，不在其他文档重复维护第二份分工表 |
+| **四板块交付指南与验收口径** | `cabin-platform/README.md`（含 `#module-01` ~ `#module-04` 锚点） | 与网页「开发协同指南」的 `README ↗` 跳转一一对应，不在其他文档重复维护第二份分工表 |
 
 ### 2. 底层 C++ 与保留原型路径
 
@@ -64,7 +64,7 @@
 
 ## 四、交付复核与维护
 
-主平台已进入演示验收阶段。网页「研发协作与评测台 → 开发协同指南」展示各板块成果和现场复核步骤。[平台指南](../cabin-platform/README.md)维护操作步骤，[基准附录](../cabin-platform/研发协作分工与六维评价指标方案.md)记录样本与计算结果。
+主平台已进入演示验收阶段。网页「开发与评测 → 开发协同指南」展示各板块成果和现场复核步骤。[平台指南](../cabin-platform/README.md)维护操作步骤，[基准附录](../cabin-platform/研发协作分工与六维评价指标方案.md)记录样本与计算结果。
 
 1. **复现环境**　记录提交号、运行端、输入片段或摄像头节点、推理档位。明确使用内置回放、上传推理、模拟响应还是真机采集。
 2. **核对证据**　检查席位和帧号。模型演示记录采用来源、请求耗时、是否复用或回退。跳转候选点不应上传图片。

@@ -1,4 +1,4 @@
-/* 智能座舱交互监测平台主控逻辑（双空间分屏：座舱感知演示台 / 四组研发协作与评测台） */
+/* 智能座舱交互监测平台主控逻辑（双空间分屏：实时监测演示 / 开发与评测） */
 (function () {
   "use strict";
 
@@ -462,7 +462,7 @@
   }
   applyTerminalMode(state.terminalMode);
 
-  // 一级空间切换（座舱感知演示台 vs 研发协作与评测台）
+  // 一级空间切换（实时监测演示 vs 开发与评测）
   function switchSpace(space) {
     if (state.terminalMode === "car_screen" && space === "collab") {
       return;
@@ -489,7 +489,7 @@
     btn.addEventListener("click", () => switchSpace(btn.dataset.space));
   });
 
-  // 树莓派车载大屏模式：顶栏一键直切「▶ 基准实测回放」与「● 实时摄像头推理」
+  // 树莓派车载大屏模式：顶栏一键直切「▶ 实测视频回放」与「● 实时摄像头推理」
   function syncCarModeUI() {
     syncVision();
     const inCam = state.carMode === "camera";
@@ -556,7 +556,7 @@
       badge.style.cursor = state.captureEnabled ? "pointer" : "default";
       badge.title = state.captureEnabled
         ? "点击切换树莓派实时推理"
-        : "当前未接入本地树莓派（仅开放基准回放与视频上传推理）";
+        : "当前无法使用实时摄像头推理，可回放视频";
     }
     if (!state.captureEnabled && state.carMode === "camera") {
       switchCarMode("playback");
@@ -594,7 +594,7 @@
     tab.addEventListener("click", () => switchToolTab(tab.dataset.toolTab));
   });
 
-  // 左右席位镜像、实景人体骨架与原片参考角标开关
+  // 左右镜像、画面骨架与原片参考角标开关
   el("tog-flip").addEventListener("change", () => {
     endVision();
     resetClipReview();
@@ -1790,7 +1790,7 @@
         </select>
         <small id="assistant-balance"></small>
       </div>
-      <button class="ctrl-btn" id="assistant-cloud" type="button" role="switch" aria-label="本页云模型" aria-checked="false" hidden>大模型 · 关</button>
+      <button class="ctrl-btn" id="assistant-cloud" type="button" role="switch" aria-label="大模型" aria-checked="false" hidden>大模型 · 关</button>
       <button class="ctrl-btn" id="assistant-clear" type="button" hidden>清空对话</button>
     </nav>
     <div id="assistant-grid">
@@ -2119,7 +2119,7 @@
   }
   el("assistant-disconnect").onclick = () => {
     clearToken(copilotToken);
-    switchCredential("offline", "", "已停用本页云模型");
+    switchCredential("offline", "", "本页已关闭大模型");
   };
   el("assistant-connect").onclick = async () => {
     if (!canEnterKey) return;

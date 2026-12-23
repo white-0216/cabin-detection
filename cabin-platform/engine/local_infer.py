@@ -2323,4 +2323,4 @@ def capture_pi_camera_jpeg(pi_bridge: PiDeviceBridge) -> Tuple[bytes, str]:
         if res.returncode == 0 and len(res.stdout) > 1000:
             return res.stdout, "树莓派 5 局域网实拍 (USB V4L2)"
 
-    raise RuntimeError("当前未检测到树莓派摄像头实时画面（可切换至视频上传推理或实测回放模式）")
+    raise RuntimeError("当前未检测到树莓派摄像头实时画面，请检查摄像头连接或切换至视频回放")
