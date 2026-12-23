@@ -1640,6 +1640,29 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
             for word in ("private", "front_pose", "secret", "mock", '"end":3'):
                 self.assertNotIn(word, cp.compact(body))
 
+    def test_delivery_guide_preserves_member_edits(self):
+        from engine.team_hub import TeamProgressHub, V7_METRICS, _classify_git_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = [{"id": key, "metric_value": value} for key, value in V7_METRICS.items()]
+            old[0].update(owner="成员", status="复核中", metric_value="组员实测",
+                          custom_plans=[dict(id="p1", text="检查", done=True)],
+                          updates=[dict(id="web_note", time="2026-12-24", summary="已确认")])
+            path = root / "team_progress.json"
+            path.write_text(json.dumps(dict(schema_version=7, groups=old)), encoding="utf8")
+            board = TeamProgressHub(root, root).get_board()
+            self.assertEqual(board, TeamProgressHub(root, root).get_board())
+            pi, testing, llm, ui = board["groups"]
+            self.assertEqual((pi["owner"], pi["status"], pi["metric_value"]), ("成员", "复核中", "组员实测"))
+            self.assertEqual(pi["custom_plans"], old[0]["custom_plans"])
+            self.assertIn("web_note", [row["id"] for row in pi["updates"]])
+            self.assertIn("12 项", testing["metric_value"])
+            self.assertIn("七类", llm["metric_value"])
+            self.assertIn("engine/driver_vision.py", llm["files"])
+            self.assertEqual(_classify_git_path("engine/driver_vision.py"), "llm")
+            self.assertTrue(all(g["walkthrough"] for g in board["groups"]))
+
     def test_copilot_fallback_and_isolated_eval_board_contracts(self) -> None:
         """无云端密钥时本地规则研判返回标准风险字段；真值打标与协作看板写入仅落在临时隔离目录。"""
         st_cp, cp_data = self._post_json(
@@ -1667,7 +1690,7 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
         self.assertEqual(st_board, 200)
         self.assertTrue(board_data.get("ok"))
         self.assertTrue((self.ctx.data_dir / "team_progress.json").is_file())
-        self.assertEqual(board_data["schema_version"], 7)
+        self.assertEqual(board_data["schema_version"], 8)
         self.assertEqual(
             {g["id"]: g["discuss_num"] for g in board_data["groups"]},
             {"pi_fps": 26, "testing": 27, "llm": 28, "frontend": 29},
@@ -1699,7 +1722,7 @@ class MetricsAndCopilotContractTests(CabinHttpTestBase):
                 encoding="utf-8",
             )
             upgraded_board = TeamProgressHub(lp, lp).get_board()
-            self.assertEqual(upgraded_board["schema_version"], 7)
+            self.assertEqual(upgraded_board["schema_version"], 8)
             pi_grp = next(g for g in upgraded_board["groups"] if g["id"] == "pi_fps")
             self.assertIn("30 FPS", pi_grp["metric_value"])
             self.assertIn("FPS/W", pi_grp["metric_value"])

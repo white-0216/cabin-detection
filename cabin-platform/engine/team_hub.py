@@ -16,10 +16,17 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 GITHUB_REPO_URL = "https://github.com/white-0216/cabin-detection"
 GITHUB_README_BASE = f"{GITHUB_REPO_URL}/blob/main/cabin-platform/README.md"
 GITHUB_PROGRESS_FORM_URL = f"{GITHUB_REPO_URL}/issues/new?template=01-progress-update.yml"
+
+V7_METRICS = {
+    "pi_fps": "单人 ~30 FPS · 4.77 W (5.75 FPS/W)",
+    "testing": "12 项指标 · 五段回放 Macro-F1 93.64%",
+    "llm": "本地规则兜底 (<2 ms) · 跃迁触发已接入",
+    "frontend": "双视口 AR+孪生同步 · 实时功率/能效仪表"
+}
 
 DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
     {
@@ -35,20 +42,28 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "engine/accel_backends.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/accel_backends.py"},
             {"label": "engine/pi_bridge.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/pi_bridge.py"},
         ],
-        "metric_value": "单人 ~30 FPS · 4.77 W (5.75 FPS/W)",
+        "metric_value": "单人约 30 FPS · 双人约 16 FPS · 能效 FPS/W",
+        "walkthrough": "在车载屏选择「实时摄像头推理」，分别观察单人和双人入座。记录后端档位与帧率，勿用回放帧率代替。",
         "done_items": [
-            "原生 V4L2 mmap 双缓冲零拷贝直采、/dev/v4l/by-id 防漂移寻址与 libturbojpeg 硬解",
-            "板载 DA9091 PMIC 12 路轨实时功率 (W) 与能效比 (FPS/W) 非阻塞遥测（待机 2.56W / 实推 4.33~4.77W）",
-            "Cortex-A76 FP16 多后端热切换（高精单人 ~30 FPS / 双席 ~16 FPS）与四核物理分区隔离",
-            "3:4 网格死区锁死 ROI、施密特双阈值滞回与同向运动学滤波（静止 0px 零跳格）",
+            "树莓派 5 用 USB 摄像头采集，自动识别视频设备节点。",
+            "CPU 高精档对主副驾连续推理，两个席位均保留姿态估计。",
+            "实拍页显示推理耗时、板载功率与能效。帧率为指定片段的历史测量值。",
         ],
         "ref_directions": [
-            "实测 15 分钟连续满载温升与热稳态曲线",
-            "极端暗光或高帧率曝光参数自适应探索",
-            "双席并发姿态推理算子级延迟进一步剖析",
+            "确认主驾位置与画面方向",
+            "记录双人稳态帧率和推理耗时",
+            "暂停采集并确认设备释放",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_ace1683",
+                "time": "2026-12-23 12:15",
+                "ref": "git:ace1683",
+                "metric": "单人约 30 FPS · 双人约 16 FPS · 能效 FPS/W",
+                "summary": "树莓派本机支持实时抓拍与基准回放切换，实拍视觉复核需单独授权。",
+                "source": "git",
+            },
             {
                 "id": "upd_pmic_20261216",
                 "time": "2026-12-16 18:20",
@@ -121,7 +136,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "web",
             },
         ],
-        "updated_at": "2026-12-16 18:20",
+        "updated_at": "2026-12-23 12:15",
     },
     {
         "id": "testing",
@@ -136,20 +151,28 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "data/eval/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/data/eval"},
             {"label": "docs/validation/", "url": f"{GITHUB_REPO_URL}/tree/main/docs/validation"},
         ],
-        "metric_value": "12 项指标 · 五段回放 Macro-F1 93.64%",
+        "metric_value": "5 段基准 · 12 项指标 · CSV 汇总",
+        "walkthrough": "打开「真值打标与十二项指标核算」，选择「已标注片段汇总」。若包含上传视频，请分开统计内置五段。",
         "done_items": [
-            "内置 5 段车内正视基准视频、真值与 12 项指标自动核算，支持混淆矩阵与汇总导出",
-            "归档树莓派 5 CPU FP16 / V3D Vulkan 精度、帧率与板载 DA9091 PMIC 12 轨真实相机功耗评测报告",
-            "建立防冗余开发测试规范，覆盖离线单测与浏览器端到端回归",
-            "上线六类评价指标初步构想表，支持免硬件 MP4 上传与区间真值打标",
+            "五段内置视频共 1,670 帧，支持按席位查看并导出标注汇总。",
+            "当前回放投票在 1,682 个有效安全带座位帧上全部判对。样本参与过校准。",
+            "3 个抬手事件全部匹配，时间交并比 98.09%。副驾属性缺少真值。",
         ],
         "ref_directions": [
-            "补充夜间红外与强逆光测试片段",
-            "补充墨镜口罩与深色衣物遮挡样本",
-            "整理防抖与加速前后消融实验汇总表",
+            "核对标注片段数和有效分母",
+            "导出混淆矩阵与 CSV",
+            "单独记录新增片段表现",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_ace1683",
+                "time": "2026-12-23 12:15",
+                "ref": "git:ace1683",
+                "metric": "5 段基准 · 12 项指标 · CSV 汇总",
+                "summary": "复算回放安全带投票，区分校准样本、上传推理和实时相机。七类视觉复核不计入十二项指标。",
+                "source": "git",
+            },
             {
                 "id": "upd_test_pmic_20261216",
                 "time": "2026-12-16 18:20",
@@ -206,32 +229,42 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "web",
             },
         ],
-        "updated_at": "2026-12-10 20:03",
+        "updated_at": "2026-12-23 12:15",
     },
     {
         "id": "llm",
         "title": "03 · 大模型态势介入",
-        "files": "engine/llm_copilot.py",
+        "files": "engine/llm_copilot.py · engine/driver_vision.py",
         "readme_url": f"{GITHUB_README_BASE}#module-03",
         "discuss_num": 28,
         "discuss_url": f"{GITHUB_REPO_URL}/issues/28",
         "progress_form_url": GITHUB_PROGRESS_FORM_URL,
         "file_links": [
+            {"label": "engine/driver_vision.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/driver_vision.py"},
             {"label": "engine/llm_copilot.py", "url": f"{GITHUB_REPO_URL}/blob/main/cabin-platform/engine/llm_copilot.py"},
         ],
-        "metric_value": "本地规则兜底 (<2 ms) · 跃迁触发已接入",
+        "metric_value": "七类主驾行为 · 问答复盘与主动解读",
+        "walkthrough": "在组内「举瓶喝水」片段的 3.90 秒处暂停，点「视觉复核」并选择「仅本次复核」。再问“喝水几次？”，核对证据时刻与来源。",
         "done_items": [
-            "前排双席在位、三态安全带、单/双手离盘与脊柱倾角帧级遥测已打通",
-            "态势跃迁 0 延迟即时触发 + 稳态每 36 帧低频保活节流机制已上线",
-            "断网/无密钥毫秒级本地分级语音话术兜底与 OpenAI 兼容 JSON 挂载口已就绪",
+            "本地识别候选动作。经授权后，千问复核两张主驾局部图。",
+            "支持手机贴耳、低头看手机、饮水、进食、吸烟、单手托头和单手握盘。",
+            "问答可引用复核记录。文字解读优先千问，可切换 CPA 或本地规则，图片仅发千问。",
         ],
         "ref_directions": [
-            "接入云端或端侧大模型生成个性化劝导",
-            "结合乘员年龄/持续时长细化分级话术",
-            "评测遥测证据一致性与越界幻觉率",
+            "确认素材授权与主驾位置",
+            "核对调用来源和耗时",
+            "关闭大模型验证本地提醒",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_ace1683",
+                "time": "2026-12-23 12:15",
+                "ref": "git:ace1683",
+                "metric": "七类主驾行为 · 问答复盘与主动解读",
+                "summary": "PR #33 合并。视觉复核、主动解读和历史问答已接入，区分模型调用、本地核算和复用记录。",
+                "source": "git",
+            },
             {
                 "id": "git_aa6cdfa",
                 "time": "2026-12-09 16:22",
@@ -248,7 +281,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "web",
             },
         ],
-        "updated_at": "2026-12-09 16:22",
+        "updated_at": "2026-12-23 12:15",
     },
     {
         "id": "frontend",
@@ -263,20 +296,28 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
             {"label": "web/js/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/js"},
             {"label": "web/styles/", "url": f"{GITHUB_REPO_URL}/tree/main/cabin-platform/web/styles"},
         ],
-        "metric_value": "双视口 AR+孪生同步 · 实时功率/能效仪表",
+        "metric_value": "双席数字孪生 · 网页与车载屏",
+        "walkthrough": "选择「五模块全能综合总览」第 266 帧，确认主驾已系带、仅副驾提醒。点击视觉候选只定位，暂停时需手动提交。",
         "done_items": [
-            "左视口光学实景 AR 全躯干骨骼叠加 + 右视口双席数字孪生舱低延迟同步渲染",
-            "车载屏与网页端实时板载功率 (W) + 能效比 (FPS/W) 定宽槽位仪表及右上角状态徽标同步显示",
-            "感知时序定位与边缘硬件遥测条等宽定槽位锁定（跨位数跳变 0.00px 零位移）",
-            "树莓派车载触控屏 1280×800 全屏一屏直显、VSync 单槽合帧与公网滑块拼图防扫门禁",
+            "原片骨架与双席数字孪生同步显示，支持逐帧定位和告警跳转。",
+            "网页展示本地感知、视觉复核和模型解读。车载屏支持就地追问与播报。",
+            "同页切换视频保留全局复核开关，清空上一段结果。倒退时间轴会清除后续高亮。",
         ],
         "ref_directions": [
-            "接入浏览器 Web Speech 语音合成播报",
-            "增加防抖滤波前后骨骼同屏对比开关",
-            "丰富风险事件时间轴交互与答辩演示导览",
+            "核对左右视口与席位映射",
+            "检查切片前后的复核记录",
+            "演示前检查车载屏按钮与播报",
         ],
         "custom_plans": [],
         "updates": [
+            {
+                "id": "git_ace1683",
+                "time": "2026-12-23 12:15",
+                "ref": "git:ace1683",
+                "metric": "双席数字孪生 · 网页与车载屏",
+                "summary": "PR #33 合并。网页与车载控制台分开布局，时间轴候选只负责定位，面板按实际请求显示来源和耗时。",
+                "source": "git",
+            },
             {
                 "id": "upd_fe_pmic_20261216",
                 "time": "2026-12-16 18:20",
@@ -349,7 +390,7 @@ DEFAULT_TEAM_GROUPS: List[Dict[str, Any]] = [
                 "source": "web",
             },
         ],
-        "updated_at": "2026-12-10 20:03",
+        "updated_at": "2026-12-23 12:15",
     },
 ]
 
@@ -362,7 +403,7 @@ def _classify_git_path(rel_path: str) -> Optional[str]:
         return "pi_fps"
     if any(k in p for k in ("metrics_eval.py", "data/eval/", "docs/validation/", "docs/development.md", "eval", "test")):
         return "testing"
-    if any(k in p for k in ("llm_copilot.py", "copilot", "prompt")):
+    if any(k in p for k in ("llm_copilot.py", "driver_vision.py", "copilot", "prompt")):
         return "llm"
     if any(k in p for k in ("web/", ".html", ".css", ".js")):
         return "frontend"
@@ -395,6 +436,12 @@ class TeamProgressHub:
             upgraded = self._clone_defaults()
             for g in upgraded:
                 old = old_map.get(g["id"])
+                if old:
+                    for key in ("owner", "status"):
+                        if old.get(key):
+                            g[key] = old[key]
+                    if raw.get("schema_version") == 7 and old.get("metric_value") not in (None, V7_METRICS[g["id"]]):
+                        g["metric_value"] = old["metric_value"]
                 if old and isinstance(old.get("custom_plans"), list):
                     g["custom_plans"] = old["custom_plans"]
                 if old and isinstance(old.get("updates"), list):
