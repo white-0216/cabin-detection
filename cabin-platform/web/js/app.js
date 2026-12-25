@@ -71,10 +71,30 @@
   const visionResult = el("vision-result");
   const visionDash = { state: "idle", hits: new Set(), meta: "", summary: "" };
 
+  // 两个入口共享显示状态，摄像头和视频仍各自授权。采样不代表已发起云端请求。
+  function paintRecognitionButton(button, auto, pending, loading) {
+    const phase = loading ? "loading" : pending ? "pending" : auto ? "on" : "off";
+    if (button.dataset.phase === phase && button.getAttribute("aria-pressed") === String(auto)) return;
+    button.dataset.phase = phase;
+    button.setAttribute("aria-pressed", String(auto));
+    button.textContent = loading ? "千问识别中…" : pending ? "取消识别" :
+      auto ? "千问智能识别 · 开" : "千问智能识别 · 关";
+    const hint = auto ? (button === trial ? "点击关闭摄像头自动识别" : "切换视频后保持开启，点击关闭自动识别") :
+      pending ? "点击停止等待本次识别" : "选择仅识别一次或开启自动识别";
+    button.title = loading ? hint + "，已发出的请求无法撤回" : hint;
+    button.setAttribute("aria-label", button.textContent + "，" + button.title);
+  }
+
   function refreshVisionDashboards() {
     const inCam = state.carMode === "camera";
     const llmReady = Boolean(qaConfigured && !copilotToken);
     const autoArmed = inCam ? visionMode === "auto" : Boolean(playbackReview.auto);
+    if (inCam) {
+      paintRecognitionButton(trial, autoArmed, visionMode === "once", Boolean(visionMode) && visionDash.state === "loading");
+    } else {
+      paintRecognitionButton(videoTrial, autoArmed, !autoArmed && Boolean(playbackReview.running),
+        Boolean(playbackReview.running) && visionDash.state === "loading");
+    }
     const busyNow = inCam ? (visionBusy || visionSending) : Boolean(playbackReview.running);
     const effState = visionDash.state !== "idle" ? visionDash.state : (autoArmed ? "armed" : "idle");
 
@@ -90,8 +110,8 @@
       if (el("car-vision-meta")) {
         el("car-vision-meta").textContent = visionDash.meta || (
           !llmReady ? "本地模式 · 开启大模型后可用" :
-          autoArmed ? (inCam ? "自动复核中（间隔 ≥8s）" : "全局自动复核已开启") :
-          (inCam ? "可在左上角开启复核" : "可在右上角开启复核")
+          autoArmed ? (inCam ? "自动识别中（间隔 ≥8s）" : "跨视频自动识别已开启") :
+          (inCam ? "可在左上角开启识别" : "可在右上角开启识别")
         );
       }
       if (el("car-vision-summary")) {
@@ -112,7 +132,7 @@
         wPill.textContent = visionDash.meta || (
           !llmReady ? "模型已关" :
           busyNow ? "识别中…" :
-          autoArmed ? "自动复核中" : "按需开启"
+          autoArmed ? "自动识别中" : "按需开启"
         );
       }
     }
@@ -141,8 +161,6 @@
     if ((!visible || copilotToken || !qaConfigured) && (visionMode || (consent.open && consent.dataset.source !== "video") || visionSending)) endVision();
     trial.hidden = !visible;
     trial.disabled = visionSending;
-    trial.setAttribute("aria-pressed", String(Boolean(visionMode)));
-    trial.textContent = visionMode === "auto" ? "视觉复核 · 开" : visionMode ? "取消复核" : "视觉复核 · 关";
     once.hidden = !visible || visionMode !== "auto";
     once.disabled = visionBusy || visionSending;
     refreshVisionDashboards();
@@ -164,10 +182,8 @@
   }
 
   function showVision(text, status, metaOverride = "", hitLabels = null) {
-    if (visionResult.textContent !== text) {
-      visionResult.textContent = text;
-      visionResult.dataset.state = status;
-    }
+    if (visionResult.textContent !== text) visionResult.textContent = text;
+    if (visionResult.dataset.state !== status) visionResult.dataset.state = status;
     visionResult.hidden = false;
     visionDash.state = status || "idle";
     visionDash.hits = new Set(hitLabels || []);
@@ -205,10 +221,10 @@
       meta = "双帧采集中 · " + v.reason;
     } else {
       text = "本地观察 · " + (!v.present ? "等待主驾入镜" : v.candidate || "等待动作");
-      meta = visionMode === "auto" ? "自动复核中" : "等待主驾动作";
+      meta = visionMode === "auto" ? "自动识别中" : "等待主驾动作";
     }
     if (v.auto && !busy && v.state !== "idle") {
-      if (v.cooldown) text += " · " + v.cooldown + " 秒后可自动复核";
+      if (v.cooldown) text += " · " + v.cooldown + " 秒后可自动识别";
       else if (!v.present) text += " · 等待主驾";
     }
     showVision(text, v.state, meta, v.state === "match" ? v.labels : null);
@@ -228,18 +244,18 @@
     visionSending = false;
     if (!ok) {
       endVision();
-      toast("复核未开启，请确认本机已取得实时画面后重试", "warning");
+      toast("识别未开启，请确认本机已取得实时画面后重试", "warning");
       return;
     }
     visionMode = visionMode || action;
     visionBusy = action === "once";
-    showVision(visionBusy ? "本地观察 · 等待主驾入镜" : "自动复核已开启 · 等待动作", "idle");
+    showVision(visionBusy ? "本地观察 · 等待主驾入镜" : "自动识别已开启 · 等待动作", "idle");
     clearInterval(visionTimer);
     visionTimer = setInterval(async () => {
       const active = await visionRequest("ping").catch(() => false);
       if (!active && epoch === visionEpoch) {
         endVision();
-        toast("视觉复核连接中断，已关闭", "warning");
+        toast("千问智能识别连接中断，已关闭", "warning");
       }
     }, 4000);
     syncVision();
@@ -266,12 +282,8 @@
   function syncVideoReview() {
     const visible = Boolean(state.currentClip?.vision_marks && state.carMode !== "camera" && liveImg.hidden && !cueLoading);
     el("video-vision").hidden = !visible;
-    videoTrial.setAttribute("aria-pressed", String(playbackReview.auto));
-    videoTrial.textContent = playbackReview.auto ? "全局复核 · 开" : "视觉复核 · 关";
-    videoTrial.title = playbackReview.auto ? "本页切换视频后继续自动复核，点击关闭" : "选择仅本次复核或全局自动复核";
     videoOnce.hidden = !playbackReview.auto;
     videoOnce.disabled = Boolean(playbackReview.running);
-    if (!playbackReview.auto && playbackReview.running) videoTrial.textContent = "停止等待";
     refreshVisionDashboards();
   }
 
@@ -404,9 +416,7 @@
   function openVisionDialog(isVideo) {
     consent.dataset.source = isVideo ? "video" : "camera";
     el("video-privacy").hidden = !isVideo;
-    el("vision-enable").textContent = isVideo ? "同意并开启全局复核" : "同意并自动复核";
     el("pi-privacy").hidden = isVideo;
-    el("vision-title").textContent = isVideo ? "视频主驾视觉复核" : "主驾视觉复核 · 试用";
     consent.showModal();
   }
 
@@ -424,7 +434,7 @@
     if (action === "once") return reviewVideo(state.currentFrameIdx, true);
     playbackReview.auto = true;
     syncVideoReview();
-    showVision("全局复核已开启 · 切换视频后继续检测主驾动作", "idle", "全局复核中 · 跨片保持", []);
+    showVision("千问智能识别已开启，切换视频后继续识别", "idle", "跨视频自动识别已开启", []);
     if (playbackReview.resume) video.play().catch(() => {});
   }
 
@@ -2095,7 +2105,7 @@
     modelStatus(token === "offline" ? "本地规则" : label + " · 已就绪");
     keyFeedback.textContent = message;
     el("assistant-notice").textContent = token === "offline" ? "当前仅使用本地规则。" :
-      "文字问答仅发送状态摘要与近 5 条记录；主驾视觉复核需单独授权后才上传局部画面。";
+      "文字问答仅发送状态摘要与近 5 条记录；千问智能识别需单独授权后才上传局部画面。";
     if (panel.open && snapshot) {
       // Rebuild the free summary so an old response cannot be attributed to a new model.
       lastCompletedTurn = null;
@@ -2544,7 +2554,7 @@
     el("assistant-sample").hidden = !demoMode;
     el("assistant-summary").hidden = !timelineEnabled;
     el("assistant-notice").textContent = (unified && !timelineEnabled ? "旧版服务，请重启以加载新版复盘和计时。 " : "") + (unified ?
-      (qaConfigured ? "文字问答仅上传状态摘要，基础告警由本地实时触发；主驾视觉复核需单独同意后才上传局部画面。" :
+      (qaConfigured ? "文字问答仅上传状态摘要，基础告警由本地实时触发；千问智能识别需单独同意后才上传局部画面。" :
         "本地规则问答 · 未开启云端模型。") : simulated ?
       "离线模拟：按关键词匹配问题并读取本地记录。" :
       "本地规则模式，根据事件记录生成统计与说明。") + (timelineEnabled ?

@@ -310,6 +310,10 @@ srv.serve_forever()
     assert.equal(blocked, 0, "Playback switches must not cover added clips");
     await web.click('[data-clip-id="driver-gesture"].clip-chip');
     await web.waitForSelector("#video-review:visible");
+    const review = web.locator("#video-review");
+    assert.equal(await review.innerText(), "千问智能识别 · 关");
+    assert.equal(await review.getAttribute("aria-pressed"), "false");
+    const reviewWidth = (await review.boundingBox()).width;
     // Web 完整端必须展示专属三级端云架构溯源坞 (#web-ai-dock)，且隐藏车载触控屏专属底部双舱台 (#car-ai-console)
     assert.equal(await web.isVisible("#web-ai-dock"), true, "Web terminal should display #web-ai-dock");
     assert.equal(await web.isVisible("#car-ai-console"), false, "Web terminal must hide #car-ai-console");
@@ -324,11 +328,21 @@ srv.serve_forever()
     await web.waitForSelector('#btn-stage-llm-switch[aria-checked="true"]');
     await web.click("#video-review");
     await web.waitForSelector("#video-privacy:visible");
+    assert.equal(await web.innerText("#vision-title"), "千问多模态危险行为识别");
+    assert.match(await web.innerText("#video-privacy"), /切换视频仍会继续识别/);
     await web.click("#vision-cancel");
     assert.deepEqual(framesSent, []);
     await web.click("#btn-stage-auto-ai");
     await web.click("#video-review");
     await web.click("#vision-enable");
+    assert.equal(await review.innerText(), "千问智能识别 · 开");
+    assert.equal((await review.boundingBox()).width, reviewWidth);
+    for (const width of [320, 390]) {
+      await web.setViewportSize({width, height: 844});
+      const a = await review.boundingBox(), b = await web.locator("#video-once").boundingBox();
+      assert.ok(a.x >= 0 && a.x + a.width <= b.x && b.x + b.width <= width, "Recognition controls must fit at " + width);
+    }
+    await web.setViewportSize({width: 1280, height: 800});
     await web.click("#btn-play");
     await web.waitForFunction(() => document.querySelector("#vision-result").textContent.includes("疑似饮水"));
     await web.evaluate(() => document.querySelector("#stage-video").pause());
@@ -759,6 +773,14 @@ srv.serve_forever()
         return button.right <= switches.left && button.x >= 0 && button.bottom <= innerHeight;
       }), "Camera controls overlap at " + width);
     }
+    const cameraReview = live.locator("#vision-trial");
+    assert.equal(await cameraReview.innerText(), "千问智能识别 · 开");
+    const widthBeforeReview = (await cameraReview.boundingBox()).width;
+    await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }),
+      {...makeValidPayload(15, 53), vision: {seq:15, state:"loading", auto:true}});
+    await live.waitForSelector('#vision-trial[data-phase="loading"]');
+    assert.equal(await cameraReview.innerText(), "千问识别中…");
+    assert.equal((await cameraReview.boundingBox()).width, widthBeforeReview);
     const reviewFrame = {...makeValidPayload(16, 53), vision: {
       seq: 15, state: "match", auto: true, ms: 1650, labels: ["单手托头", "单手握盘"]}};
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
@@ -772,9 +794,9 @@ srv.serve_forever()
     await live.waitForSelector("#vision-result", {state: "hidden"});
     await live.click("#vision-trial");
     await live.click("#vision-single");
-    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "取消复核");
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "取消识别");
     await live.evaluate(payload => window.testEvents.onmessage({ data: JSON.stringify(payload) }), reviewFrame);
-    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "视觉复核 · 关");
+    await live.waitForFunction(() => document.querySelector("#vision-trial").textContent === "千问智能识别 · 关");
     assert.equal(await live.isVisible("#vision-result"), true);
     await live.click("#vision-trial");
     await live.click("#vision-cancel");
