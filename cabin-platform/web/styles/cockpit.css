@@ -240,6 +240,10 @@ html, body {
   gap: 8px;
 }
 
+@media (max-width: 420px) {
+  .kpi-value-timing { flex-wrap: wrap; row-gap: 2px; }
+}
+
 .num-slot {
   display: inline-block;
   font-family: var(--tanwei-font-mono);
@@ -2556,6 +2560,7 @@ body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 38px; font
   border-color: #f0be67;
   box-shadow: 0 0 18px rgba(240, 190, 103, 0.28), 0 8px 24px rgba(0, 0, 0, 0.5);
 }
+#vision-result[data-state="match"]::before { content: "✓"; margin-right: .55em; color: #89f1df; }
 #vision-result[data-state="error"] { color: #ffd1c7; border-color: #d9736c; }
 #vision-consent {
   margin: auto; width: min(520px, 92vw); max-height: 92vh; padding: 25px 28px;
@@ -2563,17 +2568,47 @@ body[data-terminal="car_screen"] .voice-tools .ctrl-btn { min-height: 38px; font
   box-shadow: 0 20px 80px #0009; color: #e3eef9; font-size: 16px;
 }
 #vision-consent::backdrop { background: rgba(2,7,16,.76); }
-#vision-consent h2 { margin: 0 0 12px; font-size: 21px; }
+#vision-consent h2 { margin: 0 0 12px; font-size: clamp(17px, 4.8vw, 21px); color: #ffe1a3; }
 #vision-consent p { margin: 12px 0; line-height: 1.6; color: #c2d0e2; }
 #vision-consent strong { color: #94ead8; }
+#vision-consent .vision-cost {
+  border-top: 1px solid #34455b; padding-top: 12px; color: #f1d6a2; font-size: 0.9em;
+}
 #vision-consent div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 20px; }
 #vision-consent button { min-height: 44px; }
 
 #video-vision:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-#video-vision .vision-btn { font-size: 12px; padding: 2px 10px; min-height: 25px; line-height: 1.2; border-radius: 6px; }
+#video-vision .vision-btn, #vision-once {
+  font-size: 13px; min-height: 32px; padding: 3px 10px; line-height: 1.25;
+}
+/* 回放与实拍共享识别入口。状态切换时保持按钮宽度和两侧画面基线。 */
+.dual-stage-grid:has(#video-vision:not([hidden])) .stage-pane > .pane-caption { min-height: 32px; }
+#video-vision .qwen-vision, .car-cam-banner .qwen-vision {
+  --ink: #ffe1a1; --rim: #d9af65; --surface: #342817;
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: .45em;
+  padding: 3px 9px; min-height: 32px; width: 11.4em; border-radius: 8px;
+  font-size: 14px; font-weight: 700; line-height: 1.25;
+  color: var(--ink); border-color: var(--rim); background: var(--surface);
+  box-shadow: inset 0 1px 0 #ffffff15;
+}
+.qwen-vision::before {
+  content: ""; width: 1.25em; height: 1.25em; flex: none; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 2C11 9 13 11 20 12C13 13 11 15 10 22C9 15 7 13 0 12C7 11 9 9 10 2ZM19 0Q19.5 4 24 5Q19.5 5.5 19 10Q18 5.5 14 5Q18 4 19 0Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#video-vision .qwen-vision[aria-pressed="true"], .car-cam-banner .qwen-vision[aria-pressed="true"] {
+  --ink: #9bfff0; --rim: #4ad2bc; --surface: #103d39;
+}
+.qwen-vision[data-phase="loading"]::before { animation: qwen-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes qwen-pulse { from { opacity: .5; transform: scale(.82); } to { opacity: 1; transform: scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { .qwen-vision[data-phase="loading"]::before { animation: none; } }
+@media (hover: hover) { .qwen-vision:hover { filter: brightness(1.16); } }
+.vision-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media (max-width: 760px) {
   .stage-pane > .pane-caption:has(#video-vision:not([hidden])) { flex-wrap: wrap; }
-  #video-vision .vision-btn { min-height: 36px; font-size: 12.5px; }
+  #video-vision .vision-btn, .car-cam-banner .qwen-vision { min-height: 38px; font-size: 13px; }
+  #vision-consent { padding: 18px; font-size: 14px; }
+  #vision-consent div { display: grid; grid-template-columns: auto 1fr; }
+  #vision-enable { grid-column: 1 / -1; }
 }
 
 /* =====================================================================

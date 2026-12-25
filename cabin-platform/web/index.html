@@ -6,7 +6,7 @@
   <title>智能座舱交互监测平台</title>
   <link rel="stylesheet" href="/tanwei.fonts.css" />
   <link rel="stylesheet" href="/tanwei.flat.css" />
-  <link rel="stylesheet" href="/styles/cockpit.css?v=20261223copy2" />
+  <link rel="stylesheet" href="/styles/cockpit.css?v=20261224qwen1" />
 </head>
 <body>
   <div class="cockpit-shell">
@@ -92,8 +92,8 @@
         <div id="clip-strip" class="clip-strip" role="listbox" aria-label="实测视频片库"></div>
         <div id="car-cam-banner" class="car-cam-banner" hidden>
           <span class="cam-live-pill">● 树莓派实时画面</span>
-          <button type="button" class="vision-btn" id="vision-trial" aria-pressed="false" hidden>视觉复核 · 关</button>
-          <button type="button" class="vision-btn" id="vision-once" hidden>立即复核</button>
+          <button type="button" class="vision-btn qwen-vision" id="vision-trial" aria-pressed="false" hidden>千问智能识别 · 关</button>
+          <button type="button" class="vision-btn" id="vision-once" hidden>立即识别</button>
           <span id="car-cam-source-text">USB 摄像头 /dev/video0 (640×360@30fps) · 实时监测中</span>
         </div>
         <div class="mini-switches">
@@ -136,8 +136,8 @@
             <span class="pane-title">前排双席数字孪生</span>
             <span id="twin-caption" class="time-readout">姿态骨架 · 安全带 · 坐姿倾角</span>
             <div id="video-vision" hidden>
-              <button type="button" class="vision-btn" id="video-review" aria-pressed="false">视觉复核 · 关</button>
-              <button type="button" class="vision-btn" id="video-once" hidden>复核此帧</button>
+              <button type="button" class="vision-btn qwen-vision" id="video-review" aria-pressed="false">千问智能识别 · 关</button>
+              <button type="button" class="vision-btn" id="video-once" hidden>识别此帧</button>
             </div>
           </div>
           <div id="twin-frame" class="twin-frame" data-alert="none">
@@ -244,7 +244,7 @@
       <section id="car-ai-console" class="car-ai-console" aria-label="车载视觉复核与快捷问答">
         <div class="car-console-card car-vision-deck" id="car-vision-deck" data-state="idle">
           <div class="car-card-head">
-            <span class="car-card-kicker">主驾分心视觉复核</span>
+            <span class="car-card-kicker">千问智能识别</span>
             <span id="car-vision-meta" class="car-card-meta">右上角开启 · 间隔 ≥8s</span>
           </div>
           <div id="car-behavior-grid" class="car-behavior-grid" aria-label="七类主驾分心动作">
@@ -295,7 +295,7 @@
           </article>
           <article class="web-arch-card" id="web-tier-vision" data-state="idle">
             <div class="web-arch-head">
-              <strong>主驾分心视觉复核</strong>
+              <strong>千问智能识别</strong>
               <span id="web-vision-pill" class="web-arch-pill">按需开启</span>
             </div>
             <div id="web-behavior-tags" class="web-behavior-tags">
@@ -315,7 +315,7 @@
             </div>
             <div class="web-dock-presets">
               <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="review" data-web-q="">刚才发生了什么 ↗</button>
-              <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="qa" data-web-q="主驾有哪些视觉复核记录？">查看视觉复核 ↗</button>
+              <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="qa" data-web-q="主驾有哪些视觉复核记录？">查看识别记录 ↗</button>
               <button type="button" class="ctrl-btn web-demo-chip" data-web-q-mode="qa" data-web-q="主驾在打电话吗？">主驾在打电话吗 ↗</button>
             </div>
           </article>
@@ -606,18 +606,19 @@
   </div>
 
   <script src="/tanwei-prism.js"></script>
-  <script src="/js/stage.js?v=20261223copy2"></script>
-  <script src="/js/twin.js?v=20261223copy2"></script>
+  <script src="/js/stage.js?v=20261224qwen1"></script>
+  <script src="/js/twin.js?v=20261224qwen1"></script>
   <dialog id="vision-consent" aria-labelledby="vision-title">
-    <h2 id="vision-title">主驾视觉复核 · 试用</h2>
-    <p>每次向<strong>阿里云千问</strong>发送两张主驾局部图，可能包含人脸与周围乘员。请先确认主驾席位正确，并取得入镜人员同意。</p>
-    <p id="video-privacy" hidden>「仅本次」只复核当前时刻。<strong>全局复核适用于本页随后播放的所有视频，切换视频后保持开启。</strong>请确认各片段均已获授权。播放时遇到抬手、手靠脸或低头等动作才自动提交，同一片段内间隔至少 8 秒。每次消耗千问额度，已发出的请求无法撤回。不使用摄像头，不另存图片，不向 CPA 转发图片。可随时点击「全局复核 · 开」关闭。</p>
-    <p id="pi-privacy">本机不保存照片，不转发给 CPA。按次消耗千问额度。自动模式在手靠脸、抬手、低头或双手高低不同时触发，间隔至少 8 秒。暂停即关闭，已发出的请求无法撤回。</p>
-    <p>可复核手机贴耳、看手机、饮水、进食、吸烟、托头和单手握盘。判断握盘需拍到双手和方向盘。结果仅供演示。</p>
+    <h2 id="vision-title">千问多模态危险行为识别</h2>
+    <p>每次识别会向<strong>阿里云千问发送两张主驾局部图</strong>，可能包含人脸或其他乘员。请核对主驾位置，并取得入镜人员同意。</p>
+    <p id="video-privacy" hidden>「仅识别一次」只分析当前时刻，不调用摄像头。<strong>开启自动识别后，本页切换视频仍会继续识别。</strong>请确认所有片段均已授权。播放遇到抬手、手靠脸或低头等动作时才提交，同一视频内至少间隔 8 秒。再次点击识别开关即可关闭。</p>
+    <p id="pi-privacy">自动识别在手靠脸、抬手、低头或双手高低不同时触发，至少间隔 8 秒。<strong>暂停采集即关闭自动识别。</strong></p>
+    <p>可识别手机贴耳、看手机、饮水、进食、吸烟、托头和单手握盘。判断握盘需拍到双手和方向盘。结果仅供演示。</p>
+    <p class="vision-cost">按次消耗千问额度，已发送的请求无法撤回。图片不另存，不转发给 CPA。</p>
     <div><button class="vision-btn" id="vision-cancel">取消</button>
-      <button class="vision-btn" id="vision-single">仅本次复核</button>
-      <button class="vision-btn" id="vision-enable">同意并自动复核</button></div>
+      <button class="vision-btn" id="vision-single">仅识别一次</button>
+      <button class="vision-btn" id="vision-enable">同意并自动识别</button></div>
   </dialog>
-  <script src="/js/app.js?v=20261223copy2"></script>
+  <script src="/js/app.js?v=20261224qwen1"></script>
 </body>
 </html>
