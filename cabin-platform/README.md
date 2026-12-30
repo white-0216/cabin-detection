@@ -1,6 +1,6 @@
 # 智能座舱交互监测平台（`cabin-platform`）
 
-**核心功能已交付 · 进入课程验收阶段**　[实时监测演示](https://cabin.twzz.top/) · [开发与评测](https://cabin.twzz.top/?mode=eval) · [代码与测试规范](../docs/development.md) · [主干合并记录 #33](https://github.com/white-0216/cabin-detection/pull/33)
+**[第 12 组课程审阅指南](../docs/course-review.md)**　[返回项目首页](../README.md)　[实时监测演示](https://cabin.twzz.top/) · [开发与评测](https://cabin.twzz.top/?mode=eval) · [代码与测试规范](../docs/development.md) · [端云协同合并记录 #33](https://github.com/white-0216/cabin-detection/pull/33)
 
 平台同时监测主副驾，展示乘员在位、安全带三态和人体姿态。主驾抬手由本地规则触发，具体分心行为可经授权交给千问复核。公网端支持回放与上传推理，树莓派另支持 USB 摄像头实时推理。
 
